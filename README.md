@@ -75,7 +75,8 @@ Security architecture and secret policies: [docs/security.md](docs/security.md)
 ## Roadmap Status
 
 - **Phase 1 (Planning & Monorepo Scaffold):** Complete
-- **Phase 2 (Backend Foundation):** Next
+- **Phase 2 (Backend Foundation):** Complete (API, auth/2FA, pairing, security center, notifications core, WS hub, BullMQ workers, Dockerfile)
+- **Phase 3 (Unified Inbox):** Next
 - **Phase 3 (Unified Inbox):** Pending
 - **Phase 4 (Package Tracking):** Pending
 - **Phase 5 (Windows Monitoring Agent):** Pending

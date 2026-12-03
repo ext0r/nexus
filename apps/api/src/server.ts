@@ -4,6 +4,8 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
+import { DrizzleNotificationRepository } from "./modules/notifications/notification.repository.js";
+import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 
 async function main(): Promise<void> {
@@ -18,9 +20,14 @@ async function main(): Promise<void> {
   await redis.connect();
 
   const authRepo = new DrizzleAuthRepository(dbClient.db);
+  const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
+  const realtimeHub = new RealtimeHub();
+
   const app = await buildApp({
     config,
     authRepo,
+    notificationRepo,
+    realtimeHub,
     healthChecker: {
       async checkDatabase() {
         return (await dbClient.checkHealth()) ? "ok" : "unavailable";

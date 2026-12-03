@@ -10,6 +10,7 @@ import type {
 import { buildApp } from "../../app.js";
 import { loadConfig } from "../../config/env.js";
 import { InMemoryAuthRepository } from "../../test/in-memory-auth-repository.js";
+import { InMemoryNotificationRepository } from "../../test/in-memory-notification-repository.js";
 
 function createTestConfig() {
   return loadConfig({
@@ -27,9 +28,11 @@ function createTestConfig() {
 
 async function createTestApp() {
   const authRepo = new InMemoryAuthRepository();
+  const notificationRepo = new InMemoryNotificationRepository();
   const app = await buildApp({
     config: createTestConfig(),
     authRepo,
+    notificationRepo,
     healthChecker: {
       async checkDatabase() {
         return "ok";

@@ -3,10 +3,15 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import swagger from "@fastify/swagger";
+import websocket from "@fastify/websocket";
 import { type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { ApiErrorEnvelope } from "@nexus/shared-types";
 import type { AppConfig } from "./config/env.js";
 import { AppHttpError } from "./errors/http-error.js";
+import type { NotificationRepository } from "./modules/notifications/notification.repository.js";
+import { registerNotificationRoutes } from "./modules/notifications/routes.js";
+import { RealtimeHub } from "./modules/realtime/hub.js";
+import { registerRealtimeRoutes } from "./modules/realtime/routes.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
@@ -16,12 +21,15 @@ import { registerSecurityRoutes } from "./routes/security.routes.js";
 export interface AppDependencies {
   config: AppConfig;
   authRepo: AuthRepository;
+  notificationRepo: NotificationRepository;
+  realtimeHub?: RealtimeHub;
   healthChecker: HealthChecker;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
 export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
-  const { config, authRepo, healthChecker } = deps;
+  const { config, authRepo, notificationRepo, healthChecker } = deps;
+  const realtimeHub = deps.realtimeHub ?? new RealtimeHub();
 
   const app = Fastify({
     trustProxy: true,
@@ -58,6 +66,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     max: 120,
     timeWindow: "1 minute"
   });
+
+  await app.register(websocket);
 
   await app.register(swagger, {
     openapi: {
@@ -124,6 +134,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerAuthRoutes(app, config, authRepo);
   registerDeviceRoutes(app, config, authRepo);
   registerSecurityRoutes(app, config, authRepo);
+  registerNotificationRoutes(app, config, authRepo, notificationRepo);
+  registerRealtimeRoutes(app, config, authRepo, realtimeHub);
 
   if (deps.registerExtraRoutes) {
     await deps.registerExtraRoutes(app, deps);

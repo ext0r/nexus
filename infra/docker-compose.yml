@@ -80,16 +80,44 @@ services:
     networks:
       - nexus_internal
 
-  # Phase 2 adds apps/api/Dockerfile and enables nexus-api and nexus-worker here:
-  # nexus-api:
-  #   build: ../apps/api
-  #   depends_on: [timescaledb, redis]
-  #   networks: [nexus_internal]
-  # nexus-worker:
-  #   build: ../apps/api
-  #   command: ["node", "dist/worker.js"]
-  #   depends_on: [timescaledb, redis]
-  #   networks: [nexus_internal]
+  nexus-api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: nexus-api
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - nexus_internal
+
+  nexus-worker:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: nexus-worker
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/worker.js"]
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - nexus_internal
 
 volumes:
   nexus_caddy_data:
