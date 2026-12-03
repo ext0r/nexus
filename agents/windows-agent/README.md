@@ -1,10 +1,28 @@
 # Nexus Windows Monitoring Agent
 
-**Status:** Planned (Phase 5)
+**Status:** Implemented (Phase 5)
 
-Lightweight, read-only **.NET Windows Service** for local system telemetry collection on Windows 11.
+Lightweight, read-only **.NET 10 Windows Service** for local system telemetry collection on Windows 11.
 
-- Target hardware baseline: Intel Core i7-13700KF, NVIDIA RTX 4070 12GB, 32GB DDR5 RAM, ASRock B760M Steel Legend WiFi.
-- Uses `LibreHardwareMonitorLib` with the signed **PawnIO** driver for CPU/motherboard temperatures and **NVML** (`nvml.dll`) for RTX 4070 telemetry.
-- Buffers telemetry locally in an embedded SQLite ring buffer during temporary VPS disconnects.
-- Pushes telemetry outbound over HTTPS/WSS with zero inbound ports exposed.
+## Capabilities
+- **GPU Telemetry (NVIDIA RTX 4070):** Direct P/Invoke to `nvml.dll` for GPU utilization, core temperature, and VRAM used/total.
+- **CPU & Motherboard Sensors:** `LibreHardwareMonitorLib` (supports PawnIO when installed/elevated for Intel i7-13700KF package temperature) with graceful `null` fallback when unprivileged.
+- **System, Processes, Network & Inventory:** CPU %, RAM, disk capacity and I/O rates, network upload/download throughput, running processes, active TCP connections, disk health, installed apps, startup entries, Windows services, and Defender status.
+- **Security & Offline Resilience:** Device tokens stored encrypted via Windows DPAPI; metrics buffered in a bounded SQLite ring buffer during temporary VPS outages; zero inbound ports exposed.
+
+## Quick Commands
+
+Run a local read-only hardware probe:
+```powershell
+dotnet run --project src/Nexus.Agent -- --probe
+```
+
+Pair with your Nexus VPS (using a pairing code from `/api/v1/devices/pair/init`):
+```powershell
+dotnet run --project src/Nexus.Agent -- --pair NX-XXXX-XXXX-XXXX --server https://nexus.3-141-103-132.sslip.io
+```
+
+Run tests:
+```powershell
+dotnet test
+```

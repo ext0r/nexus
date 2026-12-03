@@ -78,7 +78,8 @@ Security architecture and secret policies: [docs/security.md](docs/security.md)
 - **Phase 2 (Backend Foundation):** Complete (API, auth/2FA, pairing, security center, notifications core, WS hub, BullMQ workers, Dockerfile)
 - **Phase 3 (Unified Inbox):** Complete (Gmail OAuth/PubSub, MS Graph Delta/Webhooks, IMAP adapter, HTML sanitizer, cross-inbox search, notifications)
 - **Phase 4 (Package Tracking):** Complete (Carrier detection, email tracking extractor, Amazon Logistics email-parsed flow, free USPS/UPS/FedEx/DHL adapters, adaptive polling)
-- **Phase 5 (Windows Monitoring Agent):** Next
+- **Phase 5 (Windows Monitoring Agent):** Complete (.NET 10 Windows Service, NVML GPU + LHM sensors, SQLite offline ring buffer, DPAPI credentials, TimescaleDB hypertables, offline watchdog)
+- **Phase 6 (Historical PC Analytics):** Next
 - **Phase 3 (Unified Inbox):** Pending
 - **Phase 4 (Package Tracking):** Pending
 - **Phase 5 (Windows Monitoring Agent):** Pending
