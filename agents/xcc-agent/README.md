@@ -1,11 +1,28 @@
-# Nexus XCC Node Monitoring Agent
+# Nexus XCC Node Agent (Go)
 
-**Status:** Planned (Phase 7)
+Lightweight, zero-dependency Go daemon for XCC Amazon K2 Ubuntu/Debian VPS nodes. Collects CPU, load averages, RAM/swap, root disk usage, network RX/TX, uptime, and optional `systemd` service states via native Linux `/proc`, `/sys`, and `statfs` interfaces with no container/virtualization assumptions.
 
-Lightweight static **Go** binary (`systemd` service) for **XCC (XTor Cloud Computing)** infrastructure nodes.
+## Build (Linux amd64 / arm64)
 
-- Target baseline: **Amazon K2 VPS instances** running a standard **Ubuntu Linux** base image.
-- Makes zero assumptions about containerization or virtualization platforms.
-- Collects host-level telemetry natively via `/proc`, `/sys`, `statvfs`, network interfaces, and configured `systemd` unit statuses.
-- Optional container/virtualization collectors are disabled by default and strictly opt-in per node.
-- Pushes telemetry outbound over authenticated HTTPS/WSS independent of the Windows PC.
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o nexus-xcc-agent .
+```
+
+## Probe Locally
+
+```bash
+./nexus-xcc-agent --probe
+```
+
+## Pair and Install as a systemd Service
+
+1. Generate a pairing code (`platform: "xcc_agent"`) from Nexus (`POST /api/v1/devices/pair/init`).
+2. Pair the node once (stores `0600` credentials cleanly):
+
+```bash
+sudo install -m 0755 nexus-xcc-agent /usr/local/bin/nexus-xcc-agent
+sudo nexus-xcc-agent --pair YOUR_CODE --server https://nexus.3-141-103-132.sslip.io --name "XCC-K2-01" --location "us-east" --services "nginx,wings"
+sudo cp nexus-xcc-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nexus-xcc-agent
+```

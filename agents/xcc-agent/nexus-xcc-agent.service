@@ -1,0 +1,17 @@
+[Unit]
+Description=Nexus XCC Infrastructure Monitoring Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/nexus-xcc-agent --config /etc/nexus-xcc-agent/config.json --buffer /var/lib/nexus-xcc-agent/buffer.json
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nexus-xcc-agent
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

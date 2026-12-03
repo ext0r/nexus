@@ -136,8 +136,20 @@ describe("Public status service and health telemetry routes", () => {
         emailAccountsTotal: 1,
         emailAccountsErrored: 0,
         pcHostsTotal: 1,
-        pcHostsOnline: 1
+        pcHostsOnline: 1,
+        xccNodesTotal: 1,
+        xccNodesOnline: 1,
+        xccNodesAttention: 0
       });
+      statusService.invalidateCache();
+      const allOperational = (
+        await app.inject({ method: "GET", url: "/api/v1/status/public" })
+      ).json<PublicStatusResponse>();
+      expect(allOperational.overallStatus).toBe("operational");
+      expect(allOperational.components.find((c) => c.key === "xcc_monitoring")?.status).toBe(
+        "operational"
+      );
+
       dbState = "unavailable";
       statusService.invalidateCache();
       const majorRes = await app.inject({ method: "GET", url: "/api/v1/status/public" });

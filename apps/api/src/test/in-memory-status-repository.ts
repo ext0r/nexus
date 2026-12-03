@@ -17,7 +17,10 @@ export class InMemoryStatusRepository implements StatusRepository {
     emailAccountsTotal: 0,
     emailAccountsErrored: 0,
     pcHostsTotal: 0,
-    pcHostsOnline: 0
+    pcHostsOnline: 0,
+    xccNodesTotal: 0,
+    xccNodesOnline: 0,
+    xccNodesAttention: 0
   };
 
   setModuleAggregates(aggregates: ModuleHealthAggregates): void {

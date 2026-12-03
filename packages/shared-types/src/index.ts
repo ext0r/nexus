@@ -639,6 +639,116 @@ export interface PublicStatusResponse {
   recentIncidents: StatusIncidentItem[];
 }
 
+export type XccNodeStatus = "online" | "degraded" | "critical" | "offline";
+
+export interface XccAlertThresholds {
+  cpuPctWarn: number;
+  cpuPctCrit: number;
+  ramPctWarn: number;
+  ramPctCrit: number;
+  diskPctWarn: number;
+  diskPctCrit: number;
+}
+
+export interface XccMetricPoint {
+  recordedAt: string;
+  cpuPct: number;
+  ramUsedMb: number;
+  ramTotalMb: number;
+  swapUsedMb: number;
+  swapTotalMb: number;
+  diskUsedGb: number;
+  diskTotalGb: number;
+  load1m: number;
+  load5m: number;
+  load15m: number;
+  netUpKbps: number;
+  netDownKbps: number;
+  uptimeSec: number;
+}
+
+export interface XccServiceStatusItem {
+  unitName: string;
+  activeState: string;
+  subState: string;
+  updatedAt: string;
+}
+
+export interface XccAvailabilityEventItem {
+  id: number;
+  nodeId: string;
+  eventType: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface XccNodeSummary {
+  id: string;
+  deviceId: string;
+  name: string;
+  hostname: string;
+  location: string | null;
+  osInfo: string;
+  instanceType: string;
+  cpuCores: number;
+  ramTotalMb: number;
+  diskTotalGb: number;
+  status: XccNodeStatus;
+  lastHeartbeatAt: string | null;
+  alertThresholds: XccAlertThresholds;
+  latestMetric: XccMetricPoint | null;
+  services: XccServiceStatusItem[];
+}
+
+export interface XccHeartbeatRequest {
+  name?: string;
+  hostname: string;
+  location?: string | null;
+  osInfo: string;
+  instanceType?: string;
+  cpuCores: number;
+  ramTotalMb: number;
+  diskTotalGb: number;
+}
+
+export interface XccMetricsBatchRequest {
+  samples: XccMetricPoint[];
+}
+
+export interface XccServicesRequest {
+  services: Array<{
+    unitName: string;
+    activeState: string;
+    subState: string;
+  }>;
+}
+
+export interface XccAnalyticsBucket {
+  bucketAt: string;
+  cpuPctAvg: number | null;
+  cpuPctMax: number | null;
+  ramUsedMbAvg: number | null;
+  ramTotalMbAvg: number | null;
+  swapUsedMbAvg: number | null;
+  diskUsedGbAvg: number | null;
+  diskTotalGbAvg: number | null;
+  load1mAvg: number | null;
+  netUpKbpsAvg: number | null;
+  netDownKbpsAvg: number | null;
+  sampleCount: number;
+  isOfflineGap: boolean;
+}
+
+export interface XccAnalyticsResponse {
+  nodeId: string;
+  range: PcAnalyticsRange;
+  bucketIntervalSec: number;
+  from: string;
+  to: string;
+  points: XccAnalyticsBucket[];
+}
+
+
 
 
 

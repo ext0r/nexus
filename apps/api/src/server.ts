@@ -28,6 +28,8 @@ import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
+import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
+import { XccMonitoringService } from "./modules/xcc/xcc.service.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import { createQueueRegistry, WORKER_HEARTBEAT_KEY } from "./workers/queues.js";
 
@@ -48,6 +50,7 @@ async function main(): Promise<void> {
   const mailRepo = new DrizzleMailRepository(dbClient.db);
   const packageRepo = new DrizzlePackageRepository(dbClient.db);
   const pcRepo = new DrizzlePcRepository(dbClient.db);
+  const xccRepo = new DrizzleXccRepository(dbClient.db);
   const statusRepo = new DrizzleStatusRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
 
@@ -118,6 +121,12 @@ async function main(): Promise<void> {
     realtimeHub
   });
 
+  const xccService = new XccMonitoringService({
+    xccRepo,
+    notificationDispatcher,
+    realtimeHub
+  });
+
   const mailSyncService = new MailSyncService({
     config,
     mailRepo,
@@ -148,6 +157,8 @@ async function main(): Promise<void> {
     packageTrackingService,
     pcRepo,
     pcService,
+    xccRepo,
+    xccService,
     statusRepo,
     statusService,
     async enqueueAccountSync(accountId) {

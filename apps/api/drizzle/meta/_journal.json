@@ -36,6 +36,13 @@
       "when": 1796264713344,
       "tag": "0004_shiny_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796265743610,
+      "tag": "0005_soft_jasper_sitwell",
+      "breakpoints": true
     }
   ]
 }

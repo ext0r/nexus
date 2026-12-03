@@ -25,6 +25,9 @@ export interface ModuleHealthAggregates {
   emailAccountsErrored: number;
   pcHostsTotal: number;
   pcHostsOnline: number;
+  xccNodesTotal?: number;
+  xccNodesOnline?: number;
+  xccNodesAttention?: number;
 }
 
 export interface StatusSampleInput {
@@ -163,9 +166,20 @@ export class DrizzleStatusRepository implements StatusRepository {
         COUNT(*) FILTER (WHERE status = 'online')::int AS online_count
       FROM pc_hosts
     `);
+    const xccRes = await this.db.execute(sql`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE status = 'online')::int AS online_count,
+        COUNT(*) FILTER (WHERE status IN ('degraded', 'critical', 'offline'))::int AS attention_count
+      FROM xcc_nodes
+    `);
 
     const emailRow = (emailRes.rows[0] as { total?: number | string; errored?: number | string } | undefined) ?? {};
     const pcRow = (pcRes.rows[0] as { total?: number | string; online_count?: number | string } | undefined) ?? {};
+    const xccRow =
+      (xccRes.rows[0] as
+        | { total?: number | string; online_count?: number | string; attention_count?: number | string }
+        | undefined) ?? {};
 
     // Read references so drizzle import tracking stays happy even with raw aggregates
     void emailAccounts;
@@ -175,7 +189,10 @@ export class DrizzleStatusRepository implements StatusRepository {
       emailAccountsTotal: Number(emailRow.total ?? 0),
       emailAccountsErrored: Number(emailRow.errored ?? 0),
       pcHostsTotal: Number(pcRow.total ?? 0),
-      pcHostsOnline: Number(pcRow.online_count ?? 0)
+      pcHostsOnline: Number(pcRow.online_count ?? 0),
+      xccNodesTotal: Number(xccRow.total ?? 0),
+      xccNodesOnline: Number(xccRow.online_count ?? 0),
+      xccNodesAttention: Number(xccRow.attention_count ?? 0)
     };
   }
 

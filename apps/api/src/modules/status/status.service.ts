@@ -86,11 +86,22 @@ export class StatusService {
     ]);
     const checkLatencyMs = Date.now() - t0;
 
-    let aggregates = {
+    let aggregates: {
+      emailAccountsTotal: number;
+      emailAccountsErrored: number;
+      pcHostsTotal: number;
+      pcHostsOnline: number;
+      xccNodesTotal?: number;
+      xccNodesOnline?: number;
+      xccNodesAttention?: number;
+    } = {
       emailAccountsTotal: 0,
       emailAccountsErrored: 0,
       pcHostsTotal: 0,
-      pcHostsOnline: 0
+      pcHostsOnline: 0,
+      xccNodesTotal: 0,
+      xccNodesOnline: 0,
+      xccNodesAttention: 0
     };
 
     if (dbHealth === "ok") {
@@ -158,6 +169,27 @@ export class StatusService {
       workersNote = "BullMQ job queues and watchdog active.";
     }
 
+    let xccStatus: ComponentStatusState = "not_monitored";
+    let xccNote = "No XCC node agent paired yet.";
+    const xccTotal = aggregates.xccNodesTotal ?? 0;
+    const xccOnline = aggregates.xccNodesOnline ?? 0;
+    const xccAttention = aggregates.xccNodesAttention ?? 0;
+    if (!dbOk) {
+      xccStatus = "outage";
+      xccNote = "Fleet monitoring unavailable while database is unreachable.";
+    } else if (xccTotal > 0) {
+      if (xccAttention === 0 && xccOnline > 0) {
+        xccStatus = "operational";
+        xccNote = "XCC infrastructure telemetry active.";
+      } else if (xccOnline === 0) {
+        xccStatus = "outage";
+        xccNote = "All paired XCC nodes are offline.";
+      } else {
+        xccStatus = "degraded";
+        xccNote = "One or more XCC nodes report warning or offline signals.";
+      }
+    }
+
     return [
       {
         key: "api",
@@ -219,9 +251,9 @@ export class StatusService {
         key: "xcc_monitoring",
         name: "XCC Infrastructure Monitoring",
         description: "Amazon K2 server fleet telemetry module.",
-        status: "not_monitored",
+        status: xccStatus,
         latencyMs: null,
-        note: "Not yet implemented; planned for Phase 7."
+        note: xccNote
       }
     ];
   }

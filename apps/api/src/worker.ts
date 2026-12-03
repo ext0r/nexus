@@ -27,6 +27,8 @@ import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
+import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
+import { XccMonitoringService } from "./modules/xcc/xcc.service.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import {
   createQueueRegistry,
@@ -36,6 +38,7 @@ import {
   QUEUE_PACKAGE_POLL,
   QUEUE_PC_WATCHDOG,
   QUEUE_STATUS_PROBE,
+  QUEUE_XCC_WATCHDOG,
   WORKER_HEARTBEAT_KEY,
   type MailSyncJobData,
   type NotificationDispatchJobData
@@ -54,6 +57,7 @@ async function main(): Promise<void> {
   const mailRepo = new DrizzleMailRepository(dbClient.db);
   const packageRepo = new DrizzlePackageRepository(dbClient.db);
   const pcRepo = new DrizzlePcRepository(dbClient.db);
+  const xccRepo = new DrizzleXccRepository(dbClient.db);
   const statusRepo = new DrizzleStatusRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
   const dispatcher = new NotificationDispatcher(notificationRepo, realtimeHub, [
@@ -81,6 +85,12 @@ async function main(): Promise<void> {
 
   const pcService = new PcMonitoringService({
     pcRepo,
+    notificationDispatcher: dispatcher,
+    realtimeHub
+  });
+
+  const xccService = new XccMonitoringService({
+    xccRepo,
     notificationDispatcher: dispatcher,
     realtimeHub
   });
@@ -177,6 +187,14 @@ async function main(): Promise<void> {
     { connection: workerConnection, concurrency: 1 }
   );
 
+  const xccWatchdogWorker = new Worker<Record<string, never>>(
+    QUEUE_XCC_WATCHDOG,
+    async () => {
+      await xccService.checkOfflineNodes();
+    },
+    { connection: workerConnection, concurrency: 1 }
+  );
+
   const statusProbeWorker = new Worker<Record<string, never>>(
     QUEUE_STATUS_PROBE,
     async () => {
@@ -220,6 +238,12 @@ async function main(): Promise<void> {
     { name: "check-offline-pc-hosts", data: {} }
   );
 
+  await registry.xccWatchdogQueue.upsertJobScheduler(
+    "check-offline-xcc-nodes",
+    { every: 30 * 1000 },
+    { name: "check-offline-xcc-nodes", data: {} }
+  );
+
   await registry.statusProbeQueue.upsertJobScheduler(
     "probe-service-status",
     { every: 60 * 1000 },
@@ -234,6 +258,7 @@ async function main(): Promise<void> {
     await mailSyncWorker.close();
     await packagePollWorker.close();
     await pcWatchdogWorker.close();
+    await xccWatchdogWorker.close();
     await statusProbeWorker.close();
     await maintenanceWorker.close();
     await registry.close();

@@ -34,7 +34,9 @@ import type {
   PcProcessInfo,
   PcStaticInventory,
   PcStatus,
-  StatusComponentKey
+  StatusComponentKey,
+  XccAlertThresholds,
+  XccNodeStatus
 } from "@nexus/shared-types";
 
 export const users = pgTable("users", {
@@ -444,4 +446,97 @@ export const statusIncidents = pgTable(
   },
   (table) => [index("status_incidents_started_idx").on(table.startedAt)]
 );
+
+export const xccNodes = pgTable(
+  "xcc_nodes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    deviceId: uuid("device_id")
+      .notNull()
+      .unique()
+      .references(() => devices.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    hostname: text("hostname").notNull(),
+    location: text("location"),
+    osInfo: text("os_info").notNull(),
+    instanceType: text("instance_type").notNull().default("amazon_k2_ubuntu"),
+    cpuCores: integer("cpu_cores").notNull(),
+    ramTotalMb: integer("ram_total_mb").notNull(),
+    diskTotalGb: real("disk_total_gb").notNull(),
+    status: text("status").$type<XccNodeStatus>().notNull().default("offline"),
+    lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
+    alertThresholds: jsonb("alert_thresholds")
+      .$type<XccAlertThresholds>()
+      .notNull()
+      .default({
+        cpuPctWarn: 80,
+        cpuPctCrit: 95,
+        ramPctWarn: 80,
+        ramPctCrit: 92,
+        diskPctWarn: 80,
+        diskPctCrit: 90
+      }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("xcc_nodes_user_idx").on(table.userId)]
+);
+
+export const xccNodeMetricsRaw = pgTable(
+  "xcc_node_metrics_raw",
+  {
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+    nodeId: uuid("node_id")
+      .notNull()
+      .references(() => xccNodes.id, { onDelete: "cascade" }),
+    cpuPct: real("cpu_pct").notNull(),
+    ramUsedMb: integer("ram_used_mb").notNull(),
+    ramTotalMb: integer("ram_total_mb").notNull(),
+    swapUsedMb: integer("swap_used_mb").notNull(),
+    swapTotalMb: integer("swap_total_mb").notNull(),
+    diskUsedGb: real("disk_used_gb").notNull(),
+    diskTotalGb: real("disk_total_gb").notNull(),
+    load1m: real("load_1m").notNull(),
+    load5m: real("load_5m").notNull(),
+    load15m: real("load_15m").notNull(),
+    netUpKbps: real("net_up_kbps").notNull(),
+    netDownKbps: real("net_down_kbps").notNull(),
+    uptimeSec: bigint("uptime_sec", { mode: "number" }).notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.nodeId, table.recordedAt] }),
+    index("xcc_node_metrics_raw_recorded_idx").on(table.recordedAt)
+  ]
+);
+
+export const xccServiceStatuses = pgTable(
+  "xcc_service_statuses",
+  {
+    nodeId: uuid("node_id")
+      .notNull()
+      .references(() => xccNodes.id, { onDelete: "cascade" }),
+    unitName: text("unit_name").notNull(),
+    activeState: text("active_state").notNull(),
+    subState: text("sub_state").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [primaryKey({ columns: [table.nodeId, table.unitName] })]
+);
+
+export const xccAvailabilityEvents = pgTable(
+  "xcc_availability_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    nodeId: uuid("node_id")
+      .notNull()
+      .references(() => xccNodes.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    details: text("details").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("xcc_availability_events_node_idx").on(table.nodeId, table.createdAt)]
+);
+
 

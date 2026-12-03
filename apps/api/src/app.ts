@@ -26,6 +26,9 @@ import { registerStatusRoutes } from "./modules/status/routes.js";
 import type { StatusRepository } from "./modules/status/status.repository.js";
 import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
+import { registerXccRoutes } from "./modules/xcc/routes.js";
+import type { XccRepository } from "./modules/xcc/xcc.repository.js";
+import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
@@ -47,6 +50,8 @@ export interface AppDependencies {
   pcService?: PcMonitoringService;
   statusRepo?: StatusRepository;
   statusService?: StatusService;
+  xccRepo?: XccRepository;
+  xccService?: XccMonitoringService;
   healthChecker: HealthChecker;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
@@ -196,6 +201,15 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       config,
       authRepo,
       statusService: deps.statusService
+    });
+  }
+
+  if (deps.xccRepo && deps.xccService) {
+    registerXccRoutes(app, {
+      config,
+      authRepo,
+      xccRepo: deps.xccRepo,
+      xccService: deps.xccService
     });
   }
 
