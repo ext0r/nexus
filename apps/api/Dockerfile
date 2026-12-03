@@ -30,7 +30,7 @@ COPY --from=builder /app/apps/api/package.json apps/api/
 COPY --from=builder /app/apps/api/dist apps/api/dist
 COPY --from=builder /app/apps/api/drizzle apps/api/drizzle
 
-RUN pnpm install --prod --frozen-lockfile
+RUN pnpm install --prod --frozen-lockfile && rm -rf /root/.local/share/pnpm/store /root/.cache
 
 USER node
 EXPOSE 3001

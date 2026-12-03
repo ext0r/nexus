@@ -11,6 +11,7 @@ import {
   uuid
 } from "drizzle-orm/pg-core";
 import type {
+  CarrierCode,
   DevicePlatform,
   DeviceScope,
   EmailAccountStatus,
@@ -19,7 +20,9 @@ import type {
   EmailProvider,
   NotificationCategory,
   NotificationChannel,
-  NotificationPriority
+  NotificationPriority,
+  PackageStatus,
+  PackageTrackingSource
 } from "@nexus/shared-types";
 
 export const users = pgTable("users", {
@@ -256,4 +259,56 @@ export const emailAttachments = pgTable(
     storageKey: text("storage_key")
   },
   (table) => [index("email_attachments_msg_idx").on(table.messageId)]
+);
+
+export const packages = pgTable(
+  "packages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    trackingNumber: text("tracking_number").notNull(),
+    carrierCode: text("carrier_code").$type<CarrierCode>().notNull(),
+    carrierName: text("carrier_name").notNull(),
+    customLabel: text("custom_label"),
+    trackingSource: text("tracking_source").$type<PackageTrackingSource>().notNull(),
+    status: text("status").$type<PackageStatus>().notNull().default("pending"),
+    estimatedDeliveryAt: timestamp("estimated_delivery_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    sourceEmailId: uuid("source_email_id").references(() => emailMessages.id, {
+      onDelete: "set null"
+    }),
+    trackingUrl: text("tracking_url"),
+    isArchived: boolean("is_archived").notNull().default(false),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("packages_user_tracking_uidx").on(table.userId, table.trackingNumber),
+    index("packages_user_status_idx").on(table.userId, table.status)
+  ]
+);
+
+export const packageEvents = pgTable(
+  "package_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    packageId: uuid("package_id")
+      .notNull()
+      .references(() => packages.id, { onDelete: "cascade" }),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    status: text("status").$type<PackageStatus>().notNull(),
+    description: text("description").notNull(),
+    location: text("location"),
+    rawPayload: jsonb("raw_payload").$type<Record<string, unknown> | null>()
+  },
+  (table) => [
+    uniqueIndex("package_events_pkg_occ_desc_uidx").on(
+      table.packageId,
+      table.occurredAt,
+      table.description
+    ),
+    index("package_events_pkg_occ_idx").on(table.packageId, table.occurredAt)
+  ]
 );

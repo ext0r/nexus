@@ -317,3 +317,55 @@ export interface UpdateThreadFlagsRequest {
   category?: EmailCategory;
 }
 
+export type CarrierCode =
+  | "usps"
+  | "ups"
+  | "fedex"
+  | "dhl"
+  | "amazon_logistics"
+  | "other";
+
+export type PackageTrackingSource = "direct_api" | "email_parsed";
+
+export interface PackageEventItem {
+  id: number;
+  occurredAt: string;
+  status: PackageStatus;
+  description: string;
+  location: string | null;
+}
+
+export interface PackageSummary {
+  id: string;
+  trackingNumber: string;
+  carrierCode: CarrierCode;
+  carrierName: string;
+  customLabel: string | null;
+  trackingSource: PackageTrackingSource;
+  status: PackageStatus;
+  estimatedDeliveryAt: string | null;
+  deliveredAt: string | null;
+  sourceEmailId: string | null;
+  trackingUrl: string | null;
+  isArchived: boolean;
+  lastCheckedAt: string | null;
+  createdAt: string;
+}
+
+export interface PackageDetail {
+  package: PackageSummary;
+  events: PackageEventItem[];
+}
+
+export interface CreatePackageRequest {
+  trackingNumber: string;
+  carrierCode?: CarrierCode;
+  customLabel?: string;
+}
+
+export interface UpdatePackageRequest {
+  customLabel?: string | null;
+  isArchived?: boolean;
+}
+
+

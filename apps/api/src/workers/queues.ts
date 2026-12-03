@@ -4,6 +4,7 @@ import { Redis } from "ioredis";
 export const QUEUE_NOTIFICATIONS = "nexus-notifications";
 export const QUEUE_MAINTENANCE = "nexus-maintenance";
 export const QUEUE_MAIL_SYNC = "nexus-mail-sync";
+export const QUEUE_PACKAGE_POLL = "nexus-package-poll";
 
 export interface NotificationDispatchJobData {
   notificationId: string;
@@ -19,6 +20,7 @@ export interface QueueRegistry {
   notificationsQueue: Queue<NotificationDispatchJobData>;
   maintenanceQueue: Queue<Record<string, never>>;
   mailSyncQueue: Queue<MailSyncJobData>;
+  packagePollQueue: Queue<Record<string, never>>;
   close(): Promise<void>;
 }
 
@@ -52,15 +54,22 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     defaultJobOptions
   });
 
+  const packagePollQueue = new Queue<Record<string, never>>(QUEUE_PACKAGE_POLL, {
+    connection,
+    defaultJobOptions
+  });
+
   return {
     connection,
     notificationsQueue,
     maintenanceQueue,
     mailSyncQueue,
+    packagePollQueue,
     async close(): Promise<void> {
       await notificationsQueue.close();
       await maintenanceQueue.close();
       await mailSyncQueue.close();
+      await packagePollQueue.close();
       await connection.quit();
     }
   };

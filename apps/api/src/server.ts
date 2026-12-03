@@ -16,6 +16,13 @@ import {
   NtfyTransport,
   WebPushTransport
 } from "./modules/notifications/transports.js";
+import { AmazonLogisticsAdapter } from "./modules/packages/carriers/amazon.adapter.js";
+import { DhlCarrierAdapter } from "./modules/packages/carriers/dhl.adapter.js";
+import { FedExCarrierAdapter } from "./modules/packages/carriers/fedex.adapter.js";
+import { UpsCarrierAdapter } from "./modules/packages/carriers/ups.adapter.js";
+import { UspsCarrierAdapter } from "./modules/packages/carriers/usps.adapter.js";
+import { DrizzlePackageRepository } from "./modules/packages/package.repository.js";
+import { PackageTrackingService } from "./modules/packages/tracking.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import { createQueueRegistry } from "./workers/queues.js";
@@ -35,6 +42,7 @@ async function main(): Promise<void> {
   const authRepo = new DrizzleAuthRepository(dbClient.db);
   const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
   const mailRepo = new DrizzleMailRepository(dbClient.db);
+  const packageRepo = new DrizzlePackageRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
 
   const notificationDispatcher = new NotificationDispatcher(
@@ -56,6 +64,19 @@ async function main(): Promise<void> {
     }
   );
 
+  const packageTrackingService = new PackageTrackingService({
+    packageRepo,
+    adapters: [
+      new UspsCarrierAdapter(config),
+      new UpsCarrierAdapter(config),
+      new FedExCarrierAdapter(config),
+      new DhlCarrierAdapter(config),
+      new AmazonLogisticsAdapter()
+    ],
+    notificationDispatcher,
+    realtimeHub
+  });
+
   const mailSyncService = new MailSyncService({
     config,
     mailRepo,
@@ -65,7 +86,12 @@ async function main(): Promise<void> {
       new ImapAdapter()
     ],
     notificationDispatcher,
-    realtimeHub
+    realtimeHub,
+    async onNewMessages(items) {
+      for (const item of items) {
+        await packageTrackingService.ingestFromSyncedEmail(item);
+      }
+    }
   });
 
   const app = await buildApp({
@@ -75,6 +101,8 @@ async function main(): Promise<void> {
     realtimeHub,
     mailRepo,
     mailSyncService,
+    packageRepo,
+    packageTrackingService,
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },

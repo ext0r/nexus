@@ -38,6 +38,13 @@ const EnvSchema = Type.Object({
   MSGRAPH_CLIENT_ID: Type.String(),
   MSGRAPH_CLIENT_SECRET: Type.String(),
   MAIL_WEBHOOK_SECRET: Type.String(),
+  USPS_CLIENT_ID: Type.String(),
+  USPS_CLIENT_SECRET: Type.String(),
+  UPS_CLIENT_ID: Type.String(),
+  UPS_CLIENT_SECRET: Type.String(),
+  FEDEX_CLIENT_ID: Type.String(),
+  FEDEX_CLIENT_SECRET: Type.String(),
+  DHL_API_KEY: Type.String(),
   CORS_ORIGINS: Type.Array(Type.String())
 });
 
@@ -98,6 +105,13 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     MSGRAPH_CLIENT_ID: envSource.MSGRAPH_CLIENT_ID ?? "",
     MSGRAPH_CLIENT_SECRET: envSource.MSGRAPH_CLIENT_SECRET ?? "",
     MAIL_WEBHOOK_SECRET: envSource.MAIL_WEBHOOK_SECRET ?? "",
+    USPS_CLIENT_ID: envSource.USPS_CLIENT_ID ?? "",
+    USPS_CLIENT_SECRET: envSource.USPS_CLIENT_SECRET ?? "",
+    UPS_CLIENT_ID: envSource.UPS_CLIENT_ID ?? "",
+    UPS_CLIENT_SECRET: envSource.UPS_CLIENT_SECRET ?? "",
+    FEDEX_CLIENT_ID: envSource.FEDEX_CLIENT_ID ?? "",
+    FEDEX_CLIENT_SECRET: envSource.FEDEX_CLIENT_SECRET ?? "",
+    DHL_API_KEY: envSource.DHL_API_KEY ?? "",
     CORS_ORIGINS: (envSource.CORS_ORIGINS ?? "")
       .split(",")
       .map((item) => item.trim())

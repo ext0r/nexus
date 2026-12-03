@@ -14,6 +14,9 @@ import { registerMailRoutes } from "./modules/mail/routes.js";
 import type { MailSyncService } from "./modules/mail/sync.service.js";
 import type { NotificationRepository } from "./modules/notifications/notification.repository.js";
 import { registerNotificationRoutes } from "./modules/notifications/routes.js";
+import type { PackageRepository } from "./modules/packages/package.repository.js";
+import { registerPackageRoutes } from "./modules/packages/routes.js";
+import type { PackageTrackingService } from "./modules/packages/tracking.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { registerRealtimeRoutes } from "./modules/realtime/routes.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
@@ -31,6 +34,8 @@ export interface AppDependencies {
   mailSyncService?: MailSyncService;
   mailOAuthExchanger?: MailOAuthExchanger;
   enqueueAccountSync?: (accountId: string) => Promise<void>;
+  packageRepo?: PackageRepository;
+  packageTrackingService?: PackageTrackingService;
   healthChecker: HealthChecker;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
@@ -153,6 +158,15 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       syncService: deps.mailSyncService,
       ...(deps.mailOAuthExchanger ? { oauthExchanger: deps.mailOAuthExchanger } : {}),
       ...(deps.enqueueAccountSync ? { enqueueAccountSync: deps.enqueueAccountSync } : {})
+    });
+  }
+
+  if (deps.packageRepo && deps.packageTrackingService) {
+    registerPackageRoutes(app, {
+      config,
+      authRepo,
+      packageRepo: deps.packageRepo,
+      trackingService: deps.packageTrackingService
     });
   }
 

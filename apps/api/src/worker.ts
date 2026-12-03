@@ -15,6 +15,13 @@ import {
   NtfyTransport,
   WebPushTransport
 } from "./modules/notifications/transports.js";
+import { AmazonLogisticsAdapter } from "./modules/packages/carriers/amazon.adapter.js";
+import { DhlCarrierAdapter } from "./modules/packages/carriers/dhl.adapter.js";
+import { FedExCarrierAdapter } from "./modules/packages/carriers/fedex.adapter.js";
+import { UpsCarrierAdapter } from "./modules/packages/carriers/ups.adapter.js";
+import { UspsCarrierAdapter } from "./modules/packages/carriers/usps.adapter.js";
+import { DrizzlePackageRepository } from "./modules/packages/package.repository.js";
+import { PackageTrackingService } from "./modules/packages/tracking.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import {
@@ -22,6 +29,7 @@ import {
   QUEUE_MAIL_SYNC,
   QUEUE_MAINTENANCE,
   QUEUE_NOTIFICATIONS,
+  QUEUE_PACKAGE_POLL,
   type MailSyncJobData,
   type NotificationDispatchJobData
 } from "./workers/queues.js";
@@ -37,6 +45,7 @@ async function main(): Promise<void> {
   const authRepo = new DrizzleAuthRepository(dbClient.db);
   const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
   const mailRepo = new DrizzleMailRepository(dbClient.db);
+  const packageRepo = new DrizzlePackageRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
   const dispatcher = new NotificationDispatcher(notificationRepo, realtimeHub, [
     new NtfyTransport(config),
@@ -48,6 +57,19 @@ async function main(): Promise<void> {
     new ApnsTransport(config)
   ]);
 
+  const packageTrackingService = new PackageTrackingService({
+    packageRepo,
+    adapters: [
+      new UspsCarrierAdapter(config),
+      new UpsCarrierAdapter(config),
+      new FedExCarrierAdapter(config),
+      new DhlCarrierAdapter(config),
+      new AmazonLogisticsAdapter()
+    ],
+    notificationDispatcher: dispatcher,
+    realtimeHub
+  });
+
   const mailSyncService = new MailSyncService({
     config,
     mailRepo,
@@ -57,7 +79,12 @@ async function main(): Promise<void> {
       new ImapAdapter()
     ],
     notificationDispatcher: dispatcher,
-    realtimeHub
+    realtimeHub,
+    async onNewMessages(items) {
+      for (const item of items) {
+        await packageTrackingService.ingestFromSyncedEmail(item);
+      }
+    }
   });
 
   const notificationsWorker = new Worker<NotificationDispatchJobData>(
@@ -78,6 +105,14 @@ async function main(): Promise<void> {
       }
     },
     { connection: workerConnection, concurrency: 2 }
+  );
+
+  const packagePollWorker = new Worker<Record<string, never>>(
+    QUEUE_PACKAGE_POLL,
+    async () => {
+      await packageTrackingService.pollActivePackages();
+    },
+    { connection: workerConnection, concurrency: 1 }
   );
 
   const maintenanceWorker = new Worker<Record<string, never>>(
@@ -102,9 +137,16 @@ async function main(): Promise<void> {
     { name: "sync-active-mail-accounts", data: {} }
   );
 
+  await registry.packagePollQueue.upsertJobScheduler(
+    "poll-active-packages",
+    { every: 30 * 60 * 1000 },
+    { name: "poll-active-packages", data: {} }
+  );
+
   const shutdown = async (): Promise<void> => {
     await notificationsWorker.close();
     await mailSyncWorker.close();
+    await packagePollWorker.close();
     await maintenanceWorker.close();
     await registry.close();
     await workerConnection.quit();
