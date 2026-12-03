@@ -15,12 +15,15 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   CarrierCode,
+  ComponentStatusState,
   DevicePlatform,
   DeviceScope,
   EmailAccountStatus,
   EmailCategory,
   EmailNotifyMode,
   EmailProvider,
+  IncidentImpact,
+  IncidentStatus,
   NotificationCategory,
   NotificationChannel,
   NotificationPriority,
@@ -30,7 +33,8 @@ import type {
   PcNetworkConnectionInfo,
   PcProcessInfo,
   PcStaticInventory,
-  PcStatus
+  PcStatus,
+  StatusComponentKey
 } from "@nexus/shared-types";
 
 export const users = pgTable("users", {
@@ -407,3 +411,37 @@ export const pcLiveSnapshots = pgTable("pc_live_snapshots", {
   disksHealth: jsonb("disks_health").$type<PcDiskHealthInfo[]>().notNull().default([]),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
 });
+
+export const statusCheckSamples = pgTable(
+  "status_check_samples",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    componentKey: text("component_key").$type<StatusComponentKey>().notNull(),
+    status: text("status").$type<ComponentStatusState>().notNull(),
+    latencyMs: integer("latency_ms"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("status_check_samples_comp_time_idx").on(table.componentKey, table.checkedAt)]
+);
+
+export const statusIncidents = pgTable(
+  "status_incidents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    status: text("status").$type<IncidentStatus>().notNull(),
+    impact: text("impact").$type<IncidentImpact>().notNull(),
+    isMaintenance: boolean("is_maintenance").notNull().default(false),
+    affectedComponents: jsonb("affected_components")
+      .$type<StatusComponentKey[]>()
+      .notNull()
+      .default([]),
+    message: text("message").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("status_incidents_started_idx").on(table.startedAt)]
+);
+

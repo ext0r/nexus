@@ -26,8 +26,10 @@ import { PackageTrackingService } from "./modules/packages/tracking.service.js";
 import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
 import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
+import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
+import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
-import { createQueueRegistry } from "./workers/queues.js";
+import { createQueueRegistry, WORKER_HEARTBEAT_KEY } from "./workers/queues.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -46,7 +48,37 @@ async function main(): Promise<void> {
   const mailRepo = new DrizzleMailRepository(dbClient.db);
   const packageRepo = new DrizzlePackageRepository(dbClient.db);
   const pcRepo = new DrizzlePcRepository(dbClient.db);
+  const statusRepo = new DrizzleStatusRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
+
+  const healthChecker = {
+    async checkDatabase(): Promise<"ok" | "unavailable"> {
+      return (await dbClient.checkHealth()) ? "ok" : "unavailable";
+    },
+    async checkRedis(): Promise<"ok" | "unavailable"> {
+      try {
+        const pong = await redis.ping();
+        return pong === "PONG" ? "ok" : "unavailable";
+      } catch {
+        return "unavailable";
+      }
+    }
+  };
+
+  const statusService = new StatusService({
+    statusRepo,
+    healthChecker,
+    workerChecker: {
+      async checkWorker() {
+        try {
+          const val = await redis.get(WORKER_HEARTBEAT_KEY);
+          return { alive: Boolean(val), lastBeatAt: val };
+        } catch {
+          return { alive: false, lastBeatAt: null };
+        }
+      }
+    }
+  });
 
   const notificationDispatcher = new NotificationDispatcher(
     notificationRepo,
@@ -103,6 +135,8 @@ async function main(): Promise<void> {
     }
   });
 
+  await statusService.recordHealthSnapshot().catch(() => {});
+
   const app = await buildApp({
     config,
     authRepo,
@@ -114,22 +148,12 @@ async function main(): Promise<void> {
     packageTrackingService,
     pcRepo,
     pcService,
+    statusRepo,
+    statusService,
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },
-    healthChecker: {
-      async checkDatabase() {
-        return (await dbClient.checkHealth()) ? "ok" : "unavailable";
-      },
-      async checkRedis() {
-        try {
-          const pong = await redis.ping();
-          return pong === "PONG" ? "ok" : "unavailable";
-        } catch {
-          return "unavailable";
-        }
-      }
-    }
+    healthChecker
   });
 
   const shutdown = async (): Promise<void> => {

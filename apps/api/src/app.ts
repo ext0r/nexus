@@ -22,6 +22,9 @@ import type { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { registerPcRoutes } from "./modules/pc/routes.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { registerRealtimeRoutes } from "./modules/realtime/routes.js";
+import { registerStatusRoutes } from "./modules/status/routes.js";
+import type { StatusRepository } from "./modules/status/status.repository.js";
+import type { StatusService } from "./modules/status/status.service.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
@@ -41,6 +44,8 @@ export interface AppDependencies {
   packageTrackingService?: PackageTrackingService;
   pcRepo?: PcRepository;
   pcService?: PcMonitoringService;
+  statusRepo?: StatusRepository;
+  statusService?: StatusService;
   healthChecker: HealthChecker;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
@@ -181,6 +186,14 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       authRepo,
       pcRepo: deps.pcRepo,
       pcService: deps.pcService
+    });
+  }
+
+  if (deps.statusService) {
+    registerStatusRoutes(app, {
+      config,
+      authRepo,
+      statusService: deps.statusService
     });
   }
 

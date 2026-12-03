@@ -551,6 +551,95 @@ export interface PcProcessHistoryResponse {
   processes: PcProcessHistoryItem[];
 }
 
+export type OverallServiceStatus =
+  | "operational"
+  | "degraded_performance"
+  | "partial_outage"
+  | "major_outage";
+
+export type ComponentStatusState =
+  | "operational"
+  | "degraded"
+  | "outage"
+  | "not_monitored";
+
+export type StatusComponentKey =
+  | "api"
+  | "database"
+  | "redis"
+  | "workers"
+  | "email_sync"
+  | "package_tracking"
+  | "pc_monitoring"
+  | "xcc_monitoring";
+
+export type IncidentStatus =
+  | "investigating"
+  | "identified"
+  | "monitoring"
+  | "resolved"
+  | "scheduled";
+
+export type IncidentImpact = "none" | "minor" | "major" | "critical";
+
+export interface StatusComponentItem {
+  key: StatusComponentKey;
+  name: string;
+  description: string;
+  status: ComponentStatusState;
+  uptime24hPct: number | null;
+  uptime7dPct: number | null;
+  uptime30dPct: number | null;
+  sampleCount24h: number;
+  sampleCount7d: number;
+  sampleCount30d: number;
+  lastCheckedAt: string | null;
+  note: string;
+}
+
+export interface StatusIncidentItem {
+  id: string;
+  title: string;
+  status: IncidentStatus;
+  impact: IncidentImpact;
+  isMaintenance: boolean;
+  affectedComponents: StatusComponentKey[];
+  message: string;
+  startedAt: string;
+  resolvedAt: string | null;
+  updatedAt: string;
+}
+
+export interface CreateStatusIncidentRequest {
+  title: string;
+  status: IncidentStatus;
+  impact: IncidentImpact;
+  isMaintenance?: boolean;
+  affectedComponents: StatusComponentKey[];
+  message: string;
+  startedAt?: string;
+}
+
+export interface UpdateStatusIncidentRequest {
+  title?: string;
+  status?: IncidentStatus;
+  impact?: IncidentImpact;
+  affectedComponents?: StatusComponentKey[];
+  message?: string;
+  resolvedAt?: string | null;
+}
+
+export interface PublicStatusResponse {
+  overallStatus: OverallServiceStatus;
+  overallLabel: string;
+  generatedAt: string;
+  components: StatusComponentItem[];
+  activeIncidents: StatusIncidentItem[];
+  scheduledMaintenance: StatusIncidentItem[];
+  recentIncidents: StatusIncidentItem[];
+}
+
+
 
 
 

@@ -25,6 +25,8 @@ import { PackageTrackingService } from "./modules/packages/tracking.service.js";
 import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
 import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
+import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
+import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import {
   createQueueRegistry,
@@ -33,6 +35,8 @@ import {
   QUEUE_NOTIFICATIONS,
   QUEUE_PACKAGE_POLL,
   QUEUE_PC_WATCHDOG,
+  QUEUE_STATUS_PROBE,
+  WORKER_HEARTBEAT_KEY,
   type MailSyncJobData,
   type NotificationDispatchJobData
 } from "./workers/queues.js";
@@ -50,6 +54,7 @@ async function main(): Promise<void> {
   const mailRepo = new DrizzleMailRepository(dbClient.db);
   const packageRepo = new DrizzlePackageRepository(dbClient.db);
   const pcRepo = new DrizzlePcRepository(dbClient.db);
+  const statusRepo = new DrizzleStatusRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
   const dispatcher = new NotificationDispatcher(notificationRepo, realtimeHub, [
     new NtfyTransport(config),
@@ -78,6 +83,45 @@ async function main(): Promise<void> {
     pcRepo,
     notificationDispatcher: dispatcher,
     realtimeHub
+  });
+
+  const publishWorkerHeartbeat = async (): Promise<void> => {
+    await workerConnection.set(WORKER_HEARTBEAT_KEY, new Date().toISOString(), "EX", 90);
+  };
+
+  await publishWorkerHeartbeat();
+  const heartbeatTimer = setInterval(() => {
+    void publishWorkerHeartbeat().catch((err) => {
+      console.error("Failed to publish worker heartbeat:", err);
+    });
+  }, 20_000);
+  heartbeatTimer.unref();
+
+  const statusService = new StatusService({
+    statusRepo,
+    healthChecker: {
+      async checkDatabase() {
+        return (await dbClient.checkHealth()) ? "ok" : "unavailable";
+      },
+      async checkRedis() {
+        try {
+          const pong = await workerConnection.ping();
+          return pong === "PONG" ? "ok" : "unavailable";
+        } catch {
+          return "unavailable";
+        }
+      }
+    },
+    workerChecker: {
+      async checkWorker() {
+        try {
+          const val = await workerConnection.get(WORKER_HEARTBEAT_KEY);
+          return { alive: Boolean(val), lastBeatAt: val };
+        } catch {
+          return { alive: false, lastBeatAt: null };
+        }
+      }
+    }
   });
 
   const mailSyncService = new MailSyncService({
@@ -133,12 +177,21 @@ async function main(): Promise<void> {
     { connection: workerConnection, concurrency: 1 }
   );
 
+  const statusProbeWorker = new Worker<Record<string, never>>(
+    QUEUE_STATUS_PROBE,
+    async () => {
+      await statusService.recordHealthSnapshot();
+    },
+    { connection: workerConnection, concurrency: 1 }
+  );
+
   const maintenanceWorker = new Worker<Record<string, never>>(
     QUEUE_MAINTENANCE,
     async () => {
       const now = new Date();
       await authRepo.deleteExpiredPairingCodes(now);
       await authRepo.deleteExpiredSessions(now);
+      await statusRepo.pruneOldSamples(new Date(now.getTime() - 35 * 24 * 60 * 60 * 1000));
     },
     { connection: workerConnection, concurrency: 1 }
   );
@@ -167,11 +220,21 @@ async function main(): Promise<void> {
     { name: "check-offline-pc-hosts", data: {} }
   );
 
+  await registry.statusProbeQueue.upsertJobScheduler(
+    "probe-service-status",
+    { every: 60 * 1000 },
+    { name: "probe-service-status", data: {} }
+  );
+
+  await statusService.recordHealthSnapshot().catch(() => {});
+
   const shutdown = async (): Promise<void> => {
+    clearInterval(heartbeatTimer);
     await notificationsWorker.close();
     await mailSyncWorker.close();
     await packagePollWorker.close();
     await pcWatchdogWorker.close();
+    await statusProbeWorker.close();
     await maintenanceWorker.close();
     await registry.close();
     await workerConnection.quit();
