@@ -39,6 +39,8 @@ describe("Nexus public web routes and design hygiene", () => {
         { path: "/", title: "Nexus | Personal Command Center", expectedText: "/login" },
         { path: "/status", title: "System Status | Nexus", expectedText: "/api/v1/status/public" },
         { path: "/login", title: "Console & Sign In | Nexus", expectedText: "First-time setup" }
+        { path: "/login", title: "Console & Sign In | Nexus", expectedText: "First-time setup" },
+        { path: "/dashboard", title: "Console & Sign In | Nexus", expectedText: "Connected Accounts" }
       ];
 
       for (const page of htmlPages) {
@@ -46,6 +48,7 @@ describe("Nexus public web routes and design hygiene", () => {
         expect(res.statusCode).toBe(200);
         expect(res.headers["content-type"]).toContain("text/html");
         expect(res.headers["content-security-policy"]).toContain("default-src 'self'");
+        expect(res.headers["content-security-policy"]).toContain("wss:");
 
         const html = res.body;
         expect(html).toContain("<!DOCTYPE html>");

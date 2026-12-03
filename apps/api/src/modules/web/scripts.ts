@@ -342,6 +342,46 @@ export const LOGIN_JS = `const SESSION_STORAGE_KEY = "nexus_web_session";
 
 let pendingChallengeToken = null;
 let lastSigninMeta = { deviceName: "Nexus Web Console" };
+let activeView = "overview";
+let refreshPromise = null;
+let wsSocket = null;
+let wsReconnectTimer = null;
+let wsBackoffMs = 2000;
+
+let state = {
+  accounts: [],
+  threads: [],
+  selectedThreadId: null,
+  inboxCategory: "",
+  inboxUnreadOnly: false,
+  packages: [],
+  selectedPackageId: null,
+  pkgShowArchived: false,
+  pcHosts: [],
+  selectedPcHostId: null,
+  pcRange: "1h",
+  pcAnalytics: null,
+  pcSnapshot: null,
+  xccNodes: [],
+  selectedXccNodeId: null,
+  xccRange: "1h",
+  xccAnalytics: null,
+  notifications: [],
+  notifUnreadOnly: false,
+  devices: [],
+  sessions: [],
+  auditEvents: []
+};
+
+const VIEW_TITLES = {
+  overview: "Command Console",
+  inbox: "Unified Inbox",
+  packages: "Package Tracking",
+  pc: "Windows PC Monitor",
+  xcc: "XCC Infrastructure Fleet",
+  notifications: "Notifications",
+  security: "Security & Devices"
+};
 
 const authCard = document.getElementById("auth-card");
 const sessionPanel = document.getElementById("session-panel");
@@ -349,6 +389,10 @@ const errorBox = document.getElementById("auth-error");
 const errorText = document.getElementById("auth-error-text");
 const successBox = document.getElementById("auth-success");
 const successText = document.getElementById("auth-success-text");
+const consoleErrorBox = document.getElementById("console-error");
+const consoleErrorText = document.getElementById("console-error-text");
+const consoleSuccessBox = document.getElementById("console-success");
+const consoleSuccessText = document.getElementById("console-success-text");
 
 const tabSignin = document.getElementById("tab-signin");
 const tabBootstrap = document.getElementById("tab-bootstrap");
@@ -385,12 +429,24 @@ async function loadTopbarStatus() {
 }
 
 function showError(msg) {
+  if (sessionPanel && !sessionPanel.classList.contains("hidden")) {
+    if (consoleSuccessBox) consoleSuccessBox.classList.add("hidden");
+    if (consoleErrorText) consoleErrorText.textContent = msg;
+    if (consoleErrorBox) consoleErrorBox.classList.remove("hidden");
+    return;
+  }
   if (successBox) successBox.classList.add("hidden");
   if (errorText) errorText.textContent = msg;
   if (errorBox) errorBox.classList.remove("hidden");
 }
 
 function showSuccess(msg) {
+  if (sessionPanel && !sessionPanel.classList.contains("hidden")) {
+    if (consoleErrorBox) consoleErrorBox.classList.add("hidden");
+    if (consoleSuccessText) consoleSuccessText.textContent = msg;
+    if (consoleSuccessBox) consoleSuccessBox.classList.remove("hidden");
+    return;
+  }
   if (errorBox) errorBox.classList.add("hidden");
   if (successText) successText.textContent = msg;
   if (successBox) successBox.classList.remove("hidden");
@@ -399,6 +455,8 @@ function showSuccess(msg) {
 function clearAlerts() {
   if (errorBox) errorBox.classList.add("hidden");
   if (successBox) successBox.classList.add("hidden");
+  if (consoleErrorBox) consoleErrorBox.classList.add("hidden");
+  if (consoleSuccessBox) consoleSuccessBox.classList.add("hidden");
 }
 
 function switchTab(mode) {
@@ -420,22 +478,26 @@ function switchTab(mode) {
 
 function getStoredSession() {
   try {
-    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY) || sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
   } catch {
     return null;
   }
 }
 
 function saveSession(data) {
-  sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(data));
-}
-
-function clearSession() {
+  const serialized = JSON.stringify(data);
+  localStorage.setItem(SESSION_STORAGE_KEY, serialized);
   sessionStorage.removeItem(SESSION_STORAGE_KEY);
 }
 
-async function fetchJson(url, options) {
+function clearSession() {
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+  sessionStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
+async function rawFetchJson(url, options) {
   const res = await fetch(url, options);
   const text = await res.text();
   let data = null;
@@ -452,6 +514,142 @@ async function fetchJson(url, options) {
     throw error;
   }
   return data;
+}
+
+async function refreshStoredSession() {
+  if (refreshPromise) return refreshPromise;
+  const session = getStoredSession();
+  if (!session || !session.refreshToken) {
+    throw new Error("No refresh token available.");
+  }
+  refreshPromise = (async () => {
+    const renewed = await rawFetchJson("/api/v1/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: session.refreshToken })
+    });
+    saveSession(renewed);
+    return renewed;
+  })();
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
+  }
+}
+
+async function apiJson(url, options) {
+  const session = getStoredSession();
+  const buildOpts = (token) => {
+    const headers = Object.assign({}, (options && options.headers) || {});
+    if (token) headers.Authorization = "Bearer " + token;
+    return Object.assign({}, options || {}, { headers });
+  };
+
+  try {
+    return await rawFetchJson(url, buildOpts(session ? session.accessToken : null));
+  } catch (err) {
+    if (err && err.status === 401 && session && session.refreshToken) {
+      try {
+        const renewed = await refreshStoredSession();
+        return await rawFetchJson(url, buildOpts(renewed.accessToken));
+      } catch {
+        handleSessionExpired();
+        throw err;
+      }
+    }
+    throw err;
+  }
+}
+
+function handleSessionExpired() {
+  disconnectWebSocket();
+  clearSession();
+  const avatar = document.getElementById("user-avatar");
+  if (avatar) avatar.textContent = "NX";
+  document.getElementById("rail-app-nav")?.classList.add("hidden");
+  document.getElementById("rail-public-nav")?.classList.remove("hidden");
+  document.getElementById("topbar-search-wrap")?.classList.add("hidden");
+  document.getElementById("ws-status-pill")?.classList.add("hidden");
+  document.getElementById("bell-link")?.classList.add("hidden");
+  sessionPanel?.classList.add("hidden");
+  authCard?.classList.remove("hidden");
+  showError("Session expired. Please sign in again.");
+}
+
+function setWsStatus(stateName, label) {
+  const pill = document.getElementById("ws-status-pill");
+  const text = document.getElementById("ws-status-text");
+  if (!pill || !text) return;
+  pill.classList.remove("hidden");
+  pill.className = "ws-live-pill " + stateName;
+  text.textContent = label;
+}
+
+function disconnectWebSocket() {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (wsSocket) {
+    try {
+      wsSocket.close();
+    } catch {
+      // Ignore close error
+    }
+    wsSocket = null;
+  }
+}
+
+async function connectWebSocket() {
+  disconnectWebSocket();
+  const session = getStoredSession();
+  if (!session || !session.accessToken) return;
+
+  try {
+    setWsStatus("state-not_monitored", "Connecting...");
+    const ticketRes = await apiJson("/api/v1/ws/ticket", { method: "POST" });
+    const proto = location.protocol === "https:" ? "wss://" : "ws://";
+    const url = proto + location.host + "/api/v1/ws?ticket=" + encodeURIComponent(ticketRes.ticket);
+    const sock = new WebSocket(url);
+    wsSocket = sock;
+
+    sock.addEventListener("open", () => {
+      wsBackoffMs = 2000;
+      setWsStatus("state-operational", "Live");
+    });
+
+    sock.addEventListener("message", (evt) => {
+      let msg = null;
+      try {
+        msg = JSON.parse(evt.data);
+      } catch {
+        return;
+      }
+      if (!msg || !msg.type) return;
+      if (msg.type === "connected") {
+        setWsStatus("state-operational", "Live");
+        return;
+      }
+      if (msg.type.startsWith("pc_") || msg.type.startsWith("xcc_") || msg.type.startsWith("notification") || msg.type.startsWith("package_") || msg.type.startsWith("mail_")) {
+        void refreshActiveView();
+      }
+    });
+
+    sock.addEventListener("close", () => {
+      if (wsSocket !== sock) return;
+      wsSocket = null;
+      if (!getStoredSession()) return;
+      setWsStatus("state-degraded", "Reconnecting...");
+      const wait = wsBackoffMs;
+      wsBackoffMs = Math.min(30000, wsBackoffMs * 2);
+      wsReconnectTimer = setTimeout(() => {
+        void connectWebSocket();
+      }, wait);
+    });
+  } catch {
+    setWsStatus("state-degraded", "Polling mode");
+  }
 }
 
 function createSvgIcon(pathD) {
@@ -471,6 +669,940 @@ function createSvgIcon(pathD) {
   return svg;
 }
 
+function formatDuration(sec) {
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  if (d > 0) return d + "d " + h + "h";
+  const m = Math.floor((sec % 3600) / 60);
+  return h + "h " + m + "m";
+}
+
+function buildMicroTile(label, valueText, pct, caption, iconPath) {
+  const tile = document.createElement("div");
+  tile.className = "micro-tile";
+
+  const top = document.createElement("div");
+  top.className = "micro-tile-top";
+  const lbl = document.createElement("span");
+  lbl.className = "micro-tile-label";
+  const dot = document.createElement("span");
+  dot.className = "status-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const txt = document.createElement("span");
+  txt.textContent = label;
+  lbl.append(dot, txt);
+  top.appendChild(lbl);
+
+  if (iconPath) {
+    const badge = document.createElement("span");
+    badge.className = "micro-tile-badge";
+    badge.setAttribute("aria-hidden", "true");
+    badge.appendChild(createSvgIcon(iconPath));
+    top.appendChild(badge);
+  }
+
+  const val = document.createElement("div");
+  val.className = "micro-tile-value tabular is-colored";
+  val.textContent = valueText;
+
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const fill = document.createElement("div");
+  fill.className = "progress-fill";
+  fill.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
+  track.appendChild(fill);
+
+  const cap = document.createElement("div");
+  cap.className = "micro-tile-cap tabular";
+  cap.textContent = caption;
+
+  tile.append(top, val, track, cap);
+  return tile;
+}
+
+function buildPcHostCard(host) {
+  const card = document.createElement("article");
+  card.className = "fleet-node-card state-" + host.status;
+
+  const head = document.createElement("div");
+  head.className = "fleet-card-head";
+  const iconBox = document.createElement("div");
+  iconBox.className = "fleet-icon-box";
+  iconBox.setAttribute("aria-hidden", "true");
+  iconBox.appendChild(createSvgIcon("M2 3H14V11.5H2V3ZM5.5 13.5H10.5M8 11.5V13.5"));
+
+  const info = document.createElement("div");
+  const row = document.createElement("div");
+  row.className = "fleet-card-title-row";
+  const name = document.createElement("h3");
+  name.className = "fleet-card-title";
+  name.textContent = host.hostname;
+  const badge = document.createElement("span");
+  badge.className = "fleet-state-badge state-" + host.status;
+  badge.textContent = host.status.toUpperCase();
+  row.append(name, badge);
+  const sub = document.createElement("p");
+  sub.className = "fleet-card-sub";
+  sub.textContent = host.cpuModel + " | " + host.gpuModel;
+  info.append(row, sub);
+  head.append(iconBox, info);
+
+  const m = host.latestMetric;
+  const ramPct = m && m.ramTotalMb > 0 ? Math.round((m.ramUsedMb / m.ramTotalMb) * 100) : 0;
+  const gpuPct = m && m.gpuPct !== null ? Math.round(m.gpuPct) : 0;
+  const micro = document.createElement("div");
+  micro.className = "micro-tiles-grid";
+  micro.append(
+    buildMicroTile("CPU", m ? m.cpuPct.toFixed(0) + "%" : "N/A", m ? m.cpuPct : 0, m && m.cpuTempC !== null ? m.cpuTempC.toFixed(0) + " C" : host.osVersion, "M2 8.5H5L7 4.5L9 11.5L11 8.5H14"),
+    buildMicroTile("GPU", m && m.gpuPct !== null ? gpuPct + "%" : "N/A", gpuPct, m && m.gpuTempC !== null ? m.gpuTempC.toFixed(0) + " C" : "No GPU sample", "M3 12V7M8 12V4M13 12V8"),
+    buildMicroTile("RAM", m ? ramPct + "%" : "N/A", ramPct, m ? (m.ramUsedMb / 1024).toFixed(1) + " / " + (m.ramTotalMb / 1024).toFixed(1) + " GB" : (host.ramTotalMb / 1024).toFixed(0) + " GB total", "M3 4H13V12H3V4ZM3 7H13"),
+    buildMicroTile("DISK", m ? m.diskUsedPct.toFixed(0) + "%" : "N/A", m ? m.diskUsedPct : 0, m ? Math.round(m.diskReadKbps) + "r / " + Math.round(m.diskWriteKbps) + "w KB/s" : "No disk sample", "M3 5H13M3 8H13M3 11H9"),
+    buildMicroTile("NETWORK", m ? Math.round(m.netDownKbps) + " KB/s" : "N/A", m ? Math.min(100, m.netDownKbps / 200) : 0, m ? "Up " + Math.round(m.netUpKbps) + " KB/s" : "No network sample", "M3 12V4M3 12H13M5.5 9L8 6.5L10 8.5L13 5"),
+    buildMicroTile("UPTIME", m ? formatDuration(m.uptimeSec) : "N/A", m ? 100 : 0, host.lastHeartbeatAt ? "Last beat " + new Date(host.lastHeartbeatAt).toLocaleTimeString() : "Offline", "M8 4V8L10.5 9.5")
+  );
+
+  card.append(head, micro);
+  return card;
+}
+
+function buildXccNodeCard(node) {
+  const card = document.createElement("article");
+  card.className = "fleet-node-card state-" + node.status;
+
+  const head = document.createElement("div");
+  head.className = "fleet-card-head";
+  const iconBox = document.createElement("div");
+  iconBox.className = "fleet-icon-box";
+  iconBox.setAttribute("aria-hidden", "true");
+  iconBox.appendChild(createSvgIcon("M2.5 2.5H13.5V7H2.5V2.5ZM2.5 9H13.5V13.5H2.5V9Z"));
+
+  const info = document.createElement("div");
+  const row = document.createElement("div");
+  row.className = "fleet-card-title-row";
+  const name = document.createElement("h3");
+  name.className = "fleet-card-title";
+  name.textContent = node.name;
+  const badge = document.createElement("span");
+  badge.className = "fleet-state-badge state-" + node.status;
+  badge.textContent = node.status.toUpperCase();
+  row.append(name, badge);
+  const sub = document.createElement("p");
+  sub.className = "fleet-card-sub";
+  sub.textContent = node.hostname + " | " + node.osInfo;
+  info.append(row, sub);
+  head.append(iconBox, info);
+
+  const m = node.latestMetric;
+  const cpuPct = m ? m.cpuPct : 0;
+  const ramPct = m && m.ramTotalMb > 0 ? Math.round((m.ramUsedMb / m.ramTotalMb) * 100) : 0;
+  const diskPct = m && m.diskTotalGb > 0 ? Math.round((m.diskUsedGb / m.diskTotalGb) * 100) : 0;
+  const swapPct = m && m.swapTotalMb > 0 ? Math.round((m.swapUsedMb / m.swapTotalMb) * 100) : 0;
+
+  const micro = document.createElement("div");
+  micro.className = "micro-tiles-grid";
+  micro.append(
+    buildMicroTile("CPU", m ? cpuPct.toFixed(0) + "%" : "N/A", cpuPct, node.cpuCores + " cores", "M2 8.5H5L7 4.5L9 11.5L11 8.5H14"),
+    buildMicroTile("RAM", m ? ramPct + "%" : "N/A", ramPct, m ? (m.ramUsedMb / 1024).toFixed(1) + " / " + (m.ramTotalMb / 1024).toFixed(1) + " GB" : "No sample", "M3 4H13V12H3V4ZM3 7H13"),
+    buildMicroTile("DISK", m ? diskPct + "%" : "N/A", diskPct, m ? m.diskUsedGb.toFixed(1) + " / " + m.diskTotalGb.toFixed(0) + " GB" : "No sample", "M3 5H13M3 8H13M3 11H9"),
+    buildMicroTile("LOAD", m ? m.load1m.toFixed(2) : "N/A", m ? Math.min(100, m.load1m * 25) : 0, m ? "5m " + m.load5m.toFixed(2) + " | 15m " + m.load15m.toFixed(2) : "No sample", "M3 12V7M8 12V4M13 12V8"),
+    buildMicroTile("UPTIME", m ? formatDuration(m.uptimeSec) : "N/A", m ? 100 : 0, "Since reboot", "M8 4V8L10.5 9.5"),
+    buildMicroTile("SWAP", m && m.swapTotalMb > 0 ? swapPct + "%" : "Off", swapPct, m && m.swapTotalMb > 0 ? m.swapUsedMb + " / " + m.swapTotalMb + " MB" : "Swap disabled", "M4 6H12M10 4L12 6L10 8M12 10H4M6 12L4 10L6 8")
+  );
+
+  card.append(head, micro);
+
+  if (node.services && node.services.length > 0) {
+    const units = document.createElement("div");
+    units.className = "unit-pills-row";
+    for (const svc of node.services) {
+      const upill = document.createElement("span");
+      const cls = svc.activeState === "active" ? "state-operational" : "state-outage";
+      upill.className = "unit-pill " + cls;
+      const dot = document.createElement("span");
+      dot.className = "status-dot";
+      dot.setAttribute("aria-hidden", "true");
+      const utext = document.createElement("span");
+      utext.textContent = svc.unitName + " (" + svc.activeState + ")";
+      upill.append(dot, utext);
+      units.appendChild(upill);
+    }
+    card.appendChild(units);
+  }
+  return card;
+}
+
+function drawTelemetryCanvas(canvasId, points, seriesList) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(300, Math.floor(rect.width || 920));
+  const h = 220;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  ctx.fillStyle = "#0B0C10";
+  ctx.fillRect(0, 0, w, h);
+
+  const padL = 40;
+  const padR = 14;
+  const padT = 14;
+  const padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  ctx.strokeStyle = "#1D2028";
+  ctx.lineWidth = 1;
+  ctx.font = "11px Inter, Segoe UI, sans-serif";
+  ctx.fillStyle = "#7D8596";
+
+  for (let pct = 0; pct <= 100; pct += 25) {
+    const y = padT + plotH - (pct / 100) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(pct + "%", 6, y + 4);
+  }
+
+  if (!points || points.length === 0) {
+    ctx.fillStyle = "#9CA3AF";
+    ctx.fillText("No historical telemetry buckets available for this time range yet.", padL + 12, padT + plotH / 2);
+    return;
+  }
+
+  const count = points.length;
+  const xFor = (idx) => padL + (count === 1 ? plotW / 2 : (idx / (count - 1)) * plotW);
+
+  ctx.fillStyle = "rgba(107, 114, 128, 0.12)";
+  for (let i = 0; i < count; i++) {
+    if (points[i].isOfflineGap) {
+      const gx = xFor(i);
+      const stepW = count > 1 ? plotW / (count - 1) : plotW;
+      ctx.fillRect(gx - stepW / 2, padT, Math.max(2, stepW), plotH);
+    }
+  }
+
+  for (const s of seriesList) {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let drawing = false;
+    for (let i = 0; i < count; i++) {
+      const pt = points[i];
+      const val = pt.isOfflineGap ? null : s.extract(pt);
+      if (val === null || val === undefined || Number.isNaN(val)) {
+        drawing = false;
+        continue;
+      }
+      const x = xFor(i);
+      const clamped = Math.max(0, Math.min(100, val));
+      const y = padT + plotH - (clamped / 100) * plotH;
+      if (!drawing) {
+        ctx.moveTo(x, y);
+        drawing = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#7D8596";
+  const firstLabel = new Date(points[0].bucketAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const lastLabel = new Date(points[count - 1].bucketAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  ctx.fillText(firstLabel, padL, h - 6);
+  const lastWidth = ctx.measureText(lastLabel).width;
+  ctx.fillText(lastLabel, w - padR - lastWidth, h - 6);
+}
+
+function renderPairingResult(codeElId, cliElId, boxElId, pairingData, nameValue) {
+  const box = document.getElementById(boxElId);
+  const codeEl = document.getElementById(codeElId);
+  const cliEl = document.getElementById(cliElId);
+  if (!box || !codeEl || !cliEl) return;
+
+  codeEl.textContent = pairingData.pairingCode;
+  const baseUrl = location.origin;
+  if (pairingData.platform === "windows_agent") {
+    cliEl.textContent =
+      "dotnet run --project src/Nexus.Agent -- --pair " +
+      pairingData.pairingCode +
+      " --server " +
+      baseUrl;
+  } else if (pairingData.platform === "xcc_agent") {
+    cliEl.textContent =
+      "./nexus-xcc-agent -pair " +
+      pairingData.pairingCode +
+      " -server " +
+      baseUrl +
+      " -name \\"" +
+      (nameValue || "XCC-Node") +
+      "\\"";
+  } else {
+    cliEl.textContent =
+      "Pairing code for " +
+      pairingData.platform +
+      " (" +
+      (pairingData.scopes || []).join(", ") +
+      "), expires " +
+      new Date(pairingData.expiresAt).toLocaleTimeString();
+  }
+  box.classList.remove("hidden");
+}
+
+function renderOverviewView() {
+  const statNodes = document.getElementById("stat-nodes");
+  const statPackages = document.getElementById("stat-packages");
+  const statUnread = document.getElementById("stat-unread");
+  const statSessions = document.getElementById("stat-sessions");
+
+  const activeSessions = state.sessions.filter((s) => !s.revokedAt).length;
+  const activePkgs = state.packages.filter((p) => !p.isArchived).length;
+  const unreadAlerts = state.notifications.filter((n) => !n.readAt).length;
+
+  if (statNodes) statNodes.textContent = String(state.pcHosts.length + state.xccNodes.length);
+  if (statPackages) statPackages.textContent = String(activePkgs);
+  if (statUnread) statUnread.textContent = String(unreadAlerts);
+  if (statSessions) statSessions.textContent = String(activeSessions);
+
+  const fleetBox = document.getElementById("overview-fleet-container");
+  const fleetCount = document.getElementById("overview-fleet-count");
+  if (fleetBox) {
+    fleetBox.replaceChildren();
+    const total = state.pcHosts.length + state.xccNodes.length;
+    if (fleetCount) fleetCount.textContent = total + " hosts";
+    if (total === 0) {
+      fleetBox.className = "empty-state";
+      fleetBox.textContent = "No Windows PC or XCC server agents paired yet. Open PC Monitor or XCC Fleet to generate a pairing code.";
+    } else {
+      fleetBox.className = "fleet-content";
+      const grid = document.createElement("div");
+      grid.className = "fleet-cards-grid";
+      for (const host of state.pcHosts) grid.appendChild(buildPcHostCard(host));
+      for (const node of state.xccNodes) grid.appendChild(buildXccNodeCard(node));
+      fleetBox.appendChild(grid);
+    }
+  }
+
+  const tbody = document.getElementById("overview-notif-tbody");
+  if (tbody) {
+    tbody.replaceChildren();
+    const slice = state.notifications.slice(0, 6);
+    if (slice.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.textContent = "No alerts recorded yet.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    } else {
+      for (const n of slice) {
+        const tr = document.createElement("tr");
+        const tdA = document.createElement("td");
+        const p = document.createElement("div");
+        p.className = "flow-row-primary";
+        p.textContent = n.title;
+        const s = document.createElement("div");
+        s.className = "flow-row-sub";
+        s.textContent = n.body;
+        tdA.append(p, s);
+
+        const tdCat = document.createElement("td");
+        const chip = document.createElement("span");
+        chip.className = "flow-chip";
+        chip.textContent = n.category.replace(/_/g, " ");
+        tdCat.appendChild(chip);
+
+        const tdTime = document.createElement("td");
+        tdTime.className = "tabular";
+        tdTime.textContent = new Date(n.createdAt).toLocaleString();
+
+        const tdState = document.createElement("td");
+        const pill = document.createElement("span");
+        pill.className = n.readAt ? "flow-status-muted" : "flow-status-active";
+        pill.textContent = n.readAt ? "Read" : "Unread";
+        tdState.appendChild(pill);
+
+        const tdAct = document.createElement("td");
+        if (!n.readAt) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-sm";
+          btn.textContent = "Mark read";
+          btn.addEventListener("click", () => {
+            void markNotificationRead(n.id);
+          });
+          tdAct.appendChild(btn);
+        } else {
+          tdAct.textContent = "Done";
+        }
+        tr.append(tdA, tdCat, tdTime, tdState, tdAct);
+        tbody.appendChild(tr);
+      }
+    }
+  }
+}
+
+function renderInboxView() {
+  const accRow = document.getElementById("inbox-accounts-row");
+  if (accRow) {
+    accRow.replaceChildren();
+    if (state.accounts.length === 0) {
+      const span = document.createElement("span");
+      span.className = "field-help";
+      span.textContent = "No mailboxes connected yet.";
+      accRow.appendChild(span);
+    } else {
+      for (const acc of state.accounts) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip-filter-btn";
+        chip.textContent = acc.displayName + " (" + acc.provider + ") - Sync";
+        chip.addEventListener("click", async () => {
+          clearAlerts();
+          try {
+            await apiJson("/api/v1/mail/accounts/" + acc.id + "/sync", { method: "POST" });
+            showSuccess("Synced " + acc.emailAddress + ".");
+            await loadInboxData();
+          } catch (err) {
+            showError(err instanceof Error ? err.message : "Sync failed.");
+          }
+        });
+        accRow.appendChild(chip);
+      }
+    }
+  }
+
+  const tbody = document.getElementById("inbox-tbody");
+  const countLabel = document.getElementById("inbox-count-label");
+  if (countLabel) countLabel.textContent = state.threads.length + " threads";
+  if (tbody) {
+    tbody.replaceChildren();
+    if (state.threads.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.textContent = "No email threads match the current filter.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    } else {
+      for (const th of state.threads) {
+        const tr = document.createElement("tr");
+        tr.setAttribute("data-search", (th.subject + " " + th.snippet + " " + th.category).toLowerCase());
+        const tdSub = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm";
+        btn.textContent = th.subject || "(No subject)";
+        btn.addEventListener("click", () => {
+          void openThreadDetail(th.id);
+        });
+        const snip = document.createElement("div");
+        snip.className = "flow-row-sub";
+        snip.textContent = th.snippet;
+        tdSub.append(btn, snip);
+
+        const tdCat = document.createElement("td");
+        const c = document.createElement("span");
+        c.className = "flow-chip";
+        c.textContent = th.category;
+        tdCat.appendChild(c);
+
+        const tdTime = document.createElement("td");
+        tdTime.className = "tabular";
+        tdTime.textContent = new Date(th.lastMessageAt).toLocaleString();
+
+        const tdState = document.createElement("td");
+        const pill = document.createElement("span");
+        pill.className = th.unreadCount > 0 ? "flow-status-active" : "flow-status-muted";
+        pill.textContent = th.unreadCount > 0 ? th.unreadCount + " unread" : "Read";
+        tdState.appendChild(pill);
+
+        tr.append(tdSub, tdCat, tdTime, tdState);
+        tbody.appendChild(tr);
+      }
+    }
+  }
+  applyRowFilter();
+}
+
+async function openThreadDetail(threadId) {
+  state.selectedThreadId = threadId;
+  const panel = document.getElementById("inbox-detail");
+  if (!panel) return;
+  panel.replaceChildren();
+  const loading = document.createElement("div");
+  loading.className = "empty-state";
+  loading.textContent = "Loading thread messages...";
+  panel.appendChild(loading);
+
+  try {
+    const detail = await apiJson("/api/v1/mail/threads/" + threadId);
+    panel.replaceChildren();
+    const title = document.createElement("h3");
+    title.className = "flow-table-title";
+    title.textContent = detail.thread.subject || "(No subject)";
+
+    const actions = document.createElement("div");
+    actions.className = "action-row";
+
+    const readBtn = document.createElement("button");
+    readBtn.type = "button";
+    readBtn.className = "btn btn-sm";
+    readBtn.textContent = detail.thread.unreadCount > 0 ? "Mark read" : "Mark unread";
+    readBtn.addEventListener("click", async () => {
+      await apiJson("/api/v1/mail/threads/" + threadId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isRead: detail.thread.unreadCount > 0 })
+      });
+      await loadInboxData();
+      await openThreadDetail(threadId);
+    });
+
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = "btn btn-sm";
+    starBtn.textContent = detail.thread.isStarred ? "Unstar" : "Star";
+    starBtn.addEventListener("click", async () => {
+      await apiJson("/api/v1/mail/threads/" + threadId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isStarred: !detail.thread.isStarred })
+      });
+      await loadInboxData();
+      await openThreadDetail(threadId);
+    });
+
+    const archBtn = document.createElement("button");
+    archBtn.type = "button";
+    archBtn.className = "btn btn-sm";
+    archBtn.textContent = detail.thread.isArchived ? "Unarchive" : "Archive";
+    archBtn.addEventListener("click", async () => {
+      await apiJson("/api/v1/mail/threads/" + threadId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isArchived: !detail.thread.isArchived })
+      });
+      await loadInboxData();
+    });
+
+    actions.append(readBtn, starBtn, archBtn);
+    panel.append(title, actions);
+
+    for (const msg of detail.messages || []) {
+      const box = document.createElement("article");
+      box.className = "detail-message-item";
+      const from = document.createElement("div");
+      from.className = "flow-row-primary";
+      from.textContent = msg.fromAddr;
+      const meta = document.createElement("div");
+      meta.className = "flow-row-sub tabular";
+      meta.textContent = new Date(msg.receivedAt).toLocaleString();
+      const body = document.createElement("pre");
+      body.className = "detail-message-body";
+      body.textContent = msg.bodyText || "";
+      box.append(from, meta, body);
+      panel.appendChild(box);
+    }
+  } catch (err) {
+    panel.replaceChildren();
+    const e = document.createElement("div");
+    e.className = "empty-state";
+    e.textContent = err instanceof Error ? err.message : "Failed to load thread.";
+    panel.appendChild(e);
+  }
+}
+
+function renderPackagesView() {
+  const tbody = document.getElementById("packages-tbody");
+  const countLabel = document.getElementById("pkg-count-label");
+  if (countLabel) countLabel.textContent = state.packages.length + " parcels";
+  if (!tbody) return;
+  tbody.replaceChildren();
+
+  if (state.packages.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.textContent = "No packages tracked yet. Click + Track Package to add one.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const pkg of state.packages) {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-search", ((pkg.customLabel || "") + " " + pkg.trackingNumber + " " + pkg.carrierName + " " + pkg.status).toLowerCase());
+
+    const tdParcel = document.createElement("td");
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn btn-sm";
+    openBtn.textContent = pkg.customLabel || pkg.trackingNumber;
+    openBtn.addEventListener("click", () => {
+      void openPackageDetail(pkg.id);
+    });
+    const sub = document.createElement("div");
+    sub.className = "flow-row-sub tabular";
+    sub.textContent = pkg.trackingNumber;
+    tdParcel.append(openBtn, sub);
+
+    const tdCarrier = document.createElement("td");
+    const c1 = document.createElement("span");
+    c1.className = "flow-chip";
+    c1.textContent = pkg.carrierName + " | " + (pkg.trackingSource === "email_parsed" ? "Email-tracked" : "Direct API");
+    tdCarrier.appendChild(c1);
+
+    const tdStatus = document.createElement("td");
+    const sp = document.createElement("span");
+    sp.className = pkg.status === "delivered" ? "flow-status-active" : "flow-chip";
+    sp.textContent = pkg.status.replace(/_/g, " ");
+    tdStatus.appendChild(sp);
+
+    const tdAct = document.createElement("td");
+    const refBtn = document.createElement("button");
+    refBtn.type = "button";
+    refBtn.className = "btn btn-sm";
+    refBtn.textContent = "Refresh";
+    refBtn.addEventListener("click", async () => {
+      try {
+        await apiJson("/api/v1/packages/" + pkg.id + "/refresh", { method: "POST" });
+        await loadPackagesData();
+        if (state.selectedPackageId === pkg.id) await openPackageDetail(pkg.id);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : "Refresh failed.");
+      }
+    });
+    tdAct.appendChild(refBtn);
+
+    tr.append(tdParcel, tdCarrier, tdStatus, tdAct);
+    tbody.appendChild(tr);
+  }
+  applyRowFilter();
+}
+
+async function openPackageDetail(packageId) {
+  state.selectedPackageId = packageId;
+  const panel = document.getElementById("package-detail");
+  if (!panel) return;
+  panel.replaceChildren();
+  const loading = document.createElement("div");
+  loading.className = "empty-state";
+  loading.textContent = "Loading tracking events...";
+  panel.appendChild(loading);
+
+  try {
+    const detail = await apiJson("/api/v1/packages/" + packageId);
+    const pkg = detail.package;
+    panel.replaceChildren();
+
+    const title = document.createElement("h3");
+    title.className = "flow-table-title";
+    title.textContent = pkg.customLabel || pkg.trackingNumber;
+
+    const meta = document.createElement("p");
+    meta.className = "field-help tabular";
+    meta.textContent = pkg.carrierName + " | " + pkg.trackingNumber + " | Status: " + pkg.status.replace(/_/g, " ");
+
+    const actions = document.createElement("div");
+    actions.className = "action-row";
+
+    const archBtn = document.createElement("button");
+    archBtn.type = "button";
+    archBtn.className = "btn btn-sm";
+    archBtn.textContent = pkg.isArchived ? "Unarchive" : "Archive";
+    archBtn.addEventListener("click", async () => {
+      await apiJson("/api/v1/packages/" + pkg.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isArchived: !pkg.isArchived })
+      });
+      await loadPackagesData();
+      await openPackageDetail(pkg.id);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-sm btn-danger";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", async () => {
+      await apiJson("/api/v1/packages/" + pkg.id, { method: "DELETE" });
+      state.selectedPackageId = null;
+      panel.replaceChildren();
+      const d = document.createElement("div");
+      d.className = "empty-state";
+      d.textContent = "Package deleted.";
+      panel.appendChild(d);
+      await loadPackagesData();
+    });
+    actions.append(archBtn, delBtn);
+
+    if (pkg.trackingUrl) {
+      const link = document.createElement("a");
+      link.href = pkg.trackingUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.className = "btn btn-sm";
+      link.textContent = "Carrier Lookup";
+      actions.appendChild(link);
+    }
+
+    panel.append(title, meta, actions);
+
+    const events = detail.events || [];
+    if (events.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No carrier events recorded yet.";
+      panel.appendChild(empty);
+    } else {
+      for (const ev of events) {
+        const item = document.createElement("div");
+        item.className = "detail-message-item";
+        const d = document.createElement("div");
+        d.className = "flow-row-primary";
+        d.textContent = ev.description;
+        const m = document.createElement("div");
+        m.className = "flow-row-sub tabular";
+        m.textContent = new Date(ev.occurredAt).toLocaleString() + (ev.location ? " | " + ev.location : "");
+        item.append(d, m);
+        panel.appendChild(item);
+      }
+    }
+  } catch (err) {
+    panel.replaceChildren();
+    const e = document.createElement("div");
+    e.className = "empty-state";
+    e.textContent = err instanceof Error ? err.message : "Failed to load package.";
+    panel.appendChild(e);
+  }
+}
+
+function renderPcView() {
+  const hostsBox = document.getElementById("pc-hosts-container");
+  const chartCard = document.getElementById("pc-chart-card");
+  if (hostsBox) {
+    hostsBox.replaceChildren();
+    if (state.pcHosts.length === 0) {
+      hostsBox.className = "empty-state";
+      hostsBox.textContent = "No Windows PC agent paired yet. Generate a pairing code above and pair agents/windows-agent.";
+      chartCard?.classList.add("hidden");
+    } else {
+      hostsBox.className = "fleet-content";
+      const grid = document.createElement("div");
+      grid.className = "fleet-cards-grid";
+      for (const h of state.pcHosts) grid.appendChild(buildPcHostCard(h));
+      hostsBox.appendChild(grid);
+      chartCard?.classList.remove("hidden");
+    }
+  }
+
+  if (state.pcAnalytics) {
+    const sum = state.pcAnalytics.summary;
+    const sumEl = document.getElementById("pc-analytics-summary");
+    if (sumEl && sum) {
+      const up = sum.uptimePctInRange !== null ? sum.uptimePctInRange.toFixed(1) + "% online" : "Pending";
+      const maxCpu = sum.maxCpuPct !== null ? sum.maxCpuPct.toFixed(0) + "% max CPU" : "-";
+      sumEl.textContent = "Range " + state.pcRange + " | " + up + " | " + maxCpu;
+    }
+    drawTelemetryCanvas("pc-chart-canvas", state.pcAnalytics.points || [], [
+      { color: "#22C55E", extract: (p) => p.cpuPctAvg },
+      { color: "#8B5CF6", extract: (p) => p.gpuPctAvg },
+      { color: "#60A5FA", extract: (p) => p.ramUsedMbAvg && p.ramTotalMbAvg ? (p.ramUsedMbAvg / p.ramTotalMbAvg) * 100 : null }
+    ]);
+  }
+
+  const procBody = document.getElementById("pc-processes-tbody");
+  const procUpd = document.getElementById("pc-proc-updated");
+  const snap = state.pcSnapshot;
+  if (procUpd) procUpd.textContent = snap && snap.updatedAt ? new Date(snap.updatedAt).toLocaleTimeString() : "";
+  if (procBody) {
+    procBody.replaceChildren();
+    const procs = snap && snap.processes ? snap.processes.slice(0, 15) : [];
+    if (procs.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.textContent = "No live process snapshot yet.";
+      tr.appendChild(td);
+      procBody.appendChild(tr);
+    } else {
+      for (const pr of procs) {
+        const tr = document.createElement("tr");
+        const tdN = document.createElement("td");
+        tdN.textContent = pr.processName;
+        const tdP = document.createElement("td");
+        tdP.className = "tabular";
+        tdP.textContent = String(pr.pid);
+        const tdC = document.createElement("td");
+        tdC.className = "tabular";
+        tdC.textContent = pr.cpuPct.toFixed(1) + "%";
+        const tdR = document.createElement("td");
+        tdR.className = "tabular";
+        tdR.textContent = Math.round(pr.ramMb) + " MB";
+        tr.append(tdN, tdP, tdC, tdR);
+        procBody.appendChild(tr);
+      }
+    }
+  }
+
+  const disksBox = document.getElementById("pc-disks-container");
+  if (disksBox) {
+    disksBox.replaceChildren();
+    const disks = snap && snap.disksHealth ? snap.disksHealth : [];
+    if (disks.length === 0) {
+      disksBox.className = "empty-state";
+      disksBox.textContent = "No disk health snapshot yet.";
+    } else {
+      disksBox.className = "detail-card";
+      for (const d of disks) {
+        const box = document.createElement("div");
+        box.className = "detail-message-item";
+        const p = document.createElement("div");
+        p.className = "flow-row-primary";
+        p.textContent = d.mount + " (" + d.name + ") - " + d.healthStatus;
+        const m = document.createElement("div");
+        m.className = "flow-row-sub tabular";
+        m.textContent = d.usedGb.toFixed(1) + " / " + d.totalGb.toFixed(1) + " GB used" + (d.temperatureC !== null ? " | " + d.temperatureC + " C" : "");
+        box.append(p, m);
+        disksBox.appendChild(box);
+      }
+    }
+  }
+}
+
+function renderXccNodes() {
+  const container = document.getElementById("xcc-nodes-container");
+  const countLabel = document.getElementById("xcc-count-label");
+  const chartCard = document.getElementById("xcc-chart-card");
+  const select = document.getElementById("xcc-node-select");
+
+  if (!container) return;
+  container.replaceChildren();
+  if (countLabel) countLabel.textContent = state.xccNodes.length + " nodes";
+
+  if (state.xccNodes.length === 0) {
+    container.className = "empty-state";
+    container.textContent = "No XCC server nodes paired yet. Generate a pairing code above to connect agents/xcc-agent on an Ubuntu server.";
+    chartCard?.classList.add("hidden");
+    return;
+  }
+
+  container.className = "fleet-content";
+  const grid = document.createElement("div");
+  grid.className = "fleet-cards-grid";
+  for (const node of state.xccNodes) {
+    grid.appendChild(buildXccNodeCard(node));
+  }
+  container.appendChild(grid);
+
+  if (select) {
+    select.replaceChildren();
+    for (const node of state.xccNodes) {
+      const opt = document.createElement("option");
+      opt.value = node.id;
+      opt.textContent = node.name + " (" + node.hostname + ")";
+      if (node.id === state.selectedXccNodeId) opt.selected = true;
+      select.appendChild(opt);
+    }
+  }
+  chartCard?.classList.remove("hidden");
+
+  if (state.xccAnalytics) {
+    drawTelemetryCanvas("xcc-chart-canvas", state.xccAnalytics.points || [], [
+      { color: "#22C55E", extract: (p) => p.cpuPctAvg },
+      { color: "#60A5FA", extract: (p) => p.ramUsedMbAvg && p.ramTotalMbAvg ? (p.ramUsedMbAvg / p.ramTotalMbAvg) * 100 : null }
+    ]);
+  }
+}
+
+function renderNotificationsTable(items) {
+  const tbody = document.getElementById("notifications-tbody");
+  const countLabel = document.getElementById("notifications-count-label");
+  const bell = document.getElementById("bell-badge");
+  const railBadge = document.getElementById("rail-notif-badge");
+  const unread = items.filter((n) => !n.readAt).length;
+  if (countLabel) countLabel.textContent = items.length + " loaded, " + unread + " unread";
+  if (bell) {
+    bell.textContent = String(unread);
+    bell.classList.toggle("hidden", unread === 0);
+  }
+  if (railBadge) {
+    railBadge.textContent = String(unread);
+    railBadge.classList.toggle("hidden", unread === 0);
+  }
+  if (!tbody) return;
+  tbody.replaceChildren();
+
+  const visible = state.notifUnreadOnly ? items.filter((n) => !n.readAt) : items;
+  if (visible.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.textContent = state.notifUnreadOnly ? "No unread notifications." : "No notifications recorded yet.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const n of visible) {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-search", (n.title + " " + n.body + " " + n.category).toLowerCase());
+
+    const tdMain = document.createElement("td");
+    const title = document.createElement("div");
+    title.className = "flow-row-primary";
+    title.textContent = n.title;
+    const body = document.createElement("div");
+    body.className = "flow-row-sub";
+    body.textContent = n.body;
+    tdMain.append(title, body);
+
+    const tdCat = document.createElement("td");
+    const chip = document.createElement("span");
+    chip.className = "flow-chip";
+    chip.textContent = n.category.replace(/_/g, " ");
+    tdCat.appendChild(chip);
+
+    const tdPri = document.createElement("td");
+    tdPri.textContent = n.priority;
+
+    const tdTime = document.createElement("td");
+    tdTime.className = "tabular";
+    tdTime.textContent = new Date(n.createdAt).toLocaleString();
+
+    const tdState = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = n.readAt ? "flow-status-muted" : "flow-status-active";
+    pill.textContent = n.readAt ? "Read" : "Unread";
+    tdState.appendChild(pill);
+
+    const tdAct = document.createElement("td");
+    if (!n.readAt) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm";
+      btn.textContent = "Mark read";
+      btn.addEventListener("click", () => {
+        void markNotificationRead(n.id);
+      });
+      tdAct.appendChild(btn);
+    } else {
+      tdAct.textContent = "Read";
+    }
+
+    tr.append(tdMain, tdCat, tdPri, tdTime, tdState, tdAct);
+    tbody.appendChild(tr);
+  }
+  applyRowFilter();
+}
+
 function renderDevicesTable(devices) {
   const tbody = document.getElementById("devices-tbody");
   const countLabel = document.getElementById("devices-count-label");
@@ -481,7 +1613,7 @@ function renderDevicesTable(devices) {
   if (!devices || devices.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 5;
+    td.colSpan = 6;
     td.textContent = "No registered devices yet.";
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -490,8 +1622,8 @@ function renderDevicesTable(devices) {
 
   for (const dev of devices) {
     const tr = document.createElement("tr");
-
     tr.setAttribute("data-search", (dev.name + " " + dev.platform + " " + (dev.scopes || []).join(" ")).toLowerCase());
+
     const tdName = document.createElement("td");
     const cell = document.createElement("div");
     cell.className = "flow-icon-cell";
@@ -530,76 +1662,110 @@ function renderDevicesTable(devices) {
     pill.textContent = dev.revokedAt ? "Revoked" : "Active";
     tdStatus.appendChild(pill);
 
-    tr.append(tdName, tdPlat, tdScopes, tdSeen, tdStatus);
-    tbody.appendChild(tr);
-  }
-}
+    const tdAct = document.createElement("td");
+    if (!dev.revokedAt) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm btn-danger";
+      btn.textContent = "Revoke";
+      btn.addEventListener("click", async () => {
+        try {
+          await apiJson("/api/v1/security/devices/" + dev.id, { method: "DELETE" });
+          showSuccess("Revoked device " + dev.name + ".");
+          await loadSecurityData();
+        } catch (err) {
+          showError(err instanceof Error ? err.message : "Failed to revoke device.");
+        }
+      });
+      tdAct.appendChild(btn);
+    } else {
+      tdAct.textContent = "Revoked";
+    }
 
-function renderNotificationsTable(items) {
-  const tbody = document.getElementById("notifications-tbody");
-  const countLabel = document.getElementById("notifications-count-label");
-  const bell = document.getElementById("bell-badge");
-  if (!tbody) return;
-  tbody.replaceChildren();
-  const unread = items.filter((n) => !n.readAt).length;
-  if (countLabel) countLabel.textContent = items.length + " recent, " + unread + " unread";
-  if (bell) {
-    bell.textContent = String(unread);
-    bell.classList.toggle("hidden", unread === 0);
-  }
-
-  if (items.length === 0) {
-    const tr = document.createElement("tr");
-    const td = document.createElement("td");
-    td.colSpan = 5;
-    td.textContent = "No notifications recorded yet.";
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-    return;
-  }
-
-  for (const n of items) {
-    const tr = document.createElement("tr");
-    tr.setAttribute("data-search", (n.title + " " + n.body + " " + n.category).toLowerCase());
-
-    const tdMain = document.createElement("td");
-    const title = document.createElement("div");
-    title.className = "flow-row-primary";
-    title.textContent = n.title;
-    const body = document.createElement("div");
-    body.className = "flow-row-sub";
-    body.textContent = n.body;
-    tdMain.append(title, body);
-
-    const tdCat = document.createElement("td");
-    const chip = document.createElement("span");
-    chip.className = "flow-chip";
-    chip.textContent = n.category.replace(/_/g, " ");
-    tdCat.appendChild(chip);
-
-    const tdPri = document.createElement("td");
-    tdPri.textContent = n.priority;
-
-    const tdTime = document.createElement("td");
-    tdTime.className = "tabular";
-    tdTime.textContent = new Date(n.createdAt).toLocaleString();
-
-    const tdState = document.createElement("td");
-    const pill = document.createElement("span");
-    pill.className = n.readAt ? "flow-status-muted" : "flow-status-active";
-    pill.textContent = n.readAt ? "Read" : "Unread";
-    tdState.appendChild(pill);
-
-    tr.append(tdMain, tdCat, tdPri, tdTime, tdState);
+    tr.append(tdName, tdPlat, tdScopes, tdSeen, tdStatus, tdAct);
     tbody.appendChild(tr);
   }
   applyRowFilter();
 }
 
+function renderSecurityView() {
+  renderDevicesTable(state.devices);
+
+  const sessBody = document.getElementById("sessions-tbody");
+  const sessCount = document.getElementById("sessions-count-label");
+  if (sessCount) sessCount.textContent = state.sessions.length + " total";
+  if (sessBody) {
+    sessBody.replaceChildren();
+    for (const s of state.sessions) {
+      const tr = document.createElement("tr");
+      const tdId = document.createElement("td");
+      tdId.className = "tabular";
+      tdId.textContent = s.id.slice(0, 12);
+      const tdIp = document.createElement("td");
+      tdIp.className = "tabular";
+      tdIp.textContent = s.ipAddress || "Unknown";
+      const tdExp = document.createElement("td");
+      tdExp.className = "tabular";
+      tdExp.textContent = new Date(s.expiresAt).toLocaleString();
+      const tdSt = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = s.revokedAt ? "flow-status-muted" : "flow-status-active";
+      pill.textContent = s.revokedAt ? "Revoked" : "Active";
+      tdSt.appendChild(pill);
+      const tdAct = document.createElement("td");
+      if (!s.revokedAt) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-danger";
+        btn.textContent = "Revoke";
+        btn.addEventListener("click", async () => {
+          try {
+            await apiJson("/api/v1/security/sessions/" + s.id, { method: "DELETE" });
+            showSuccess("Session revoked.");
+            await loadSecurityData();
+          } catch (err) {
+            showError(err instanceof Error ? err.message : "Failed to revoke session.");
+          }
+        });
+        tdAct.appendChild(btn);
+      } else {
+        tdAct.textContent = "Revoked";
+      }
+      tr.append(tdId, tdIp, tdExp, tdSt, tdAct);
+      sessBody.appendChild(tr);
+    }
+  }
+
+  const auditBody = document.getElementById("audit-tbody");
+  const auditCount = document.getElementById("audit-count-label");
+  if (auditCount) auditCount.textContent = state.auditEvents.length + " recent";
+  if (auditBody) {
+    auditBody.replaceChildren();
+    for (const ev of state.auditEvents) {
+      const tr = document.createElement("tr");
+      const tdEv = document.createElement("td");
+      const c = document.createElement("span");
+      c.className = "flow-chip";
+      c.textContent = ev.eventType;
+      tdEv.appendChild(c);
+      const tdAct = document.createElement("td");
+      tdAct.textContent = ev.actorType;
+      const tdIp = document.createElement("td");
+      tdIp.className = "tabular";
+      tdIp.textContent = ev.ipAddress || "-";
+      const tdTm = document.createElement("td");
+      tdTm.className = "tabular";
+      tdTm.textContent = new Date(ev.createdAt).toLocaleString();
+      tr.append(tdEv, tdAct, tdIp, tdTm);
+      auditBody.appendChild(tr);
+    }
+  }
+}
+
 function applyRowFilter() {
   const input = document.getElementById("row-filter");
   const q = input ? input.value.trim().toLowerCase() : "";
-  for (const id of ["devices-tbody", "notifications-tbody"]) {
+  for (const id of ["devices-tbody", "notifications-tbody", "inbox-tbody", "packages-tbody"]) {
     const body = document.getElementById(id);
     if (!body) continue;
     for (const row of body.querySelectorAll("tr[data-search]")) {
@@ -610,138 +1776,153 @@ function applyRowFilter() {
 
 document.getElementById("row-filter")?.addEventListener("input", applyRowFilter);
 
-function formatDuration(sec) {
-  const d = Math.floor(sec / 86400);
-  const h = Math.floor((sec % 86400) / 3600);
-  return d + "d " + h + "h";
+async function markNotificationRead(id) {
+  try {
+    await apiJson("/api/v1/notifications/" + id + "/read", { method: "PATCH" });
+    await loadOverviewData();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to update notification.");
+  }
 }
 
-function buildXccTile(label, valText, pct, capText) {
-  const tile = document.createElement("div");
-  tile.className = "micro-tile";
-
-  const top = document.createElement("div");
-  top.className = "micro-tile-top";
-  const lbl = document.createElement("span");
-  lbl.className = "micro-tile-label";
-  const dot = document.createElement("span");
-  dot.className = "status-dot";
-  dot.setAttribute("aria-hidden", "true");
-  const txt = document.createElement("span");
-  txt.textContent = label;
-  lbl.append(dot, txt);
-  top.appendChild(lbl);
-
-  const val = document.createElement("div");
-  val.className = "micro-tile-value tabular is-colored";
-  val.textContent = valText;
-
-  const track = document.createElement("div");
-  track.className = "progress-track";
-  const fill = document.createElement("div");
-  fill.className = "progress-fill";
-  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
-  track.appendChild(fill);
-
-  const cap = document.createElement("div");
-  cap.className = "micro-tile-cap tabular";
-  cap.textContent = capText;
-
-  tile.append(top, val, track, cap);
-  return tile;
+async function loadOverviewData() {
+  const [sessionsData, pcData, xccData, pkgData, notifData] = await Promise.all([
+    apiJson("/api/v1/security/sessions"),
+    apiJson("/api/v1/pc/status"),
+    apiJson("/api/v1/xcc/nodes"),
+    apiJson("/api/v1/packages?limit=50"),
+    apiJson("/api/v1/notifications?limit=40")
+  ]);
+  state.sessions = sessionsData.sessions || [];
+  state.pcHosts = pcData.hosts || [];
+  state.xccNodes = xccData.nodes || [];
+  state.packages = pkgData.packages || [];
+  state.notifications = notifData.notifications || [];
+  renderOverviewView();
+  renderNotificationsTable(state.notifications);
 }
 
-function renderXccNodes(nodes) {
-  const container = document.getElementById("xcc-nodes-container");
-  const countLabel = document.getElementById("xcc-count-label");
-  if (!container) return;
-  container.replaceChildren();
-  if (countLabel) countLabel.textContent = nodes.length + " nodes";
+async function loadInboxData() {
+  const params = new URLSearchParams();
+  params.set("limit", "40");
+  if (state.inboxCategory) params.set("category", state.inboxCategory);
+  if (state.inboxUnreadOnly) params.set("unreadOnly", "true");
+  const [accData, thData] = await Promise.all([
+    apiJson("/api/v1/mail/accounts"),
+    apiJson("/api/v1/mail/threads?" + params.toString())
+  ]);
+  state.accounts = accData.accounts || [];
+  state.threads = thData.threads || [];
+  renderInboxView();
+}
 
-  if (!nodes || nodes.length === 0) {
-    container.className = "empty-state";
-    container.textContent =
-      "No XCC server nodes paired yet. Pair agents/xcc-agent on an Amazon K2 Linux node to stream CPU, RAM, disk, load, swap, and systemd health here.";
-    return;
+async function loadPackagesData() {
+  const params = new URLSearchParams();
+  params.set("limit", "50");
+  if (state.pkgShowArchived) params.set("archived", "true");
+  const pkgData = await apiJson("/api/v1/packages?" + params.toString());
+  state.packages = pkgData.packages || [];
+  renderPackagesView();
+}
+
+async function loadPcData() {
+  const pcData = await apiJson("/api/v1/pc/status");
+  state.pcHosts = pcData.hosts || [];
+  if (!state.selectedPcHostId && state.pcHosts.length > 0) {
+    state.selectedPcHostId = state.pcHosts[0].id;
+  }
+  if (state.selectedPcHostId) {
+    const [analytics, snap] = await Promise.all([
+      apiJson("/api/v1/pc/analytics?hostId=" + encodeURIComponent(state.selectedPcHostId) + "&range=" + state.pcRange),
+      apiJson("/api/v1/pc/processes?hostId=" + encodeURIComponent(state.selectedPcHostId)).catch(() => null)
+    ]);
+    state.pcAnalytics = analytics;
+    state.pcSnapshot = snap;
+  } else {
+    state.pcAnalytics = null;
+    state.pcSnapshot = null;
+  }
+  renderPcView();
+}
+
+async function loadXccData() {
+  const xccData = await apiJson("/api/v1/xcc/nodes");
+  state.xccNodes = xccData.nodes || [];
+  if (!state.selectedXccNodeId && state.xccNodes.length > 0) {
+    state.selectedXccNodeId = state.xccNodes[0].id;
+  }
+  if (state.selectedXccNodeId) {
+    state.xccAnalytics = await apiJson(
+      "/api/v1/xcc/nodes/" + encodeURIComponent(state.selectedXccNodeId) + "/metrics?range=" + state.xccRange
+    ).catch(() => null);
+  } else {
+    state.xccAnalytics = null;
+  }
+  renderXccNodes();
+}
+
+async function loadSecurityData() {
+  const [devData, sessData, auditData] = await Promise.all([
+    apiJson("/api/v1/security/devices"),
+    apiJson("/api/v1/security/sessions"),
+    apiJson("/api/v1/security/audit?limit=40")
+  ]);
+  state.devices = devData.devices || [];
+  state.sessions = sessData.sessions || [];
+  state.auditEvents = auditData.events || [];
+  renderSecurityView();
+}
+
+async function refreshActiveView() {
+  try {
+    if (activeView === "overview" || activeView === "notifications") {
+      await loadOverviewData();
+    } else if (activeView === "inbox") {
+      await loadInboxData();
+    } else if (activeView === "packages") {
+      await loadPackagesData();
+    } else if (activeView === "pc") {
+      await loadPcData();
+    } else if (activeView === "xcc") {
+      await loadXccData();
+    } else if (activeView === "security") {
+      await loadSecurityData();
+    }
+  } catch (err) {
+    if (err && err.status !== 401) {
+      showError(err instanceof Error ? err.message : "Failed to load console view.");
+    }
+  }
+}
+
+function setActiveView(viewName) {
+  activeView = viewName;
+  clearAlerts();
+  const titleEl = document.getElementById("console-title");
+  if (titleEl) titleEl.textContent = VIEW_TITLES[viewName] || "Command Console";
+
+  for (const btn of document.querySelectorAll("#rail-app-nav button[data-view]")) {
+    const isCurrent = btn.getAttribute("data-view") === viewName;
+    if (isCurrent) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
   }
 
-  container.className = "fleet-content";
-  const grid = document.createElement("div");
-  grid.className = "fleet-cards-grid";
-
-  for (const node of nodes) {
-    const card = document.createElement("article");
-    card.className = "fleet-node-card state-" + node.status;
-
-    const head = document.createElement("div");
-    head.className = "fleet-card-head";
-    const info = document.createElement("div");
-    const row = document.createElement("div");
-    row.className = "fleet-card-title-row";
-    const name = document.createElement("h3");
-    name.className = "fleet-card-title";
-    name.textContent = node.name;
-    const badge = document.createElement("span");
-    badge.className = "fleet-state-badge";
-    badge.textContent = node.status.toUpperCase();
-    row.append(name, badge);
-    const sub = document.createElement("p");
-    sub.className = "fleet-card-sub";
-    sub.textContent = node.hostname + " | " + node.osInfo;
-    info.append(row, sub);
-    head.appendChild(info);
-
-    const m = node.latestMetric;
-    const micro = document.createElement("div");
-    micro.className = "micro-tiles-grid";
-    const cpuPct = m ? m.cpuPct : 0;
-    const ramPct = m && m.ramTotalMb > 0 ? Math.round((m.ramUsedMb / m.ramTotalMb) * 100) : 0;
-    const diskPct = m && m.diskTotalGb > 0 ? Math.round((m.diskUsedGb / m.diskTotalGb) * 100) : 0;
-    const swapPct = m && m.swapTotalMb > 0 ? Math.round((m.swapUsedMb / m.swapTotalMb) * 100) : 0;
-
-    micro.append(
-      buildXccTile("CPU", m ? cpuPct.toFixed(0) + "%" : "N/A", cpuPct, node.cpuCores + " cores"),
-      buildXccTile(
-        "RAM",
-        m ? ramPct + "%" : "N/A",
-        ramPct,
-        m ? (m.ramUsedMb / 1024).toFixed(1) + " / " + (m.ramTotalMb / 1024).toFixed(1) + " GB" : "No sample"
-      ),
-      buildXccTile(
-        "DISK",
-        m ? diskPct + "%" : "N/A",
-        diskPct,
-        m ? m.diskUsedGb.toFixed(1) + " / " + m.diskTotalGb.toFixed(0) + " GB" : "No sample"
-      ),
-      buildXccTile(
-        "LOAD",
-        m ? m.load1m.toFixed(2) : "N/A",
-        m ? Math.min(100, m.load1m * 25) : 0,
-        m ? "5m " + m.load5m.toFixed(2) + " | 15m " + m.load15m.toFixed(2) : "No sample"
-      ),
-      buildXccTile(
-        "UPTIME",
-        m ? formatDuration(m.uptimeSec) : "N/A",
-        m ? 100 : 0,
-        "Since reboot"
-      ),
-      buildXccTile(
-        "SWAP",
-        m && m.swapTotalMb > 0 ? swapPct + "%" : "Off",
-        swapPct,
-        m && m.swapTotalMb > 0 ? m.swapUsedMb + " / " + m.swapTotalMb + " MB" : "Swap disabled"
-      )
-    );
-
-    card.append(head, micro);
-    grid.appendChild(card);
+  for (const panel of document.querySelectorAll(".console-view")) {
+    panel.classList.toggle("hidden", panel.id !== "view-" + viewName);
   }
-  container.appendChild(grid);
+  void refreshActiveView();
 }
 
 async function renderAuthenticatedSession(session) {
   authCard?.classList.add("hidden");
   sessionPanel?.classList.remove("hidden");
+  document.getElementById("rail-public-nav")?.classList.add("hidden");
+  document.getElementById("rail-app-nav")?.classList.remove("hidden");
+  document.getElementById("topbar-search-wrap")?.classList.remove("hidden");
+  document.getElementById("bell-link")?.classList.remove("hidden");
 
   const avatar = document.getElementById("user-avatar");
   if (avatar && session && session.user) {
@@ -758,42 +1939,189 @@ async function renderAuthenticatedSession(session) {
       (session.user.totpEnabled ? "enabled" : "disabled");
   }
 
-  const headers = { Authorization: "Bearer " + session.accessToken };
-  try {
-    document.getElementById("topbar-search-wrap")?.classList.remove("hidden");
-    document.getElementById("bell-link")?.classList.remove("hidden");
-    const [sessionsData, devicesData, pcData, xccData, notifData] = await Promise.all([
-      fetchJson("/api/v1/security/sessions", { headers }),
-      fetchJson("/api/v1/security/devices", { headers }),
-      fetchJson("/api/v1/pc/status", { headers }),
-      fetchJson("/api/v1/xcc/nodes", { headers }),
-      fetchJson("/api/v1/notifications?limit=25", { headers })
-    ]);
-
-    const statSessions = document.getElementById("stat-sessions");
-    const statDevices = document.getElementById("stat-devices");
-    const statNodes = document.getElementById("stat-nodes");
-    if (statSessions) statSessions.textContent = String((sessionsData.sessions || []).length);
-    if (statDevices) statDevices.textContent = String((devicesData.devices || []).length);
-    if (statNodes) {
-      statNodes.textContent = String(
-        (pcData.hosts || []).length + (xccData.nodes || []).length
-      );
-    }
-
-    renderDevicesTable(devicesData.devices || []);
-    renderNotificationsTable(notifData.notifications || []);
-    renderXccNodes(xccData.nodes || []);
-    applyRowFilter();
-  } catch (err) {
-    if (err && err.status === 401) {
-      clearSession();
-      sessionPanel?.classList.add("hidden");
-      authCard?.classList.remove("hidden");
-      showError("Session expired. Please sign in again.");
-    }
-  }
+  void connectWebSocket();
+  setActiveView(activeView);
 }
+
+for (const btn of document.querySelectorAll("#rail-app-nav button[data-view]")) {
+  btn.addEventListener("click", () => {
+    const view = btn.getAttribute("data-view");
+    if (view) setActiveView(view);
+  });
+}
+
+document.getElementById("overview-open-notifs")?.addEventListener("click", () => setActiveView("notifications"));
+document.getElementById("bell-link")?.addEventListener("click", () => setActiveView("notifications"));
+
+document.getElementById("toggle-imap-form-btn")?.addEventListener("click", () => {
+  document.getElementById("form-connect-imap")?.classList.toggle("hidden");
+});
+
+document.getElementById("form-connect-imap")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  clearAlerts();
+  try {
+    await apiJson("/api/v1/mail/accounts/imap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        emailAddress: document.getElementById("imap-email")?.value?.trim() || "",
+        displayName: document.getElementById("imap-name")?.value?.trim() || "",
+        host: document.getElementById("imap-host")?.value?.trim() || "",
+        port: Number(document.getElementById("imap-port")?.value || "993"),
+        secure: true,
+        username: document.getElementById("imap-user")?.value?.trim() || "",
+        password: document.getElementById("imap-pass")?.value || ""
+      })
+    });
+    document.getElementById("form-connect-imap")?.classList.add("hidden");
+    showSuccess("IMAP mailbox saved.");
+    await loadInboxData();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to save IMAP account.");
+  }
+});
+
+for (const btn of document.querySelectorAll("#inbox-cat-filters button[data-cat]")) {
+  btn.addEventListener("click", () => {
+    state.inboxCategory = btn.getAttribute("data-cat") || "";
+    for (const sibling of document.querySelectorAll("#inbox-cat-filters button[data-cat]")) {
+      sibling.classList.toggle("is-active", sibling === btn);
+    }
+    void loadInboxData();
+  });
+}
+
+document.getElementById("inbox-unread-btn")?.addEventListener("click", (e) => {
+  state.inboxUnreadOnly = !state.inboxUnreadOnly;
+  e.currentTarget.classList.toggle("is-active", state.inboxUnreadOnly);
+  void loadInboxData();
+});
+
+document.getElementById("toggle-pkg-form-btn")?.addEventListener("click", () => {
+  document.getElementById("form-create-pkg")?.classList.toggle("hidden");
+});
+
+document.getElementById("pkg-archived-btn")?.addEventListener("click", (e) => {
+  state.pkgShowArchived = !state.pkgShowArchived;
+  e.currentTarget.classList.toggle("is-active", state.pkgShowArchived);
+  void loadPackagesData();
+});
+
+document.getElementById("form-create-pkg")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  clearAlerts();
+  const trackingNumber = document.getElementById("pkg-tracking")?.value?.trim() || "";
+  const carrierCode = document.getElementById("pkg-carrier")?.value || "";
+  const customLabel = document.getElementById("pkg-label")?.value?.trim() || "";
+  if (!trackingNumber) {
+    showError("Enter a tracking number.");
+    return;
+  }
+  const body = { trackingNumber };
+  if (carrierCode) body.carrierCode = carrierCode;
+  if (customLabel) body.customLabel = customLabel;
+
+  try {
+    await apiJson("/api/v1/packages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    document.getElementById("form-create-pkg")?.classList.add("hidden");
+    showSuccess("Package added.");
+    await loadPackagesData();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to add package.");
+  }
+});
+
+document.getElementById("pc-pair-btn")?.addEventListener("click", async () => {
+  clearAlerts();
+  try {
+    const res = await apiJson("/api/v1/devices/pair/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Windows 11 Workstation", platform: "windows_agent" })
+    });
+    renderPairingResult("pc-pair-code", "pc-pair-cli", "pc-pair-output", res, "Windows 11 Workstation");
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to generate pairing code.");
+  }
+});
+
+for (const btn of document.querySelectorAll("#pc-range-pills button[data-range]")) {
+  btn.addEventListener("click", () => {
+    state.pcRange = btn.getAttribute("data-range") || "1h";
+    for (const s of document.querySelectorAll("#pc-range-pills button[data-range]")) {
+      s.classList.toggle("is-active", s === btn);
+    }
+    void loadPcData();
+  });
+}
+
+document.getElementById("xcc-pair-btn")?.addEventListener("click", async () => {
+  clearAlerts();
+  try {
+    const res = await apiJson("/api/v1/devices/pair/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "XCC-Node", platform: "xcc_agent" })
+    });
+    renderPairingResult("xcc-pair-code", "xcc-pair-cli", "xcc-pair-output", res, "XCC-Node");
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to generate XCC pairing code.");
+  }
+});
+
+document.getElementById("xcc-node-select")?.addEventListener("change", (e) => {
+  state.selectedXccNodeId = e.target.value;
+  void loadXccData();
+});
+
+for (const btn of document.querySelectorAll("#xcc-range-pills button[data-range]")) {
+  btn.addEventListener("click", () => {
+    state.xccRange = btn.getAttribute("data-range") || "1h";
+    for (const s of document.querySelectorAll("#xcc-range-pills button[data-range]")) {
+      s.classList.toggle("is-active", s === btn);
+    }
+    void loadXccData();
+  });
+}
+
+document.getElementById("notif-unread-btn")?.addEventListener("click", (e) => {
+  state.notifUnreadOnly = !state.notifUnreadOnly;
+  e.currentTarget.classList.toggle("is-active", state.notifUnreadOnly);
+  renderNotificationsTable(state.notifications);
+});
+
+document.getElementById("notif-mark-all-btn")?.addEventListener("click", async () => {
+  clearAlerts();
+  try {
+    const res = await apiJson("/api/v1/notifications/read-all", { method: "POST" });
+    showSuccess("Marked " + (res.markedCount || 0) + " notifications read.");
+    await loadOverviewData();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to mark notifications read.");
+  }
+});
+
+document.getElementById("form-pair-device")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  clearAlerts();
+  const name = document.getElementById("pair-name")?.value?.trim() || "New Device";
+  const platform = document.getElementById("pair-platform")?.value || "windows_agent";
+  try {
+    const res = await apiJson("/api/v1/devices/pair/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, platform })
+    });
+    renderPairingResult("security-pair-code", "security-pair-cli", "security-pair-output", res, name);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : "Failed to create pairing code.");
+  }
+});
 
 tabSignin?.addEventListener("click", () => switchTab("signin"));
 tabBootstrap?.addEventListener("click", () => switchTab("bootstrap"));
@@ -814,7 +2142,7 @@ formSignin?.addEventListener("submit", async (e) => {
   lastSigninMeta = { deviceName };
   submitBtn?.setAttribute("disabled", "true");
   try {
-    const result = await fetchJson("/api/v1/auth/login", {
+    const result = await rawFetchJson("/api/v1/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -854,7 +2182,7 @@ formTotp?.addEventListener("submit", async (e) => {
   const submitBtn = document.getElementById("totp-submit");
   submitBtn?.setAttribute("disabled", "true");
   try {
-    const result = await fetchJson("/api/v1/auth/2fa/verify", {
+    const result = await rawFetchJson("/api/v1/auth/2fa/verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -893,7 +2221,7 @@ formBootstrap?.addEventListener("submit", async (e) => {
   const submitBtn = document.getElementById("boot-submit");
   submitBtn?.setAttribute("disabled", "true");
   try {
-    const created = await fetchJson("/api/v1/auth/bootstrap", {
+    const created = await rawFetchJson("/api/v1/auth/bootstrap", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, displayName, password })
@@ -926,13 +2254,11 @@ document.getElementById("boot-goto-signin")?.addEventListener("click", () => {
 });
 
 document.getElementById("console-refresh-btn")?.addEventListener("click", () => {
-  const session = getStoredSession();
-  if (session && session.accessToken) {
-    void renderAuthenticatedSession(session);
-  }
+  void refreshActiveView();
 });
 
 document.getElementById("signout-btn")?.addEventListener("click", async () => {
+  disconnectWebSocket();
   const session = getStoredSession();
   if (session && session.accessToken) {
     try {
@@ -947,7 +2273,10 @@ document.getElementById("signout-btn")?.addEventListener("click", async () => {
   clearSession();
   const avatar = document.getElementById("user-avatar");
   if (avatar) avatar.textContent = "NX";
+  document.getElementById("rail-app-nav")?.classList.add("hidden");
+  document.getElementById("rail-public-nav")?.classList.remove("hidden");
   document.getElementById("topbar-search-wrap")?.classList.add("hidden");
+  document.getElementById("ws-status-pill")?.classList.add("hidden");
   document.getElementById("bell-link")?.classList.add("hidden");
   sessionPanel?.classList.add("hidden");
   authCard?.classList.remove("hidden");

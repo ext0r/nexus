@@ -23,10 +23,14 @@ secrets/
 # Dependencies & Build Outputs
 node_modules/
 dist/
+dist-electron/
 build/
 .turbo/
 coverage/
 *.tsbuildinfo
+
+# Desktop Electron Builds
+apps/desktop/release/
 
 # Rust / Tauri
 target/

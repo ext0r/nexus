@@ -19,7 +19,7 @@ export function renderLandingPage(): string {
       <nav class="landing-pill-nav" aria-label="Primary">
         <a class="pill-nav-link" href="/" aria-current="page">Overview</a>
         <a class="pill-nav-link" href="/status">Status</a>
-        <a class="pill-nav-link" href="/login">Console</a>
+        <a class="pill-nav-link" href="/dashboard">Console</a>
       </nav>
     </div>
     <a class="pill-action-link" href="/login">
@@ -241,7 +241,7 @@ export function renderLoginPage(): string {
           <span>Nexus</span>
         </a>
 
-        <nav class="rail-nav" aria-label="Primary">
+        <nav id="rail-public-nav" class="rail-nav" aria-label="Public navigation">
           <a class="rail-item" href="/">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M2.5 7.5L8 2.5L13.5 7.5V13.5H9.5V9.5H6.5V13.5H2.5V7.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
@@ -254,7 +254,7 @@ export function renderLoginPage(): string {
             </svg>
             <span>System Status</span>
           </a>
-          <a class="rail-item" href="/login" aria-current="page">
+          <a class="rail-item" href="/dashboard" aria-current="page">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4" />
               <path d="M5.5 6.5L7.5 8L5.5 9.5M9 9.5H11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
@@ -266,6 +266,53 @@ export function renderLoginPage(): string {
               <path d="M5 4L2 8L5 12M11 4L14 8L11 12M9 3L7 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <span>API Spec</span>
+          </a>
+        </nav>
+
+        <nav id="rail-app-nav" class="rail-nav hidden" aria-label="Workspace sections">
+          <p class="rail-section-label">Workspace</p>
+          <button class="rail-item" type="button" data-view="overview" aria-current="page">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/></svg>
+            <span>Overview</span>
+          </button>
+          <button class="rail-item" type="button" data-view="inbox">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 4.5L8 8.5L13.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span>Inbox</span>
+          </button>
+          <button class="rail-item" type="button" data-view="packages">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2L13.5 5V11L8 14L2.5 11V5L8 2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 5L8 8L13.5 5M8 8V14" stroke="currentColor" stroke-width="1.4"/></svg>
+            <span>Packages</span>
+          </button>
+
+          <p class="rail-section-label">Infrastructure</p>
+          <button class="rail-item" type="button" data-view="pc">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3" width="12" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 13.5H10.5M8 11.5V13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span>PC Monitor</span>
+          </button>
+          <button class="rail-item" type="button" data-view="xcc">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="2.5" y="9" width="11" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/></svg>
+            <span>XCC Fleet</span>
+          </button>
+
+          <p class="rail-section-label">System</p>
+          <button class="rail-item" type="button" data-view="notifications">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 11V7.5A4 4 0 0 1 12 7.5V11L13 12.5H3L4 11Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.5 14H9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span>Notifications</span>
+            <span id="rail-notif-badge" class="rail-badge hidden">0</span>
+          </button>
+          <button class="rail-item" type="button" data-view="security">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2L13 4V7.8C13 11 10.8 13.3 8 14C5.2 13.3 3 11 3 7.8V4L8 2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span>Security &amp; Devices</span>
+          </button>
+
+          <p class="rail-section-label">Links</p>
+          <a class="rail-item" href="/status">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 8.5H4.8L6.6 4.5L9.4 11.5L11.2 8.5H14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <span>Public Status</span>
+          </a>
+          <a class="rail-item" href="/">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 7.5L8 2.5L13.5 7.5V13.5H9.5V9.5H6.5V13.5H2.5V7.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+            <span>Overview Page</span>
           </a>
         </nav>
       </div>
@@ -284,17 +331,21 @@ export function renderLoginPage(): string {
             <span class="status-dot" aria-hidden="true"></span>
             <span id="topbar-status-text">Checking system health...</span>
           </div>
+          <div id="ws-status-pill" class="ws-live-pill state-not_monitored hidden">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="ws-status-text">Offline</span>
+          </div>
           <label id="topbar-search-wrap" class="topbar-search hidden">
-            <span class="sr-only">Filter devices and notifications</span>
+            <span class="sr-only">Filter active view rows</span>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            <input id="row-filter" type="search" placeholder="Search devices, notifications..." autocomplete="off">
+            <input id="row-filter" type="search" placeholder="Filter devices, threads, packages, alerts..." autocomplete="off">
           </label>
         </div>
         <div class="topbar-right">
-          <a id="bell-link" class="topbar-bell hidden" href="#notifications-title" aria-label="Jump to notifications">
+          <button id="bell-link" class="topbar-bell hidden" type="button" aria-label="Open notifications">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 11V7.5A4 4 0 0 1 12 7.5V11L13 12.5H3L4 11Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.5 14H9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             <span id="bell-badge" class="bell-badge hidden">0</span>
-          </a>
+          </button>
           <span id="user-avatar" class="topbar-avatar" aria-label="Account initials">NX</span>
         </div>
       </header>
@@ -383,83 +434,480 @@ export function renderLoginPage(): string {
             </div>
           </div>
 
-          <section class="flow-kpi-grid" aria-label="Account summary metrics">
-            <article class="flow-kpi-card">
-              <span class="flow-circle-icon flow-circle-emerald" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 12L12 4M6 4H12V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-              <div>
-                <div class="flow-kpi-label">Active Sessions</div>
-                <div id="stat-sessions" class="flow-kpi-value kpi-green tabular">-</div>
-              </div>
-            </article>
-            <article class="flow-kpi-card">
-              <span class="flow-circle-icon flow-circle-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="4" y="2.5" width="8" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7 11.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
-              <div>
-                <div class="flow-kpi-label">Registered Devices</div>
-                <div id="stat-devices" class="flow-kpi-value kpi-blue tabular">-</div>
-              </div>
-            </article>
-            <article class="flow-kpi-card">
-              <span class="flow-circle-icon flow-circle-violet" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="4" rx="1.2" stroke="currentColor" stroke-width="1.5"/><rect x="2.5" y="9" width="11" height="4" rx="1.2" stroke="currentColor" stroke-width="1.5"/></svg></span>
-              <div>
-                <div class="flow-kpi-label">Monitored Nodes</div>
-                <div id="stat-nodes" class="flow-kpi-value kpi-violet tabular">-</div>
-              </div>
-            </article>
-          </section>
+          <div id="console-error" class="error-banner hidden" role="alert">
+            <span id="console-error-text"></span>
+          </div>
+          <div id="console-success" class="success-banner hidden" role="status">
+            <span id="console-success-text"></span>
+          </div>
 
-          <section class="flow-table-card" aria-labelledby="devices-table-title">
-            <div class="flow-table-header">
-              <h2 id="devices-table-title" class="flow-table-title">Registered Devices</h2>
-              <span id="devices-count-label" class="field-help tabular"></span>
-            </div>
-            <div class="table-scroll">
-              <table class="flow-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Device</th>
-                    <th scope="col">Platform</th>
-                    <th scope="col">Scopes</th>
-                    <th scope="col">Last Seen</th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody id="devices-tbody">
-                  <tr><td colspan="5">Loading devices...</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <!-- 1. OVERVIEW -->
+          <div id="view-overview" class="console-view">
+            <section class="flow-kpi-grid" aria-label="Account summary metrics">
+              <article class="flow-kpi-card">
+                <span class="flow-circle-icon flow-circle-violet" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="4" rx="1.2" stroke="currentColor" stroke-width="1.5"/><rect x="2.5" y="9" width="11" height="4" rx="1.2" stroke="currentColor" stroke-width="1.5"/></svg></span>
+                <div>
+                  <div class="flow-kpi-label">Monitored Nodes</div>
+                  <div id="stat-nodes" class="flow-kpi-value kpi-violet tabular">-</div>
+                </div>
+              </article>
+              <article class="flow-kpi-card">
+                <span class="flow-circle-icon flow-circle-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2L13.5 5V11L8 14L2.5 11V5L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+                <div>
+                  <div class="flow-kpi-label">Active Packages</div>
+                  <div id="stat-packages" class="flow-kpi-value kpi-blue tabular">-</div>
+                </div>
+              </article>
+              <article class="flow-kpi-card">
+                <span class="flow-circle-icon flow-circle-amber" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 11V7.5A4 4 0 0 1 12 7.5V11L13 12.5H3L4 11Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+                <div>
+                  <div class="flow-kpi-label">Unread Alerts</div>
+                  <div id="stat-unread" class="flow-kpi-value kpi-amber tabular">-</div>
+                </div>
+              </article>
+              <article class="flow-kpi-card">
+                <span class="flow-circle-icon flow-circle-emerald" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 12L12 4M6 4H12V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <div>
+                  <div class="flow-kpi-label">Active Sessions</div>
+                  <div id="stat-sessions" class="flow-kpi-value kpi-green tabular">-</div>
+                </div>
+              </article>
+            </section>
 
-          <section id="notifications" class="flow-table-card" aria-labelledby="notifications-title">
-            <div class="flow-table-header">
-              <h2 id="notifications-title" class="flow-table-title">Recent Notifications</h2>
-              <span id="notifications-count-label" class="field-help tabular"></span>
-            </div>
-            <div class="table-scroll">
-              <table class="flow-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Alert</th>
-                    <th scope="col">Category</th>
-                    <th scope="col">Priority</th>
-                    <th scope="col">Time</th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody id="notifications-tbody">
-                  <tr><td colspan="5">Loading notifications...</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
+            <section class="flow-table-card" aria-labelledby="overview-fleet-title">
+              <div class="flow-table-header">
+                <h2 id="overview-fleet-title" class="flow-table-title">Windows PC &amp; XCC Fleet</h2>
+                <span id="overview-fleet-count" class="field-help tabular"></span>
+              </div>
+              <div id="overview-fleet-container" class="empty-state">Loading telemetry nodes...</div>
+            </section>
 
-          <section class="flow-table-card" aria-labelledby="xcc-panel-title">
-            <div class="flow-table-header">
-              <h2 id="xcc-panel-title" class="flow-table-title">XCC Server Fleet</h2>
-              <span id="xcc-count-label" class="field-help tabular"></span>
+            <section class="flow-table-card" aria-labelledby="overview-alerts-title">
+              <div class="flow-table-header">
+                <h2 id="overview-alerts-title" class="flow-table-title">Recent Alerts</h2>
+                <button id="overview-open-notifs" class="btn btn-sm" type="button">View all notifications</button>
+              </div>
+              <div class="table-scroll">
+                <table class="flow-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Alert</th>
+                      <th scope="col">Category</th>
+                      <th scope="col">Time</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-notif-tbody">
+                    <tr><td colspan="5">Loading recent alerts...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <!-- 2. INBOX -->
+          <div id="view-inbox" class="console-view hidden">
+            <section class="inline-form-card">
+              <div class="chart-header">
+                <div>
+                  <h2 class="flow-table-title">Connected Accounts</h2>
+                  <p id="inbox-accounts-sub" class="field-help">Connect an IMAP mailbox or configure OAuth on the VPS to sync email threads.</p>
+                </div>
+                <button id="toggle-imap-form-btn" class="btn btn-sm" type="button">+ Connect IMAP</button>
+              </div>
+              <div id="inbox-accounts-row" class="chip-filter-row"></div>
+              <form id="form-connect-imap" class="inline-form-grid hidden" novalidate>
+                <div class="field-group">
+                  <label class="field-label" for="imap-email">Email address</label>
+                  <input id="imap-email" class="field-input" type="email" required placeholder="you@domain.com">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="imap-name">Label</label>
+                  <input id="imap-name" class="field-input" type="text" required placeholder="Primary Mail">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="imap-host">IMAP host</label>
+                  <input id="imap-host" class="field-input" type="text" required placeholder="imap.fastmail.com">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="imap-port">Port</label>
+                  <input id="imap-port" class="field-input" type="number" value="993" required>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="imap-user">Username</label>
+                  <input id="imap-user" class="field-input" type="text" required>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="imap-pass">App password</label>
+                  <input id="imap-pass" class="field-input" type="password" required>
+                </div>
+                <button id="imap-submit-btn" class="btn btn-white" type="submit">Save IMAP account</button>
+              </form>
+            </section>
+
+            <div class="chart-header">
+              <div id="inbox-cat-filters" class="chip-filter-row" role="group" aria-label="Filter inbox by category">
+                <button class="chip-filter-btn is-active" type="button" data-cat="">All</button>
+                <button class="chip-filter-btn" type="button" data-cat="primary">Primary</button>
+                <button class="chip-filter-btn" type="button" data-cat="delivery">Delivery</button>
+                <button class="chip-filter-btn" type="button" data-cat="finance">Finance</button>
+                <button class="chip-filter-btn" type="button" data-cat="infrastructure">Infrastructure</button>
+                <button class="chip-filter-btn" type="button" data-cat="newsletters">Newsletters</button>
+              </div>
+              <button id="inbox-unread-btn" class="chip-filter-btn" type="button">Unread only</button>
             </div>
-            <div id="xcc-nodes-container" class="empty-state">Loading XCC infrastructure nodes...</div>
-          </section>
+
+            <div class="split-layout">
+              <section class="flow-table-card" aria-labelledby="inbox-threads-title">
+                <div class="flow-table-header">
+                  <h2 id="inbox-threads-title" class="flow-table-title">Email Threads</h2>
+                  <span id="inbox-count-label" class="field-help tabular"></span>
+                </div>
+                <div class="table-scroll">
+                  <table class="flow-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Thread</th>
+                        <th scope="col">Category</th>
+                        <th scope="col">Updated</th>
+                        <th scope="col">State</th>
+                      </tr>
+                    </thead>
+                    <tbody id="inbox-tbody">
+                      <tr><td colspan="4">Loading email threads...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <aside id="inbox-detail" class="detail-card" aria-label="Selected email thread">
+                <div class="empty-state">Select a thread to read messages and manage flags.</div>
+              </aside>
+            </div>
+          </div>
+
+          <!-- 3. PACKAGES -->
+          <div id="view-packages" class="console-view hidden">
+            <section class="inline-form-card">
+              <div class="chart-header">
+                <div>
+                  <h2 class="flow-table-title">Package Tracking</h2>
+                  <p class="field-help">Supports USPS, UPS, FedEx, DHL, and email-parsed Amazon TBA parcels.</p>
+                </div>
+                <div class="action-row">
+                  <button id="pkg-archived-btn" class="chip-filter-btn" type="button">Show archived</button>
+                  <button id="toggle-pkg-form-btn" class="btn btn-white btn-sm" type="button">+ Track Package</button>
+                </div>
+              </div>
+              <form id="form-create-pkg" class="inline-form-grid hidden" novalidate>
+                <div class="field-group">
+                  <label class="field-label" for="pkg-tracking">Tracking number</label>
+                  <input id="pkg-tracking" class="field-input" type="text" required placeholder="1Z999AA10123456784">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="pkg-carrier">Carrier (optional)</label>
+                  <select id="pkg-carrier" class="field-input">
+                    <option value="">Auto-detect</option>
+                    <option value="usps">USPS</option>
+                    <option value="ups">UPS</option>
+                    <option value="fedex">FedEx</option>
+                    <option value="dhl">DHL</option>
+                    <option value="amazon_logistics">Amazon Logistics</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="pkg-label">Custom label</label>
+                  <input id="pkg-label" class="field-input" type="text" placeholder="GPU waterblock">
+                </div>
+                <button id="pkg-submit-btn" class="btn btn-white" type="submit">Add parcel</button>
+              </form>
+            </section>
+
+            <div class="split-layout">
+              <section class="flow-table-card" aria-labelledby="pkg-list-title">
+                <div class="flow-table-header">
+                  <h2 id="pkg-list-title" class="flow-table-title">Shipments</h2>
+                  <span id="pkg-count-label" class="field-help tabular"></span>
+                </div>
+                <div class="table-scroll">
+                  <table class="flow-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Parcel</th>
+                        <th scope="col">Carrier &amp; Source</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="packages-tbody">
+                      <tr><td colspan="4">Loading packages...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <aside id="package-detail" class="detail-card" aria-label="Selected package timeline">
+                <div class="empty-state">Select a parcel to view milestone events and carrier actions.</div>
+              </aside>
+            </div>
+          </div>
+
+          <!-- 4. PC MONITOR -->
+          <div id="view-pc" class="console-view hidden">
+            <section class="inline-form-card">
+              <div class="chart-header">
+                <div>
+                  <h2 class="flow-table-title">Windows PC Telemetry</h2>
+                  <p class="field-help">Connect agents/windows-agent on your Windows 11 PC for Intel/NVIDIA live and TimescaleDB metrics.</p>
+                </div>
+                <button id="pc-pair-btn" class="btn btn-white btn-sm" type="button">Generate Windows Agent Pairing Code</button>
+              </div>
+              <div id="pc-pair-output" class="pairing-result-box hidden">
+                <div class="field-help">Run this in PowerShell inside agents/windows-agent on your Windows 11 PC (expires in 5 minutes):</div>
+                <div id="pc-pair-code" class="pairing-code-display"></div>
+                <pre id="pc-pair-cli" class="cli-snippet"></pre>
+              </div>
+            </section>
+
+            <div id="pc-hosts-container" class="empty-state">Loading Windows PC telemetry...</div>
+
+            <section id="pc-chart-card" class="chart-card hidden">
+              <div class="chart-header">
+                <div>
+                  <h2 class="flow-table-title">Historical Telemetry (Gap-Aware TimescaleDB)</h2>
+                  <p id="pc-analytics-summary" class="field-help tabular"></p>
+                </div>
+                <div class="action-row">
+                  <div class="chart-legend">
+                    <span class="legend-item"><span class="legend-swatch swatch-green"></span>CPU %</span>
+                    <span class="legend-item"><span class="legend-swatch swatch-violet"></span>GPU %</span>
+                    <span class="legend-item"><span class="legend-swatch swatch-blue"></span>RAM %</span>
+                  </div>
+                  <div id="pc-range-pills" class="range-pills" role="group" aria-label="PC analytics time range">
+                    <button class="range-pill" type="button" data-range="15m">15m</button>
+                    <button class="range-pill is-active" type="button" data-range="1h">1h</button>
+                    <button class="range-pill" type="button" data-range="6h">6h</button>
+                    <button class="range-pill" type="button" data-range="24h">24h</button>
+                    <button class="range-pill" type="button" data-range="7d">7d</button>
+                    <button class="range-pill" type="button" data-range="30d">30d</button>
+                  </div>
+                </div>
+              </div>
+              <canvas id="pc-chart-canvas" class="telemetry-canvas" width="920" height="220"></canvas>
+            </section>
+
+            <div class="split-layout">
+              <section class="flow-table-card" aria-labelledby="pc-proc-title">
+                <div class="flow-table-header">
+                  <h2 id="pc-proc-title" class="flow-table-title">Live Processes</h2>
+                  <span id="pc-proc-updated" class="field-help tabular"></span>
+                </div>
+                <div class="table-scroll">
+                  <table class="flow-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Process</th>
+                        <th scope="col">PID</th>
+                        <th scope="col">CPU</th>
+                        <th scope="col">RAM</th>
+                      </tr>
+                    </thead>
+                    <tbody id="pc-processes-tbody">
+                      <tr><td colspan="4">No live process snapshot yet.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section class="flow-table-card" aria-labelledby="pc-disk-title">
+                <div class="flow-table-header">
+                  <h2 id="pc-disk-title" class="flow-table-title">Storage Health</h2>
+                </div>
+                <div id="pc-disks-container" class="empty-state">No disk health snapshot yet.</div>
+              </section>
+            </div>
+          </div>
+
+          <!-- 5. XCC FLEET -->
+          <div id="view-xcc" class="console-view hidden">
+            <section class="inline-form-card">
+              <div class="chart-header">
+                <div>
+                  <h2 class="flow-table-title">XCC Infrastructure Fleet</h2>
+                  <p class="field-help">Amazon K2 Ubuntu server nodes streaming CPU, RAM, swap, disk, load, and systemd states.</p>
+                </div>
+                <button id="xcc-pair-btn" class="btn btn-white btn-sm" type="button">Generate XCC Node Pairing Code</button>
+              </div>
+              <div id="xcc-pair-output" class="pairing-result-box hidden">
+                <div class="field-help">Run this on your Ubuntu server node with nexus-xcc-agent (expires in 5 minutes):</div>
+                <div id="xcc-pair-code" class="pairing-code-display"></div>
+                <pre id="xcc-pair-cli" class="cli-snippet"></pre>
+              </div>
+            </section>
+
+            <section class="flow-table-card" aria-labelledby="xcc-panel-title">
+              <div class="flow-table-header">
+                <h2 id="xcc-panel-title" class="flow-table-title">Server Nodes</h2>
+                <span id="xcc-count-label" class="field-help tabular"></span>
+              </div>
+              <div id="xcc-nodes-container" class="empty-state">Loading XCC infrastructure nodes...</div>
+            </section>
+
+            <section id="xcc-chart-card" class="chart-card hidden">
+              <div class="chart-header">
+                <div class="action-row">
+                  <h2 class="flow-table-title">Node History</h2>
+                  <select id="xcc-node-select" class="field-input"></select>
+                </div>
+                <div class="action-row">
+                  <div class="chart-legend">
+                    <span class="legend-item"><span class="legend-swatch swatch-green"></span>CPU %</span>
+                    <span class="legend-item"><span class="legend-swatch swatch-blue"></span>RAM %</span>
+                  </div>
+                  <div id="xcc-range-pills" class="range-pills" role="group" aria-label="XCC analytics time range">
+                    <button class="range-pill" type="button" data-range="15m">15m</button>
+                    <button class="range-pill is-active" type="button" data-range="1h">1h</button>
+                    <button class="range-pill" type="button" data-range="6h">6h</button>
+                    <button class="range-pill" type="button" data-range="24h">24h</button>
+                    <button class="range-pill" type="button" data-range="7d">7d</button>
+                    <button class="range-pill" type="button" data-range="30d">30d</button>
+                  </div>
+                </div>
+              </div>
+              <canvas id="xcc-chart-canvas" class="telemetry-canvas" width="920" height="220"></canvas>
+            </section>
+          </div>
+
+          <!-- 6. NOTIFICATIONS -->
+          <div id="view-notifications" class="console-view hidden">
+            <section id="notifications" class="flow-table-card" aria-labelledby="notifications-title">
+              <div class="flow-table-header">
+                <div>
+                  <h2 id="notifications-title" class="flow-table-title">Notifications</h2>
+                  <span id="notifications-count-label" class="field-help tabular"></span>
+                </div>
+                <div class="action-row">
+                  <button id="notif-unread-btn" class="chip-filter-btn" type="button">Unread only</button>
+                  <button id="notif-mark-all-btn" class="btn btn-sm" type="button">Mark all read</button>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="flow-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Alert</th>
+                      <th scope="col">Category</th>
+                      <th scope="col">Priority</th>
+                      <th scope="col">Time</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="notifications-tbody">
+                    <tr><td colspan="6">Loading notifications...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <!-- 7. SECURITY & DEVICES -->
+          <div id="view-security" class="console-view hidden">
+            <section class="inline-form-card">
+              <h2 class="flow-table-title">Pair New Device or Agent</h2>
+              <form id="form-pair-device" class="inline-form-grid" novalidate>
+                <div class="field-group">
+                  <label class="field-label" for="pair-name">Device name</label>
+                  <input id="pair-name" class="field-input" type="text" required placeholder="Workstation PC">
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="pair-platform">Platform</label>
+                  <select id="pair-platform" class="field-input">
+                    <option value="windows_agent">Windows PC Agent (ingest:pc)</option>
+                    <option value="xcc_agent">XCC Ubuntu Node Agent (ingest:xcc)</option>
+                    <option value="windows_desktop">Windows Desktop App (client:full)</option>
+                    <option value="ios">iPhone 17 Pro Max App (client:full)</option>
+                  </select>
+                </div>
+                <button id="pair-submit-btn" class="btn btn-white" type="submit">Generate pairing code</button>
+              </form>
+              <div id="security-pair-output" class="pairing-result-box hidden">
+                <div id="security-pair-code" class="pairing-code-display"></div>
+                <pre id="security-pair-cli" class="cli-snippet"></pre>
+              </div>
+            </section>
+
+            <section class="flow-table-card" aria-labelledby="devices-table-title">
+              <div class="flow-table-header">
+                <h2 id="devices-table-title" class="flow-table-title">Registered Devices</h2>
+                <span id="devices-count-label" class="field-help tabular"></span>
+              </div>
+              <div class="table-scroll">
+                <table class="flow-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Device</th>
+                      <th scope="col">Platform</th>
+                      <th scope="col">Scopes</th>
+                      <th scope="col">Last Seen</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="devices-tbody">
+                    <tr><td colspan="6">Loading devices...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="flow-table-card" aria-labelledby="sessions-table-title">
+              <div class="flow-table-header">
+                <h2 id="sessions-table-title" class="flow-table-title">Active Sessions</h2>
+                <span id="sessions-count-label" class="field-help tabular"></span>
+              </div>
+              <div class="table-scroll">
+                <table class="flow-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Session ID</th>
+                      <th scope="col">IP Address</th>
+                      <th scope="col">Expires</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sessions-tbody">
+                    <tr><td colspan="5">Loading sessions...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="flow-table-card" aria-labelledby="audit-table-title">
+              <div class="flow-table-header">
+                <h2 id="audit-table-title" class="flow-table-title">Security Audit Log</h2>
+                <span id="audit-count-label" class="field-help tabular"></span>
+              </div>
+              <div class="table-scroll">
+                <table class="flow-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Event</th>
+                      <th scope="col">Actor</th>
+                      <th scope="col">IP Address</th>
+                      <th scope="col">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-tbody">
+                    <tr><td colspan="4">Loading audit events...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         </section>
       </main>
     </div>

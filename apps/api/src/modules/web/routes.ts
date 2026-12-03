@@ -4,7 +4,7 @@ import { NEXUS_CSS } from "./styles.js";
 import { renderLandingPage, renderLoginPage, renderStatusPage } from "./templates.js";
 
 const WEB_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss: ws:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export function registerWebRoutes(app: FastifyInstance): void {
   const sendHtml = (reply: import("fastify").FastifyReply, html: string) => {
@@ -24,6 +24,10 @@ export function registerWebRoutes(app: FastifyInstance): void {
   });
 
   app.get("/login", async (_request, reply) => {
+    return sendHtml(reply, renderLoginPage());
+  });
+
+  app.get("/dashboard", async (_request, reply) => {
     return sendHtml(reply, renderLoginPage());
   });
 
