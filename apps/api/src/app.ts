@@ -17,6 +17,9 @@ import { registerNotificationRoutes } from "./modules/notifications/routes.js";
 import type { PackageRepository } from "./modules/packages/package.repository.js";
 import { registerPackageRoutes } from "./modules/packages/routes.js";
 import type { PackageTrackingService } from "./modules/packages/tracking.service.js";
+import type { PcRepository } from "./modules/pc/pc.repository.js";
+import type { PcMonitoringService } from "./modules/pc/pc.service.js";
+import { registerPcRoutes } from "./modules/pc/routes.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { registerRealtimeRoutes } from "./modules/realtime/routes.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
@@ -36,6 +39,8 @@ export interface AppDependencies {
   enqueueAccountSync?: (accountId: string) => Promise<void>;
   packageRepo?: PackageRepository;
   packageTrackingService?: PackageTrackingService;
+  pcRepo?: PcRepository;
+  pcService?: PcMonitoringService;
   healthChecker: HealthChecker;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
@@ -167,6 +172,15 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       authRepo,
       packageRepo: deps.packageRepo,
       trackingService: deps.packageTrackingService
+    });
+  }
+
+  if (deps.pcRepo && deps.pcService) {
+    registerPcRoutes(app, {
+      config,
+      authRepo,
+      pcRepo: deps.pcRepo,
+      pcService: deps.pcService
     });
   }
 

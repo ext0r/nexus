@@ -22,6 +22,8 @@ import { UpsCarrierAdapter } from "./modules/packages/carriers/ups.adapter.js";
 import { UspsCarrierAdapter } from "./modules/packages/carriers/usps.adapter.js";
 import { DrizzlePackageRepository } from "./modules/packages/package.repository.js";
 import { PackageTrackingService } from "./modules/packages/tracking.service.js";
+import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
+import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import {
@@ -30,6 +32,7 @@ import {
   QUEUE_MAINTENANCE,
   QUEUE_NOTIFICATIONS,
   QUEUE_PACKAGE_POLL,
+  QUEUE_PC_WATCHDOG,
   type MailSyncJobData,
   type NotificationDispatchJobData
 } from "./workers/queues.js";
@@ -46,6 +49,7 @@ async function main(): Promise<void> {
   const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
   const mailRepo = new DrizzleMailRepository(dbClient.db);
   const packageRepo = new DrizzlePackageRepository(dbClient.db);
+  const pcRepo = new DrizzlePcRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
   const dispatcher = new NotificationDispatcher(notificationRepo, realtimeHub, [
     new NtfyTransport(config),
@@ -66,6 +70,12 @@ async function main(): Promise<void> {
       new DhlCarrierAdapter(config),
       new AmazonLogisticsAdapter()
     ],
+    notificationDispatcher: dispatcher,
+    realtimeHub
+  });
+
+  const pcService = new PcMonitoringService({
+    pcRepo,
     notificationDispatcher: dispatcher,
     realtimeHub
   });
@@ -115,6 +125,14 @@ async function main(): Promise<void> {
     { connection: workerConnection, concurrency: 1 }
   );
 
+  const pcWatchdogWorker = new Worker<Record<string, never>>(
+    QUEUE_PC_WATCHDOG,
+    async () => {
+      await pcService.checkOfflineHosts();
+    },
+    { connection: workerConnection, concurrency: 1 }
+  );
+
   const maintenanceWorker = new Worker<Record<string, never>>(
     QUEUE_MAINTENANCE,
     async () => {
@@ -143,10 +161,17 @@ async function main(): Promise<void> {
     { name: "poll-active-packages", data: {} }
   );
 
+  await registry.pcWatchdogQueue.upsertJobScheduler(
+    "check-offline-pc-hosts",
+    { every: 30 * 1000 },
+    { name: "check-offline-pc-hosts", data: {} }
+  );
+
   const shutdown = async (): Promise<void> => {
     await notificationsWorker.close();
     await mailSyncWorker.close();
     await packagePollWorker.close();
+    await pcWatchdogWorker.close();
     await maintenanceWorker.close();
     await registry.close();
     await workerConnection.quit();

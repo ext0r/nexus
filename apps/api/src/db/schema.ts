@@ -1,10 +1,13 @@
 import {
+  bigint,
   bigserial,
   boolean,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -22,7 +25,12 @@ import type {
   NotificationChannel,
   NotificationPriority,
   PackageStatus,
-  PackageTrackingSource
+  PackageTrackingSource,
+  PcDiskHealthInfo,
+  PcNetworkConnectionInfo,
+  PcProcessInfo,
+  PcStaticInventory,
+  PcStatus
 } from "@nexus/shared-types";
 
 export const users = pgTable("users", {
@@ -312,3 +320,90 @@ export const packageEvents = pgTable(
     index("package_events_pkg_occ_idx").on(table.packageId, table.occurredAt)
   ]
 );
+
+export const pcHosts = pgTable(
+  "pc_hosts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    deviceId: uuid("device_id")
+      .notNull()
+      .unique()
+      .references(() => devices.id, { onDelete: "cascade" }),
+    hostname: text("hostname").notNull(),
+    osVersion: text("os_version").notNull(),
+    cpuModel: text("cpu_model").notNull(),
+    gpuModel: text("gpu_model").notNull(),
+    ramTotalMb: integer("ram_total_mb").notNull(),
+    motherboard: text("motherboard").notNull(),
+    status: text("status").$type<PcStatus>().notNull().default("offline"),
+    lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
+    bootTimeAt: timestamp("boot_time_at", { withTimezone: true }),
+    staticInventory: jsonb("static_inventory").$type<PcStaticInventory | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("pc_hosts_user_idx").on(table.userId)]
+);
+
+export const pcMetricsRaw = pgTable(
+  "pc_metrics_raw",
+  {
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+    hostId: uuid("host_id")
+      .notNull()
+      .references(() => pcHosts.id, { onDelete: "cascade" }),
+    cpuPct: real("cpu_pct").notNull(),
+    cpuTempC: real("cpu_temp_c"),
+    gpuPct: real("gpu_pct"),
+    gpuTempC: real("gpu_temp_c"),
+    gpuVramUsedMb: integer("gpu_vram_used_mb"),
+    gpuVramTotalMb: integer("gpu_vram_total_mb"),
+    ramUsedMb: integer("ram_used_mb").notNull(),
+    ramTotalMb: integer("ram_total_mb").notNull(),
+    diskUsedPct: real("disk_used_pct").notNull(),
+    diskReadKbps: real("disk_read_kbps").notNull(),
+    diskWriteKbps: real("disk_write_kbps").notNull(),
+    netUpKbps: real("net_up_kbps").notNull(),
+    netDownKbps: real("net_down_kbps").notNull(),
+    uptimeSec: bigint("uptime_sec", { mode: "number" }).notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.hostId, table.recordedAt] }),
+    index("pc_metrics_raw_recorded_idx").on(table.recordedAt)
+  ]
+);
+
+export const pcProcessSamples = pgTable(
+  "pc_process_samples",
+  {
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+    hostId: uuid("host_id")
+      .notNull()
+      .references(() => pcHosts.id, { onDelete: "cascade" }),
+    pid: integer("pid").notNull(),
+    processName: text("process_name").notNull(),
+    exePath: text("exe_path"),
+    cpuPct: real("cpu_pct").notNull(),
+    ramMb: real("ram_mb").notNull(),
+    gpuPct: real("gpu_pct"),
+    diskKbps: real("disk_kbps"),
+    netKbps: real("net_kbps"),
+    startedAt: timestamp("started_at", { withTimezone: true })
+  },
+  (table) => [index("pc_process_samples_host_time_idx").on(table.hostId, table.recordedAt)]
+);
+
+export const pcLiveSnapshots = pgTable("pc_live_snapshots", {
+  hostId: uuid("host_id")
+    .primaryKey()
+    .references(() => pcHosts.id, { onDelete: "cascade" }),
+  processes: jsonb("processes").$type<PcProcessInfo[]>().notNull().default([]),
+  networkConnections: jsonb("network_connections")
+    .$type<PcNetworkConnectionInfo[]>()
+    .notNull()
+    .default([]),
+  disksHealth: jsonb("disks_health").$type<PcDiskHealthInfo[]>().notNull().default([]),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+});

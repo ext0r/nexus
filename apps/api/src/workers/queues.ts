@@ -5,6 +5,7 @@ export const QUEUE_NOTIFICATIONS = "nexus-notifications";
 export const QUEUE_MAINTENANCE = "nexus-maintenance";
 export const QUEUE_MAIL_SYNC = "nexus-mail-sync";
 export const QUEUE_PACKAGE_POLL = "nexus-package-poll";
+export const QUEUE_PC_WATCHDOG = "nexus-pc-watchdog";
 
 export interface NotificationDispatchJobData {
   notificationId: string;
@@ -21,6 +22,7 @@ export interface QueueRegistry {
   maintenanceQueue: Queue<Record<string, never>>;
   mailSyncQueue: Queue<MailSyncJobData>;
   packagePollQueue: Queue<Record<string, never>>;
+  pcWatchdogQueue: Queue<Record<string, never>>;
   close(): Promise<void>;
 }
 
@@ -59,17 +61,24 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     defaultJobOptions
   });
 
+  const pcWatchdogQueue = new Queue<Record<string, never>>(QUEUE_PC_WATCHDOG, {
+    connection,
+    defaultJobOptions
+  });
+
   return {
     connection,
     notificationsQueue,
     maintenanceQueue,
     mailSyncQueue,
     packagePollQueue,
+    pcWatchdogQueue,
     async close(): Promise<void> {
       await notificationsQueue.close();
       await maintenanceQueue.close();
       await mailSyncQueue.close();
       await packagePollQueue.close();
+      await pcWatchdogQueue.close();
       await connection.quit();
     }
   };

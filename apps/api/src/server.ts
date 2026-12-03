@@ -23,6 +23,8 @@ import { UpsCarrierAdapter } from "./modules/packages/carriers/ups.adapter.js";
 import { UspsCarrierAdapter } from "./modules/packages/carriers/usps.adapter.js";
 import { DrizzlePackageRepository } from "./modules/packages/package.repository.js";
 import { PackageTrackingService } from "./modules/packages/tracking.service.js";
+import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
+import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import { createQueueRegistry } from "./workers/queues.js";
@@ -43,6 +45,7 @@ async function main(): Promise<void> {
   const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
   const mailRepo = new DrizzleMailRepository(dbClient.db);
   const packageRepo = new DrizzlePackageRepository(dbClient.db);
+  const pcRepo = new DrizzlePcRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
 
   const notificationDispatcher = new NotificationDispatcher(
@@ -77,6 +80,12 @@ async function main(): Promise<void> {
     realtimeHub
   });
 
+  const pcService = new PcMonitoringService({
+    pcRepo,
+    notificationDispatcher,
+    realtimeHub
+  });
+
   const mailSyncService = new MailSyncService({
     config,
     mailRepo,
@@ -103,6 +112,8 @@ async function main(): Promise<void> {
     mailSyncService,
     packageRepo,
     packageTrackingService,
+    pcRepo,
+    pcService,
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },

@@ -368,4 +368,128 @@ export interface UpdatePackageRequest {
   isArchived?: boolean;
 }
 
+export interface PcMetricPoint {
+  recordedAt: string;
+  cpuPct: number;
+  cpuTempC: number | null;
+  gpuPct: number | null;
+  gpuTempC: number | null;
+  gpuVramUsedMb: number | null;
+  gpuVramTotalMb: number | null;
+  ramUsedMb: number;
+  ramTotalMb: number;
+  diskUsedPct: number;
+  diskReadKbps: number;
+  diskWriteKbps: number;
+  netUpKbps: number;
+  netDownKbps: number;
+  uptimeSec: number;
+}
+
+export interface PcProcessInfo {
+  pid: number;
+  processName: string;
+  exePath: string | null;
+  cpuPct: number;
+  ramMb: number;
+  gpuPct: number | null;
+  diskKbps: number | null;
+  netKbps: number | null;
+  startedAt: string | null;
+}
+
+export interface PcNetworkConnectionInfo {
+  protocol: string;
+  localAddress: string;
+  localPort: number;
+  remoteAddress: string;
+  remotePort: number;
+  state: string;
+  pid: number | null;
+  processName: string | null;
+}
+
+export interface PcDiskHealthInfo {
+  name: string;
+  mount: string;
+  totalGb: number;
+  usedGb: number;
+  freeGb: number;
+  healthStatus: string;
+  temperatureC: number | null;
+}
+
+export interface PcStaticInventory {
+  installedApps: Array<{
+    name: string;
+    version: string | null;
+    publisher: string | null;
+  }>;
+  startupApps: Array<{
+    name: string;
+    command: string;
+    location: string;
+  }>;
+  services: Array<{
+    name: string;
+    displayName: string;
+    status: string;
+    startType: string;
+  }>;
+  securityStatus: {
+    defenderEnabled: boolean | null;
+    firewallEnabled: boolean | null;
+    realTimeProtection: boolean | null;
+  };
+}
+
+export interface PcHostSummary {
+  id: string;
+  deviceId: string;
+  hostname: string;
+  osVersion: string;
+  cpuModel: string;
+  gpuModel: string;
+  ramTotalMb: number;
+  motherboard: string;
+  status: PcStatus;
+  lastHeartbeatAt: string | null;
+  bootTimeAt: string | null;
+  latestMetric: PcMetricPoint | null;
+}
+
+export interface PcLiveSnapshotResponse {
+  hostId: string;
+  updatedAt: string | null;
+  processes: PcProcessInfo[];
+  networkConnections: PcNetworkConnectionInfo[];
+  disksHealth: PcDiskHealthInfo[];
+}
+
+export interface PcHeartbeatRequest {
+  hostname: string;
+  osVersion: string;
+  cpuModel: string;
+  gpuModel: string;
+  ramTotalMb: number;
+  motherboard: string;
+  bootTimeAt: string;
+}
+
+export interface PcMetricsBatchRequest {
+  samples: PcMetricPoint[];
+}
+
+export interface PcLiveSnapshotRequest {
+  recordedAt: string;
+  processes: PcProcessInfo[];
+  networkConnections: PcNetworkConnectionInfo[];
+  disksHealth: PcDiskHealthInfo[];
+}
+
+export interface PcInventoryRequest {
+  inventory: PcStaticInventory;
+}
+
+
 
