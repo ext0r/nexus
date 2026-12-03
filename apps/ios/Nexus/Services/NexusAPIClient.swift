@@ -1,0 +1,400 @@
+import Foundation
+
+enum NexusAPIError: LocalizedError {
+    case invalidURL
+    case unauthorized
+    case serverError(status: Int, message: String)
+    case decodingError(String)
+    case missingSession
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "Invalid Nexus server URL."
+        case .unauthorized:
+            return "Session expired. Please sign in again."
+        case .serverError(_, let message):
+            return message
+        case .decodingError(let msg):
+            return "Unexpected server response (\(msg))."
+        case .missingSession:
+            return "Not signed in."
+        }
+    }
+}
+
+actor NexusAPIClient {
+    private var baseURL: String
+    private var accessToken: String?
+    private var refreshToken: String?
+    private var activeRefreshTask: Task<String, Error>?
+
+    private let session: URLSession
+    private let decoder = JSONDecoder()
+
+    init(
+        baseURL: String = KeychainStore.loadString(account: KeychainKeys.serverURL) ?? KeychainKeys.defaultServerURL,
+        accessToken: String? = KeychainStore.loadString(account: KeychainKeys.accessToken),
+        refreshToken: String? = KeychainStore.loadString(account: KeychainKeys.refreshToken)
+    ) {
+        self.baseURL = Self.normalizeBaseURL(baseURL)
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        self.session = URLSession(configuration: config)
+    }
+
+    static func normalizeBaseURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+    }
+
+    func updateServerURL(_ raw: String) {
+        let clean = Self.normalizeBaseURL(raw)
+        self.baseURL = clean
+        KeychainStore.saveString(clean, account: KeychainKeys.serverURL)
+    }
+
+    func updateTokens(accessToken: String, refreshToken: String, user: UserProfile) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        KeychainStore.saveString(accessToken, account: KeychainKeys.accessToken)
+        KeychainStore.saveString(refreshToken, account: KeychainKeys.refreshToken)
+        if let encoded = try? JSONEncoder().encode(user),
+           let str = String(data: encoded, encoding: .utf8) {
+            KeychainStore.saveString(str, account: KeychainKeys.userProfile)
+        }
+    }
+
+    func clearTokens() {
+        self.accessToken = nil
+        self.refreshToken = nil
+        self.activeRefreshTask = nil
+        KeychainStore.clearAuthTokens()
+    }
+
+    // MARK: - Unauthenticated Endpoints
+
+    func fetchPublicStatus() async throws -> PublicStatusResponse {
+        return try await request(path: "/api/v1/status/public", method: "GET", body: nil as String?, authenticated: false)
+    }
+
+    func bootstrapOwner(username: String, displayName: String, password: String) async throws -> OwnerBootstrapResponse {
+        struct Body: Encodable {
+            let username: String
+            let displayName: String
+            let password: String
+        }
+        return try await request(
+            path: "/api/v1/auth/bootstrap",
+            method: "POST",
+            body: Body(username: username, displayName: displayName, password: password),
+            authenticated: false
+        )
+    }
+
+    func login(username: String, password: String, deviceName: String) async throws -> LoginResponse {
+        struct Body: Encodable {
+            let username: String
+            let password: String
+            let deviceName: String
+            let platform: String
+        }
+        return try await request(
+            path: "/api/v1/auth/login",
+            method: "POST",
+            body: Body(username: username, password: password, deviceName: deviceName, platform: "ios"),
+            authenticated: false
+        )
+    }
+
+    func verify2FA(challengeToken: String, code: String, deviceName: String) async throws -> AuthTokensResponse {
+        struct Body: Encodable {
+            let challengeToken: String
+            let code: String
+            let deviceName: String
+            let platform: String
+        }
+        return try await request(
+            path: "/api/v1/auth/2fa/verify",
+            method: "POST",
+            body: Body(challengeToken: challengeToken, code: code, deviceName: deviceName, platform: "ios"),
+            authenticated: false
+        )
+    }
+
+    // MARK: - Authenticated Endpoints
+
+    func logout() async {
+        struct EmptyResp: Decodable { let revoked: Bool }
+        _ = try? await request(path: "/api/v1/auth/logout", method: "POST", body: nil as String?, authenticated: true) as EmptyResp
+        clearTokens()
+    }
+
+    func listEmailAccounts() async throws -> [EmailAccountSummary] {
+        let res: EmailAccountsResponse = try await request(path: "/api/v1/mail/accounts", method: "GET", body: nil as String?, authenticated: true)
+        return res.accounts
+    }
+
+    func connectImapAccount(
+        emailAddress: String,
+        displayName: String,
+        host: String,
+        port: Int,
+        secure: Bool,
+        username: String,
+        password: String
+    ) async throws -> EmailAccountSummary {
+        struct Body: Encodable {
+            let emailAddress: String
+            let displayName: String
+            let host: String
+            let port: Int
+            let secure: Bool
+            let username: String
+            let password: String
+        }
+        struct Resp: Decodable { let account: EmailAccountSummary }
+        let res: Resp = try await request(
+            path: "/api/v1/mail/accounts/imap",
+            method: "POST",
+            body: Body(
+                emailAddress: emailAddress,
+                displayName: displayName,
+                host: host,
+                port: port,
+                secure: secure,
+                username: username,
+                password: password
+            ),
+            authenticated: true
+        )
+        return res.account
+    }
+
+    func listThreads(category: String? = nil, query: String? = nil) async throws -> [EmailThreadSummary] {
+        var components = URLComponents(string: "\(baseURL)/api/v1/mail/threads")
+        var items: [URLQueryItem] = [URLQueryItem(name: "limit", value: "50")]
+        if let category, category != "all" {
+            items.append(URLQueryItem(name: "category", value: category))
+        }
+        if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            items.append(URLQueryItem(name: "q", value: query))
+        }
+        components?.queryItems = items
+        guard let url = components?.url else { throw NexusAPIError.invalidURL }
+        let res: EmailThreadsResponse = try await executeURLRequest(url: url, method: "GET", bodyData: nil, authenticated: true)
+        return res.threads
+    }
+
+    func fetchThreadDetail(threadId: String) async throws -> EmailThreadDetailResponse {
+        return try await request(path: "/api/v1/mail/threads/\(threadId)", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    func updateThreadFlags(threadId: String, isRead: Bool? = nil, isStarred: Bool? = nil, isArchived: Bool? = nil) async throws -> EmailThreadSummary {
+        struct Body: Encodable {
+            let isRead: Bool?
+            let isStarred: Bool?
+            let isArchived: Bool?
+        }
+        struct Resp: Decodable { let thread: EmailThreadSummary }
+        let res: Resp = try await request(
+            path: "/api/v1/mail/threads/\(threadId)",
+            method: "PATCH",
+            body: Body(isRead: isRead, isStarred: isStarred, isArchived: isArchived),
+            authenticated: true
+        )
+        return res.thread
+    }
+
+    func listPackages() async throws -> [PackageSummary] {
+        let res: PackagesListResponse = try await request(path: "/api/v1/packages", method: "GET", body: nil as String?, authenticated: true)
+        return res.packages
+    }
+
+    func addPackage(trackingNumber: String, customLabel: String?) async throws -> PackageSummary {
+        struct Body: Encodable {
+            let trackingNumber: String
+            let customLabel: String?
+        }
+        let res: PackageWrapperResponse = try await request(
+            path: "/api/v1/packages",
+            method: "POST",
+            body: Body(trackingNumber: trackingNumber, customLabel: customLabel),
+            authenticated: true
+        )
+        return res.package
+    }
+
+    func fetchPackageDetail(id: String) async throws -> PackageDetailResponse {
+        return try await request(path: "/api/v1/packages/\(id)", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    func refreshPackage(id: String) async throws -> PackageSummary {
+        let res: PackageWrapperResponse = try await request(path: "/api/v1/packages/\(id)/refresh", method: "POST", body: nil as String?, authenticated: true)
+        return res.package
+    }
+
+    func listPcHosts() async throws -> [PcHostSummary] {
+        let res: PcStatusListResponse = try await request(path: "/api/v1/pc/status", method: "GET", body: nil as String?, authenticated: true)
+        return res.hosts
+    }
+
+    func fetchPcAnalytics(hostId: String, range: String) async throws -> PcAnalyticsResponse {
+        return try await request(path: "/api/v1/pc/analytics?hostId=\(hostId)&range=\(range)", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    func listXccNodes() async throws -> [XccNodeSummary] {
+        let res: XccNodesListResponse = try await request(path: "/api/v1/xcc/nodes", method: "GET", body: nil as String?, authenticated: true)
+        return res.nodes
+    }
+
+    func fetchXccAnalytics(nodeId: String, range: String) async throws -> XccAnalyticsResponse {
+        return try await request(path: "/api/v1/xcc/nodes/\(nodeId)/metrics?range=\(range)", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    func listNotifications() async throws -> [NotificationItem] {
+        let res: NotificationsListResponse = try await request(path: "/api/v1/notifications?limit=50", method: "GET", body: nil as String?, authenticated: true)
+        return res.notifications
+    }
+
+    func markAllNotificationsRead() async throws {
+        struct EmptyResp: Decodable { let markedCount: Int }
+        _ = try await request(path: "/api/v1/notifications/read-all", method: "POST", body: nil as String?, authenticated: true) as EmptyResp
+    }
+
+    func listDevices() async throws -> [DeviceSummary] {
+        let res: DevicesListResponse = try await request(path: "/api/v1/security/devices", method: "GET", body: nil as String?, authenticated: true)
+        return res.devices
+    }
+
+    func revokeDevice(id: String) async throws {
+        struct EmptyResp: Decodable { let revoked: Bool }
+        _ = try await request(path: "/api/v1/security/devices/\(id)", method: "DELETE", body: nil as String?, authenticated: true) as EmptyResp
+    }
+
+    func listSessions() async throws -> [SessionSummary] {
+        let res: SessionsListResponse = try await request(path: "/api/v1/security/sessions", method: "GET", body: nil as String?, authenticated: true)
+        return res.sessions
+    }
+
+    func initPairing(name: String, platform: String) async throws -> PairingInitResponse {
+        struct Body: Encodable {
+            let name: String
+            let platform: String
+        }
+        return try await request(
+            path: "/api/v1/devices/pair/init",
+            method: "POST",
+            body: Body(name: name, platform: platform),
+            authenticated: true
+        )
+    }
+
+    func issueWebSocketURL() async throws -> URL {
+        let res: WsTicketResponse = try await request(path: "/api/v1/ws/ticket", method: "POST", body: nil as String?, authenticated: true)
+        let wsBase = baseURL
+            .replacingOccurrences(of: "https://", with: "wss://")
+            .replacingOccurrences(of: "http://", with: "ws://")
+        guard let url = URL(string: "\(wsBase)/api/v1/ws?ticket=\(res.ticket)") else {
+            throw NexusAPIError.invalidURL
+        }
+        return url
+    }
+
+    // MARK: - Core HTTP + Single-Flight Refresh
+
+    private func request<Body: Encodable, Resp: Decodable>(
+        path: String,
+        method: String,
+        body: Body?,
+        authenticated: Bool
+    ) async throws -> Resp {
+        guard let url = URL(string: "\(baseURL)\(path)") else {
+            throw NexusAPIError.invalidURL
+        }
+        let bodyData = try body.map { try JSONEncoder().encode($0) }
+        return try await executeURLRequest(url: url, method: method, bodyData: bodyData, authenticated: authenticated)
+    }
+
+    private func executeURLRequest<Resp: Decodable>(
+        url: URL,
+        method: String,
+        bodyData: Data?,
+        authenticated: Bool,
+        isRetry: Bool = false
+    ) async throws -> Resp {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if let bodyData {
+            req.httpBody = bodyData
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if authenticated {
+            guard let token = accessToken else {
+                throw NexusAPIError.missingSession
+            }
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw NexusAPIError.serverError(status: 0, message: "No HTTP response.")
+        }
+
+        if http.statusCode == 401 && authenticated && !isRetry {
+            _ = try await refreshAccessTokenSingleFlight()
+            return try await executeURLRequest(url: url, method: method, bodyData: bodyData, authenticated: true, isRetry: true)
+        }
+
+        if http.statusCode < 200 || http.statusCode >= 300 {
+            if let apiErr = try? decoder.decode(ApiErrorEnvelope.self, from: data) {
+                throw NexusAPIError.serverError(status: http.statusCode, message: apiErr.error.message)
+            }
+            throw NexusAPIError.serverError(status: http.statusCode, message: "Server returned HTTP \(http.statusCode).")
+        }
+
+        do {
+            return try decoder.decode(Resp.self, from: data)
+        } catch {
+            throw NexusAPIError.decodingError(error.localizedDescription)
+        }
+    }
+
+    private func refreshAccessTokenSingleFlight() async throws -> String {
+        if let ongoing = activeRefreshTask {
+            return try await ongoing.value
+        }
+
+        guard let currentRefresh = refreshToken else {
+            clearTokens()
+            throw NexusAPIError.unauthorized
+        }
+
+        let task = Task<String, Error> {
+            guard let url = URL(string: "\(baseURL)/api/v1/auth/refresh") else {
+                throw NexusAPIError.invalidURL
+            }
+            struct RefreshBody: Encodable { let refreshToken: String }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONEncoder().encode(RefreshBody(refreshToken: currentRefresh))
+
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                clearTokens()
+                throw NexusAPIError.unauthorized
+            }
+            let refreshed = try decoder.decode(AuthTokensResponse.self, from: data)
+            updateTokens(accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken, user: refreshed.user)
+            return refreshed.accessToken
+        }
+
+        activeRefreshTask = task
+        defer { activeRefreshTask = nil }
+        return try await task.value
+    }
+}

@@ -82,7 +82,7 @@ Security architecture and secret policies: [docs/security.md](docs/security.md)
 - **Phase 6 (Historical PC Analytics & Public Web Surfaces):** Complete (TimescaleDB continuous aggregates, compression & retention policies, gapfilled analytics/process history APIs, DB-backed public status page `/status`, default landing page `/` & auth UI `/login`)
 - **Phase 7 (XCC Server Monitoring & Reference UI Overhaul):** Complete (XCC Amazon K2 Linux Go daemon agent, ingestion/analytics/threshold APIs, TimescaleDB continuous aggregates, live XCC status integration, exact 3-reference web UI overhaul)
 - **Phase 8 (Qwen AI Assistant via OpenRouter):** Next
-- **Phase 9 (iOS Application):** Pending
+- **Phase 9 (iOS Application):** Complete (Native SwiftUI iPhone 17 Pro Max app in `apps/ios`, Keychain + Face ID, Swift Charts telemetry, zero paid entitlements for Sideloadly)
 - **Phase 10 (Windows Desktop Application):** Pending
 - **Phase 11 (Notifications & Automation):** Pending
 - **Phase 12 (Testing, Security Review, Optimization & Deployment):** Pending

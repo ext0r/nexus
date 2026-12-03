@@ -643,7 +643,7 @@ async function renderAuthenticatedSession(session) {
   try {
     const [sessionsData, devicesData, pcData, xccData] = await Promise.all([
       fetchJson("/api/v1/security/sessions", { headers }),
-      fetchJson("/api/v1/devices", { headers }),
+      fetchJson("/api/v1/security/devices", { headers }),
       fetchJson("/api/v1/pc/status", { headers }),
       fetchJson("/api/v1/xcc/nodes", { headers })
     ]);
