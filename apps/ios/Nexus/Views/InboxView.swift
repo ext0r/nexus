@@ -30,12 +30,12 @@ struct InboxView: View {
                                     .foregroundStyle(selectedCategory == key ? NexusColors.pillActiveFg : NexusColors.textSecondary)
                                     .padding(.horizontal, 14)
                                     .frame(minHeight: 36)
-                                    .background(selectedCategory == key ? NexusColors.pillActiveBg : NexusColors.surface)
+                                    .background(selectedCategory == key ? NexusColors.pillActiveBg : Color(hex: 0x0B0B0B))
                                     .overlay(
-                                        Capsule()
-                                            .strokeBorder(selectedCategory == key ? NexusColors.pillActiveBg : NexusColors.border, lineWidth: 1)
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .strokeBorder(selectedCategory == key ? NexusColors.pillActiveBg : Color(hex: 0x262626), lineWidth: 1)
                                     )
-                                    .clipShape(Capsule())
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                             .frame(minHeight: 44)
                         }
@@ -55,7 +55,7 @@ struct InboxView: View {
                 List {
                     if session.isLoadingInbox && session.threads.isEmpty {
                         ProgressView("Syncing mailbox threads...")
-                            .listRowBackground(NexusColors.canvas)
+                            .listRowBackground(Color(hex: 0x090909))
                     } else if session.threads.isEmpty {
                         NexusEmptyCard(
                             title: session.emailAccounts.isEmpty ? "No Mailboxes Connected" : "Inbox Empty",
@@ -64,7 +64,7 @@ struct InboxView: View {
                                 : "No synced threads match this filter.",
                             systemImage: "tray"
                         )
-                        .listRowBackground(NexusColors.canvas)
+                        .listRowBackground(Color(hex: 0x090909))
                         .listRowSeparator(.hidden)
                     } else {
                         ForEach(session.threads) { thread in
@@ -73,7 +73,7 @@ struct InboxView: View {
                             } label: {
                                 threadRow(thread)
                             }
-                            .listRowBackground(NexusColors.surface)
+                            .listRowBackground(Color(hex: 0x0B0B0B))
                             .swipeActions(edge: .trailing) {
                                 Button("Archive") {
                                     Task {
@@ -100,7 +100,7 @@ struct InboxView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .background(NexusColors.canvas)
+                .background(Color(hex: 0x090909))
                 .searchable(text: $searchText, prompt: "Search emails")
                 .onSubmit(of: .search) {
                     Task { await session.refreshInbox(category: selectedCategory, query: searchText) }
@@ -109,7 +109,7 @@ struct InboxView: View {
                     await session.refreshInbox(category: selectedCategory, query: searchText)
                 }
             }
-            .background(NexusColors.canvas)
+            .background(Color(hex: 0x090909))
             .navigationTitle("Inbox")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -130,35 +130,49 @@ struct InboxView: View {
         }
     }
 
+    private func avatarStyleFor(_ category: String) -> FlowFinAvatarStyle {
+        switch category {
+        case "finance": return .emerald
+        case "delivery": return .blue
+        case "infrastructure": return .teal
+        default: return .violet
+        }
+    }
+
     private func threadRow(_ thread: EmailThreadSummary) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                if thread.unreadCount > 0 {
-                    Circle()
-                        .fill(NexusColors.accentText)
-                        .frame(width: 7, height: 7)
+        HStack(alignment: .top, spacing: 12) {
+            FlowFinRowAvatar(
+                systemImage: thread.category == "delivery" ? "shippingbox" : "envelope",
+                style: avatarStyleFor(thread.category)
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(thread.participants.first ?? "Unknown sender")
+                        .font(.subheadline.weight(thread.unreadCount > 0 ? .semibold : .regular))
+                        .foregroundStyle(NexusColors.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(NexusDateFormat.shortTime(thread.lastMessageAt))
+                        .font(.caption2)
+                        .foregroundStyle(NexusColors.textMuted)
                 }
-                Text(thread.participants.first ?? "Unknown sender")
-                    .font(.subheadline.weight(thread.unreadCount > 0 ? .semibold : .regular))
+
+                Text(thread.subject)
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(NexusColors.textPrimary)
                     .lineLimit(1)
-                Spacer()
-                Text(NexusDateFormat.shortTime(thread.lastMessageAt))
-                    .font(.caption2)
-                    .foregroundStyle(NexusColors.textMuted)
+
+                HStack {
+                    FlowFinCategoryChip(text: thread.category.capitalized)
+                    Spacer()
+                    if thread.unreadCount > 0 {
+                        FlowFinStatusBadge(label: "\(thread.unreadCount) New", isPrimary: true)
+                    }
+                }
             }
-
-            Text(thread.subject)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(NexusColors.textPrimary)
-                .lineLimit(1)
-
-            Text(thread.snippet)
-                .font(.caption)
-                .foregroundStyle(NexusColors.textSecondary)
-                .lineLimit(2)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 }
 
@@ -197,10 +211,10 @@ struct ThreadDetailView: View {
                                 .textSelection(.enabled)
                         }
                         .padding(14)
-                        .background(NexusColors.surface)
+                        .background(Color(hex: 0x0B0B0B))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(NexusColors.border, lineWidth: 1)
+                                .strokeBorder(Color(hex: 0x262626), lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -211,7 +225,7 @@ struct ThreadDetailView: View {
             }
             .padding(16)
         }
-        .background(NexusColors.canvas)
+        .background(Color(hex: 0x090909))
         .navigationBarTitleDisplayMode(.inline)
         .task {
             do {
@@ -265,7 +279,7 @@ struct ConnectImapSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(NexusColors.canvas)
+            .background(Color(hex: 0x090909))
             .navigationTitle("Connect IMAP")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -11,19 +11,19 @@ struct PackagesView: View {
                     NexusErrorBanner(message: err) {
                         Task { await session.refreshPackages() }
                     }
-                    .listRowBackground(NexusColors.canvas)
+                    .listRowBackground(Color(hex: 0x090909))
                 }
 
                 if session.isLoadingPackages && session.packages.isEmpty {
                     ProgressView("Loading packages...")
-                        .listRowBackground(NexusColors.canvas)
+                        .listRowBackground(Color(hex: 0x090909))
                 } else if session.packages.isEmpty {
                     NexusEmptyCard(
                         title: "No Packages Tracked",
                         message: "Add a tracking number with + or let Nexus auto-detect shipments from your synced emails.",
                         systemImage: "shippingbox"
                     )
-                    .listRowBackground(NexusColors.canvas)
+                    .listRowBackground(Color(hex: 0x090909))
                     .listRowSeparator(.hidden)
                 } else {
                     ForEach(session.packages) { pkg in
@@ -32,13 +32,13 @@ struct PackagesView: View {
                         } label: {
                             packageRow(pkg)
                         }
-                        .listRowBackground(NexusColors.surface)
+                        .listRowBackground(Color(hex: 0x0B0B0B))
                     }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(NexusColors.canvas)
+            .background(Color(hex: 0x090909))
             .navigationTitle("Packages")
             .refreshable {
                 await session.refreshPackages()
@@ -63,25 +63,28 @@ struct PackagesView: View {
     }
 
     private func packageRow(_ pkg: PackageSummary) -> some View {
-        HStack {
+        let isDelivered = pkg.status == "delivered"
+        let style: FlowFinAvatarStyle = isDelivered ? .emerald : (pkg.trackingSource == "email_parsed" ? .violet : .blue)
+        return HStack(spacing: 12) {
+            FlowFinRowAvatar(systemImage: "shippingbox", style: style)
+
             VStack(alignment: .leading, spacing: 4) {
                 Text(pkg.customLabel ?? pkg.carrierName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(NexusColors.textPrimary)
-                Text("\(pkg.carrierName) | \(pkg.trackingNumber)")
+                Text("ID: \(pkg.trackingNumber)")
                     .font(.caption.monospaced())
                     .foregroundStyle(NexusColors.textMuted)
-                Text(pkg.trackingSource == "email_parsed" ? "Email-tracked" : "Direct Carrier API")
-                    .font(.caption2)
-                    .foregroundStyle(NexusColors.textSecondary)
+                    .lineLimit(1)
+                FlowFinCategoryChip(text: pkg.trackingSource == "email_parsed" ? "Email-tracked" : pkg.carrierName)
             }
             Spacer()
-            StatusPill(
+            FlowFinStatusBadge(
                 label: pkg.status.replacingOccurrences(of: "_", with: " ").capitalized,
-                tone: NexusTone.fromNodeStatus(pkg.status)
+                isPrimary: isDelivered
             )
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 }
 
@@ -105,9 +108,9 @@ struct PackageDetailView: View {
                                 .font(.title3.weight(.semibold))
                                 .foregroundStyle(NexusColors.textPrimary)
                             Spacer()
-                            StatusPill(
+                            FlowFinStatusBadge(
                                 label: detail.package.status.replacingOccurrences(of: "_", with: " ").capitalized,
-                                tone: NexusTone.fromNodeStatus(detail.package.status)
+                                isPrimary: detail.package.status == "delivered"
                             )
                         }
                         Text(detail.package.trackingNumber)
@@ -121,10 +124,10 @@ struct PackageDetailView: View {
                             .foregroundStyle(NexusColors.textMuted)
                     }
                     .padding(14)
-                    .background(NexusColors.surface)
+                    .background(Color(hex: 0x0B0B0B))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(NexusColors.border, lineWidth: 1)
+                            .strokeBorder(Color(hex: 0x262626), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
@@ -156,10 +159,10 @@ struct PackageDetailView: View {
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(NexusColors.surface)
+                            .background(Color(hex: 0x0B0B0B))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(NexusColors.border, lineWidth: 1)
+                                    .strokeBorder(Color(hex: 0x262626), lineWidth: 1)
                             )
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
@@ -171,7 +174,7 @@ struct PackageDetailView: View {
             }
             .padding(16)
         }
-        .background(NexusColors.canvas)
+        .background(Color(hex: 0x090909))
         .navigationTitle("Shipment")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -226,7 +229,7 @@ struct AddPackageSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(NexusColors.canvas)
+            .background(Color(hex: 0x090909))
             .navigationTitle("Add Package")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

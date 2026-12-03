@@ -89,7 +89,7 @@ export function renderLandingPage(): string {
         <h2 class="module-tile-title">Qwen Assistant via OpenRouter streaming</h2>
         <span class="module-tile-meta state-not_monitored">
           <span class="status-dot" aria-hidden="true"></span>
-          <span>Phase 8 next</span>
+          <span>Phase 8</span>
         </span>
       </a>
     </section>

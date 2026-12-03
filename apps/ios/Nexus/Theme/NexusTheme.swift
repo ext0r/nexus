@@ -2,6 +2,10 @@ import SwiftUI
 
 enum NexusColors {
     static let canvas = Color(hex: 0x05060A)
+    static let liliCanvas = Color(hex: 0x02040B)
+    static let liliLauncher = Color(hex: 0x17181C)
+    static let liliTile = Color(hex: 0x14151A)
+    static let liliTileBorder = Color(hex: 0x1B1D24)
     static let rail = Color(hex: 0x060608)
     static let surface = Color(hex: 0x0E1014)
     static let surfaceElevated = Color(hex: 0x15181C)
@@ -14,6 +18,8 @@ enum NexusColors {
 
     static let pillActiveBg = Color(hex: 0xFFFFFF)
     static let pillActiveFg = Color(hex: 0x09090B)
+    static let flowMutedBadgeBg = Color(hex: 0x262626)
+    static let flowChipBorder = Color(hex: 0x3A3A3A)
     static let accent = Color(hex: 0x7C3AED)
     static let accentText = Color(hex: 0xA78BFA)
     static let infoText = Color(hex: 0x60A5FA)
@@ -63,10 +69,39 @@ enum NexusTone {
 
     var cardBg: Color {
         switch self {
-        case .healthy: return Color(hex: 0x0D1410)
-        case .warning: return Color(hex: 0x15120C)
-        case .critical: return Color(hex: 0x170E10)
-        case .neutral: return NexusColors.surface
+        case .healthy: return Color(hex: 0x0F1612)
+        case .warning: return Color(hex: 0x17130C)
+        case .critical: return Color(hex: 0x180F11)
+        case .neutral: return Color(hex: 0x111316)
+        }
+    }
+
+    var cardGradient: LinearGradient {
+        switch self {
+        case .healthy:
+            return LinearGradient(
+                colors: [Color(hex: 0x112418), Color(hex: 0x0E1210)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .warning:
+            return LinearGradient(
+                colors: [Color(hex: 0x221B0E), Color(hex: 0x13110D)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .critical:
+            return LinearGradient(
+                colors: [Color(hex: 0x241114), Color(hex: 0x130F10)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .neutral:
+            return LinearGradient(
+                colors: [Color(hex: 0x121418), Color(hex: 0x101114)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
         }
     }
 
@@ -111,6 +146,44 @@ extension Color {
     }
 }
 
+struct LiLiBackdropView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            NexusColors.liliCanvas.ignoresSafeArea()
+
+            if !reduceTransparency {
+                RadialGradient(
+                    colors: [Color.white.opacity(0.095), Color.clear],
+                    center: UnitPoint(x: 0.56, y: 0.0),
+                    startRadius: 10,
+                    endRadius: 420
+                )
+                .ignoresSafeArea()
+
+                HStack(spacing: 34) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        Rectangle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(idx % 2 == 0 ? 0.04 : 0.025), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .frame(width: 24, height: 340)
+                            .rotationEffect(.degrees(-12), anchor: .top)
+                    }
+                }
+                .offset(x: 30, y: -20)
+                .ignoresSafeArea()
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct StatusPill: View {
     let label: String
     let tone: NexusTone
@@ -144,18 +217,33 @@ struct FleetMicroTile: View {
     let progress: Double?
     let caption: String
     let tone: NexusTone
+    var iconName: String = "waveform.path.ecg"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(tone.dot)
-                    .frame(width: 6, height: 6)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(tone.dot)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(label)
+                        .font(.system(size: 10, weight: .regular))
+                        .tracking(1.2)
+                        .foregroundStyle(NexusColors.textMuted)
+                }
+                Spacer()
+                Image(systemName: iconName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(tone == .neutral ? NexusColors.textMuted : tone.text)
+                    .frame(width: 26, height: 26)
+                    .background(Color(hex: 0x1A1D23))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(tone == .neutral ? NexusColors.borderStrong : tone.cardBorder, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
                     .accessibilityHidden(true)
-                Text(label)
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(NexusColors.textMuted)
             }
 
             Text(value)
@@ -184,16 +272,87 @@ struct FleetMicroTile: View {
                 .foregroundStyle(NexusColors.textMuted)
                 .lineLimit(1)
         }
-        .padding(12)
+        .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NexusColors.surfaceElevated)
+        .background(Color(hex: 0x14161A))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(NexusColors.border, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label): \(value), \(caption)")
+    }
+}
+
+enum FlowFinAvatarStyle {
+    case violet
+    case emerald
+    case blue
+    case teal
+
+    var bg: Color {
+        switch self {
+        case .violet: return Color(hex: 0x3B1B72)
+        case .emerald: return Color(hex: 0x0F3A22)
+        case .blue: return Color(hex: 0x14295A)
+        case .teal: return Color(hex: 0x0E3A3A)
+        }
+    }
+
+    var fg: Color {
+        switch self {
+        case .violet: return Color(hex: 0xC4B5FD)
+        case .emerald: return Color(hex: 0x4ADE80)
+        case .blue: return Color(hex: 0x93C5FD)
+        case .teal: return Color(hex: 0x5EEAD4)
+        }
+    }
+}
+
+struct FlowFinRowAvatar: View {
+    let systemImage: String
+    let style: FlowFinAvatarStyle
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(style.fg)
+            .frame(width: 36, height: 36)
+            .background(style.bg)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+struct FlowFinCategoryChip: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(NexusColors.textPrimary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(NexusColors.flowChipBorder, lineWidth: 1)
+            )
+    }
+}
+
+struct FlowFinStatusBadge: View {
+    let label: String
+    let isPrimary: Bool
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(isPrimary ? NexusColors.pillActiveFg : NexusColors.textPrimary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(isPrimary ? NexusColors.pillActiveBg : NexusColors.flowMutedBadgeBg)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 

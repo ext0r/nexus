@@ -14,38 +14,70 @@ struct ConsoleView: View {
                     NexusErrorBanner(message: err) {
                         Task { await session.refreshConsole() }
                     }
-                    .listRowBackground(NexusColors.canvas)
+                    .listRowBackground(Color(hex: 0x090909))
                 }
 
-                Section("Notifications") {
+                Section {
+                    HStack(spacing: 10) {
+                        flowKpiCard(
+                            label: "Sessions",
+                            value: "\(session.sessions.count)",
+                            valueColor: NexusColors.healthyText,
+                            icon: "arrow.up.right",
+                            style: .emerald
+                        )
+                        flowKpiCard(
+                            label: "Devices",
+                            value: "\(session.devices.count)",
+                            valueColor: NexusColors.infoText,
+                            icon: "iphone",
+                            style: .blue
+                        )
+                        flowKpiCard(
+                            label: "Nodes",
+                            value: "\(session.pcHosts.count + session.xccNodes.count)",
+                            valueColor: NexusColors.accentText,
+                            icon: "server.rack",
+                            style: .violet
+                        )
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowBackground(Color(hex: 0x090909))
+                }
+
+                Section("Recent Notifications") {
                     if session.notifications.isEmpty {
                         Text("No notifications recorded yet.")
                             .font(.subheadline)
                             .foregroundStyle(NexusColors.textMuted)
-                            .listRowBackground(NexusColors.surface)
+                            .listRowBackground(Color(hex: 0x0B0B0B))
                     } else {
                         ForEach(session.notifications.prefix(12)) { item in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
+                            HStack(spacing: 12) {
+                                FlowFinRowAvatar(
+                                    systemImage: item.readAt == nil ? "bell.badge" : "bell",
+                                    style: item.priority == "high" || item.priority == "critical" ? .violet : .blue
+                                )
+                                VStack(alignment: .leading, spacing: 4) {
                                     Text(item.title)
                                         .font(.subheadline.weight(item.readAt == nil ? .semibold : .regular))
                                         .foregroundStyle(NexusColors.textPrimary)
-                                    Spacer()
-                                    if item.readAt == nil {
-                                        Circle()
-                                            .fill(NexusColors.accentText)
-                                            .frame(width: 7, height: 7)
+                                    Text(item.body)
+                                        .font(.caption)
+                                        .foregroundStyle(NexusColors.textSecondary)
+                                        .lineLimit(2)
+                                    HStack(spacing: 8) {
+                                        FlowFinCategoryChip(text: item.category.replacingOccurrences(of: "_", with: " "))
+                                        Text(NexusDateFormat.shortTime(item.createdAt))
+                                            .font(.caption2)
+                                            .foregroundStyle(NexusColors.textMuted)
                                     }
                                 }
-                                Text(item.body)
-                                    .font(.caption)
-                                    .foregroundStyle(NexusColors.textSecondary)
-                                Text(NexusDateFormat.shortTime(item.createdAt))
-                                    .font(.caption2)
-                                    .foregroundStyle(NexusColors.textMuted)
+                                Spacer()
+                                FlowFinStatusBadge(label: item.readAt == nil ? "Unread" : "Read", isPrimary: item.readAt == nil)
                             }
-                            .padding(.vertical, 2)
-                            .listRowBackground(NexusColors.surface)
+                            .padding(.vertical, 4)
+                            .listRowBackground(Color(hex: 0x0B0B0B))
                         }
 
                         if session.unreadNotificationCount > 0 {
@@ -56,40 +88,40 @@ struct ConsoleView: View {
                                 }
                             }
                             .foregroundStyle(NexusColors.accentText)
-                            .listRowBackground(NexusColors.surface)
+                            .listRowBackground(Color(hex: 0x0B0B0B))
                         }
                     }
                 }
 
-                Section("Security and Registered Devices") {
+                Section("Registered Devices") {
                     Button {
                         showingPairSheet = true
                     } label: {
                         Label("Generate Agent Pairing Code", systemImage: "qrcode")
                             .foregroundStyle(NexusColors.pillActiveBg)
                     }
-                    .listRowBackground(NexusColors.surface)
+                    .listRowBackground(Color(hex: 0x0B0B0B))
 
                     ForEach(session.devices) { device in
-                        HStack {
+                        HStack(spacing: 12) {
+                            FlowFinRowAvatar(
+                                systemImage: device.platform == "ios" ? "iphone" : (device.platform == "xcc_agent" ? "server.rack" : "desktopcomputer"),
+                                style: avatarStyle(for: device.platform)
+                            )
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(device.name)
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(NexusColors.textPrimary)
-                                Text("\(device.platform) | Last seen \(NexusDateFormat.shortTime(device.lastSeenAt))")
-                                    .font(.caption)
+                                Text("ID: \(device.id.prefix(8)) | \(NexusDateFormat.shortTime(device.lastSeenAt))")
+                                    .font(.caption.monospaced())
                                     .foregroundStyle(NexusColors.textMuted)
+                                FlowFinCategoryChip(text: device.platform)
                             }
                             Spacer()
-                            Text(device.revokedAt == nil ? "Active" : "Revoked")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(device.revokedAt == nil ? NexusColors.pillActiveFg : NexusColors.textMuted)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(device.revokedAt == nil ? NexusColors.pillActiveBg : NexusColors.surfaceElevated)
-                                .clipShape(Capsule())
+                            FlowFinStatusBadge(label: device.revokedAt == nil ? "Active" : "Revoked", isPrimary: device.revokedAt == nil)
                         }
-                        .listRowBackground(NexusColors.surface)
+                        .padding(.vertical, 4)
+                        .listRowBackground(Color(hex: 0x0B0B0B))
                         .swipeActions {
                             if device.revokedAt == nil {
                                 Button("Revoke", role: .destructive) {
@@ -105,7 +137,7 @@ struct ConsoleView: View {
 
                 Section("Security Settings") {
                     Toggle("Require Face ID on Launch", isOn: $session.biometricLockEnabled)
-                        .listRowBackground(NexusColors.surface)
+                        .listRowBackground(Color(hex: 0x0B0B0B))
 
                     Button("Enable Local Alert Previews") {
                         Task {
@@ -113,7 +145,7 @@ struct ConsoleView: View {
                         }
                     }
                     .foregroundStyle(NexusColors.textPrimary)
-                    .listRowBackground(NexusColors.surface)
+                    .listRowBackground(Color(hex: 0x0B0B0B))
 
                     HStack {
                         Text("Server")
@@ -124,16 +156,16 @@ struct ConsoleView: View {
                             .foregroundStyle(NexusColors.textMuted)
                             .lineLimit(1)
                     }
-                    .listRowBackground(NexusColors.surface)
+                    .listRowBackground(Color(hex: 0x0B0B0B))
 
                     Button("Sign Out", role: .destructive) {
                         Task { await session.signOut() }
                     }
-                    .listRowBackground(NexusColors.surface)
+                    .listRowBackground(Color(hex: 0x0B0B0B))
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(NexusColors.canvas)
+            .background(Color(hex: 0x090909))
             .navigationTitle("Console")
             .refreshable {
                 await session.refreshConsole()
@@ -141,6 +173,42 @@ struct ConsoleView: View {
             .sheet(isPresented: $showingPairSheet) {
                 PairAgentSheet(pairingResult: $pairingResult)
             }
+        }
+    }
+
+    private func flowKpiCard(
+        label: String,
+        value: String,
+        valueColor: Color,
+        icon: String,
+        style: FlowFinAvatarStyle
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            FlowFinRowAvatar(systemImage: icon, style: style)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(NexusColors.textMuted)
+            Text(value)
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(hex: 0x0B0B0B))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color(hex: 0x262626), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func avatarStyle(for platform: String) -> FlowFinAvatarStyle {
+        switch platform {
+        case "ios": return .blue
+        case "windows_agent": return .emerald
+        case "xcc_agent": return .teal
+        default: return .violet
         }
     }
 }
@@ -194,7 +262,7 @@ struct PairAgentSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(NexusColors.canvas)
+            .background(Color(hex: 0x090909))
             .navigationTitle("Pair Agent")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

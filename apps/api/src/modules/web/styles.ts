@@ -1619,6 +1619,7 @@ button {
 
 .module-tile-meta {
   font-size: 10px;
+  white-space: nowrap;
 }
 
 .landing-footer {
@@ -1963,6 +1964,25 @@ button {
 
 .flow-money-red { color: #EF4444; }
 .flow-money-green { color: #22C55E; }
+
+.state-operational > .status-dot,
+.state-online > .status-dot {
+  background: #22C55E;
+}
+
+.state-degraded > .status-dot {
+  background: #EAB308;
+}
+
+.state-outage > .status-dot,
+.state-critical > .status-dot {
+  background: #EF4444;
+}
+
+.state-not_monitored > .status-dot,
+.state-offline > .status-dot {
+  background: #6B7280;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,
