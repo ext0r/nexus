@@ -1,32 +1,106 @@
-export const LANDING_JS = `function mapOverallClass(overall) {
-  if (overall === "operational") return "state-operational";
-  if (overall === "degraded_performance" || overall === "partial_outage") return "state-degraded";
-  if (overall === "major_outage") return "state-outage";
-  return "state-not_monitored";
+export const LANDING_JS = `var body = document.body;
+var main = document.getElementById("main");
+var loader = document.querySelector(".lx-loader");
+var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function sleep(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-async function loadLandingStatus() {
-  const badge = document.getElementById("landing-status-badge");
-  const text = document.getElementById("landing-status-text");
-  const meta = document.getElementById("landing-status-meta");
-  if (!badge || !text || !meta) return;
+// Loader: wait for fonts and let the mark finish drawing, never longer than 3s.
+// The page entrance starts only after the loader has faded, so nothing plays behind it.
+function startPage() {
+  body.classList.remove("lx-loading", "lx-lifting");
+  body.classList.add("go");
+  if (main) main.removeAttribute("aria-busy");
+  if (loader) loader.remove();
+  observeMoments();
+}
 
+Promise.race([Promise.all([document.fonts.ready, sleep(reduced ? 0 : 1150)]), sleep(3000)]).then(function () {
+  if (!loader || reduced) { startPage(); return; }
+  var started = false;
+  function finish() { if (!started) { started = true; startPage(); } }
+  loader.addEventListener("transitionend", finish, { once: true });
+  setTimeout(finish, 420);
+  body.classList.add("lx-lifting");
+});
+
+// Header picks up the Nexus top-bar edge once the page scrolls.
+var bar = document.querySelector(".lx-top");
+function onScroll() { if (bar) bar.classList.toggle("is-scrolled", window.scrollY > 8); }
+window.addEventListener("scroll", onScroll, { passive: true });
+onScroll();
+
+// Scroll moments, each plays once: the module line, then the closing ring.
+function once(el, cls, options) {
+  if (!el) return;
+  new IntersectionObserver(function (entries, io) {
+    if (entries[0].isIntersecting) { el.classList.add(cls); io.disconnect(); }
+  }, options).observe(el);
+}
+function observeMoments() {
+  once(document.getElementById("steps"), "seen", { threshold: 0.3 });
+  once(document.querySelector(".lx-close .lx-ringed"), "seen", { threshold: 0.6, rootMargin: "0px 0px -35% 0px" });
+}
+
+// Live service summary from the public status API.
+var STATES = {
+  operational: ["Operational", "is-ok"],
+  degraded: ["Degraded", "is-warn"],
+  outage: ["Outage", "is-bad"],
+  not_monitored: ["Not monitored", "is-off"]
+};
+var CHECK = '<svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>';
+
+function overallClass(overall) {
+  if (overall === "operational") return "is-ok";
+  if (overall === "degraded_performance" || overall === "partial_outage") return "is-warn";
+  if (overall === "major_outage") return "is-bad";
+  return "is-off";
+}
+
+function row(name, stateKey, uptime) {
+  var state = STATES[stateKey] || STATES.not_monitored;
+  var li = document.createElement("li");
+  li.className = "lx-row lx-in " + state[1];
+  var dot = document.createElement("span");
+  dot.className = "lx-state";
+  dot.setAttribute("aria-hidden", "true");
+  if (state[1] === "is-ok") dot.innerHTML = CHECK;
+  var label = document.createElement("span");
+  label.className = "lx-name";
+  label.textContent = name;
+  var meta = document.createElement("span");
+  meta.className = "lx-meta tabular";
+  meta.textContent = typeof uptime === "number" ? state[0] + ", " + uptime.toFixed(2) + "% 24h" : state[0];
+  li.append(dot, label, meta);
+  return li;
+}
+
+async function loadStatus() {
+  var list = document.getElementById("now-list");
+  var chip = document.getElementById("now-chip");
+  var note = document.getElementById("now-note");
+  if (!list || !chip || !note) return;
   try {
-    const res = await fetch("/api/v1/status/public", { cache: "no-store" });
+    var res = await fetch("/api/v1/status/public", { cache: "no-store" });
     if (!res.ok) throw new Error("HTTP " + res.status);
-    const data = await res.json();
-
-    badge.className = "launcher-status-text " + mapOverallClass(data.overallStatus);
-    text.textContent = "Service status: " + data.overallLabel;
-    meta.textContent = "Verified at " + new Date(data.generatedAt).toLocaleTimeString();
-  } catch {
-    badge.className = "launcher-status-text state-degraded";
-    text.textContent = "Unable to verify status right now";
-    meta.textContent = "Open /status for details";
+    var data = await res.json();
+    var items = (data.components || []).map(function (c) { return row(c.name, c.status, c.uptime24hPct); });
+    list.replaceChildren.apply(list, items);
+    chip.className = "lx-chip " + overallClass(data.overallStatus);
+    chip.textContent = data.overallLabel;
+    note.textContent = "Live from the status API, checked " + new Date(data.generatedAt).toLocaleTimeString();
+  } catch (err) {
+    list.replaceChildren(row("Status API unreachable", "outage", null));
+    chip.className = "lx-chip is-warn";
+    chip.textContent = "Unavailable";
+    note.textContent = "Could not reach /api/v1/status/public. The status page has details.";
   }
 }
 
-void loadLandingStatus();
+void loadStatus();
 `;
 
 export const STATUS_JS = `const STATE_LABELS = {

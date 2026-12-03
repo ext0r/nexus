@@ -38,7 +38,6 @@ describe("Nexus public web routes and design hygiene", () => {
       const htmlPages = [
         { path: "/", title: "Nexus | Personal Command Center", expectedText: "/login" },
         { path: "/status", title: "System Status | Nexus", expectedText: "/api/v1/status/public" },
-        { path: "/login", title: "Console & Sign In | Nexus", expectedText: "First-time setup" }
         { path: "/login", title: "Console & Sign In | Nexus", expectedText: "First-time setup" },
         { path: "/dashboard", title: "Console & Sign In | Nexus", expectedText: "Connected Accounts" }
       ];
@@ -68,6 +67,19 @@ describe("Nexus public web routes and design hygiene", () => {
       expect(cssRes.headers["content-type"]).toContain("text/css");
       expect(cssRes.body).toContain("prefers-reduced-motion");
       expect(cssRes.body).toContain("min-height: 44px");
+
+      const noscriptRes = await app.inject({ method: "GET", url: "/assets/landing-noscript.css" });
+      expect(noscriptRes.statusCode).toBe(200);
+      expect(noscriptRes.headers["content-type"]).toContain("text/css");
+
+      for (const font of ["/assets/fonts/inter-latin.woff2", "/assets/fonts/libre-caslon-display-latin.woff2"]) {
+        const fontRes = await app.inject({ method: "GET", url: font });
+        expect(fontRes.statusCode).toBe(200);
+        expect(fontRes.headers["content-type"]).toContain("font/woff2");
+        expect(fontRes.rawPayload.subarray(0, 4).toString("latin1")).toBe("wOF2");
+      }
+      const missingFont = await app.inject({ method: "GET", url: "/assets/fonts/__proto__" });
+      expect(missingFont.statusCode).toBe(404);
 
       for (const asset of ["/assets/landing.js", "/assets/status.js", "/assets/login.js"]) {
         const jsRes = await app.inject({ method: "GET", url: asset });

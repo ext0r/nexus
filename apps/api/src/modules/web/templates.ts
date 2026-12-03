@@ -7,101 +7,98 @@ export function renderLandingPage(): string {
   <title>Nexus | Personal Command Center</title>
   <meta name="description" content="Private self-hosted command center for accounts, deliveries, workstation telemetry, and XCC infrastructure.">
   <meta name="theme-color" content="#05060A">
+  <link rel="preload" href="/assets/fonts/libre-caslon-display-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/nexus.css">
+  <noscript><link rel="stylesheet" href="/assets/landing-noscript.css"></noscript>
 </head>
-<body class="landing-body">
+<body class="lx lx-loading">
+  <div class="lx-loader" role="status" aria-live="polite">
+    <div class="lx-loader-mark" aria-hidden="true">
+      <svg class="lx-loader-ring" viewBox="0 0 92 92"><path pathLength="1" d="M70 14C55 4 30 5 17 18 3 32 4 58 19 73c16 15 42 16 57 2 15-14 15-40 1-55-8-8-20-12-31-12"/></svg>
+      <span class="lx-tile lx-tile-big" aria-hidden="true"><svg viewBox="0 0 24 24"><path pathLength="1" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+    </div>
+    <div class="lx-track" aria-hidden="true"><span></span></div>
+    <span class="sr-only">Loading Nexus</span>
+  </div>
+
   <a class="skip-link" href="#main">Skip to main content</a>
 
-  <div class="landing-frame">
-  <header class="landing-header">
-    <div class="landing-brand-group">
-      <a class="landing-wordmark" href="/">Nexus</a>
-      <nav class="landing-pill-nav" aria-label="Primary">
-        <a class="pill-nav-link" href="/" aria-current="page">Overview</a>
-        <a class="pill-nav-link" href="/status">Status</a>
-        <a class="pill-nav-link" href="/dashboard">Console</a>
-      </nav>
-    </div>
-    <a class="pill-action-link" href="/login">
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.5" r="2.6" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 13.5C3.4 11 5.4 9.8 8 9.8S12.6 11 13.2 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-      Sign in
-    </a>
+  <header class="lx-top" id="top">
+    <a class="lx-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path pathLength="1" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>Nexus</span></a>
+    <nav class="lx-nav" aria-label="Primary">
+      <a href="/" aria-current="page">Overview</a>
+      <a href="/status">Status</a>
+      <a href="/dashboard">Console</a>
+    </nav>
+    <a class="lx-pill" href="/login">Sign in</a>
   </header>
 
-  <main id="main" class="landing-main">
-    <p class="landing-caption">Nexus Control Plane</p>
-    <h1 class="landing-hero-title">
-      Personal command center
-      <span class="landing-hero-emphasis">Built for <strong>XTor and XCC</strong></span>
-    </h1>
+  <main id="main" class="lx-main" aria-busy="true">
+    <section class="lx-hero" aria-labelledby="hero-h">
+      <svg class="lx-doodle lx-arrow" viewBox="0 0 150 110" aria-hidden="true">
+        <path pathLength="1" d="M6 24c9-5 21-9 37-10 22-2 41 3 55 15 9 8 14 17 16 27 2 9 1 19-2 31"/>
+        <path class="lx-thin" pathLength="1" d="M9 20c13-6 30-9 47-8 19 1 35 7 46 18 8 9 13 20 13 32 0 8-1 15-4 24"/>
+        <path pathLength="1" d="M97 74c4 6 9 13 14 20 1 1 2 1 3 0 5-6 11-12 17-17"/>
+        <path class="lx-thin" pathLength="1" d="M100 71c3 7 8 15 12 21m2 1c4-5 10-10 15-14"/>
+      </svg>
+      <svg class="lx-doodle lx-tick" viewBox="0 0 120 100" aria-hidden="true">
+        <path pathLength="1" d="M8 54c6 3 12 8 17 13 5 5 10 11 14 18 3-6 8-14 14-23 14-21 32-41 56-58"/>
+        <path class="lx-thin" pathLength="1" d="M13 58c8 5 16 12 22 21 2 3 3 5 4 7m3-4c6-10 14-22 24-34 12-14 25-26 40-36"/>
+      </svg>
 
-    <section class="command-launcher" aria-live="polite" aria-label="Live service summary and workspace entry">
-      <div class="launcher-readout">
-        <div id="landing-status-badge" class="launcher-status-text state-not_monitored">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="landing-status-text">Checking verified backend health...</span>
-        </div>
-        <span id="landing-status-meta" class="launcher-timestamp tabular">Source: /api/v1/status/public</span>
+      <h1 id="hero-h"><span class="lx-w">Everything,</span> <span class="lx-w">in</span> <span class="lx-w lx-ringed">one place<svg class="lx-ring" viewBox="0 0 200 110" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M170 22C140 6 70 4 34 20 6 33 2 64 26 84c30 24 112 26 150 2 26-17 22-52-6-66-20-10-48-12-70-11"/></svg></span>.</h1>
+      <p class="lx-sub">Nexus is XTor's private command center. Email, packages, the Windows PC, XCC servers, notifications and the Qwen assistant, run from one VPS.</p>
+      <div class="lx-actions">
+        <a class="lx-pill" href="/login">Open console</a>
+        <a class="lx-link" href="/status">System status</a>
       </div>
-      <div class="launcher-footer-row">
-        <div class="launcher-chips">
-          <a class="launcher-chip" href="/status"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 8.5H4.8L6.6 4.5L9.4 11.5L11.2 8.5H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>&nbsp;System Status</a>
-          <a class="launcher-chip" href="/api/v1/openapi.json"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 4L2 8L5 12M11 4L14 8L11 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>&nbsp;OpenAPI Spec</a>
+
+      <section class="lx-panel" id="now" aria-labelledby="now-h">
+        <div class="lx-panel-head">
+          <div>
+            <h2 id="now-h">Right now</h2>
+            <p class="lx-note" id="now-note">Checking /api/v1/status/public</p>
+          </div>
+          <span class="lx-chip is-off" id="now-chip">Checking</span>
         </div>
-        <a class="launcher-go-btn" href="/login" aria-label="Open Nexus Console">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </a>
-      </div>
+        <ul class="lx-list" id="now-list" aria-live="polite">
+          <li class="lx-row is-loading"><span class="lx-state" aria-hidden="true"></span><span class="lx-name">Checking services</span><span class="lx-meta"></span></li>
+          <li class="lx-row is-loading"><span class="lx-state" aria-hidden="true"></span><span class="lx-name">Checking services</span><span class="lx-meta"></span></li>
+          <li class="lx-row is-loading"><span class="lx-state" aria-hidden="true"></span><span class="lx-name">Checking services</span><span class="lx-meta"></span></li>
+        </ul>
+        <a class="lx-panel-foot" href="/status">Open the status page</a>
+      </section>
     </section>
 
-    <section class="module-strip" aria-label="Nexus modules">
-      <a class="module-tile" href="/status">
-        <h2 class="module-tile-title">Unified Inbox across Gmail, Outlook and IMAP</h2>
-        <span class="module-tile-meta state-operational">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>Live module</span>
-        </span>
-      </a>
-      <a class="module-tile" href="/status">
-        <h2 class="module-tile-title">Free-first Package Tracking and Amazon parsing</h2>
-        <span class="module-tile-meta state-operational">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>Live module</span>
-        </span>
-      </a>
-      <a class="module-tile" href="/status">
-        <h2 class="module-tile-title">Windows PC Telemetry and TimescaleDB rollups</h2>
-        <span class="module-tile-meta state-operational">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>Live module</span>
-        </span>
-      </a>
-      <a class="module-tile" href="/status">
-        <h2 class="module-tile-title">XCC Fleet Nodes and systemd service checks</h2>
-        <span class="module-tile-meta state-operational">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>Live module</span>
-        </span>
-      </a>
-      <a class="module-tile" href="/login">
-        <h2 class="module-tile-title">Qwen Assistant via OpenRouter streaming</h2>
-        <span class="module-tile-meta state-not_monitored">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>Phase 8</span>
-        </span>
-      </a>
+    <section class="lx-how" id="modules" aria-labelledby="modules-h">
+      <h2 id="modules-h">What it keeps track of.</h2>
+      <ol class="lx-steps" id="steps">
+        <li><h3>Unified inbox</h3><p>Gmail, Outlook and IMAP accounts read as one inbox.</p></li>
+        <li><h3>Packages</h3><p>Deliveries and Amazon orders parsed from email and tracked free-first.</p></li>
+        <li><h3>PC telemetry</h3><p>The Windows 11 agent reports hardware health into TimescaleDB rollups.</p></li>
+        <li><h3>XCC fleet</h3><p>Server nodes and systemd services on XCC, checked around the clock.</p></li>
+        <li><h3>Notifications</h3><p>One feed for alerts from every module.</p></li>
+        <li><h3>Qwen assistant</h3><p>Questions across your data through OpenRouter. Arrives in phase 8.</p></li>
+      </ol>
+    </section>
+
+    <section class="lx-close" aria-labelledby="close-h">
+      <h2 id="close-h">Less checking. More <span class="lx-ringed">done<svg class="lx-ring" viewBox="0 0 200 110" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M170 22C140 6 70 4 34 20 6 33 2 64 26 84c30 24 112 26 150 2 26-17 22-52-6-66-20-10-48-12-70-11"/></svg></span>.</h2>
+      <div class="lx-actions">
+        <a class="lx-pill" href="/login">Open console</a>
+      </div>
     </section>
   </main>
 
-  <footer class="landing-footer">
+  <footer class="lx-foot">
     <span>Nexus on XCC</span>
-    <a href="/status">Public Status</a>
-    <a href="/login">Account Login</a>
-    <a href="/api/v1/health">Health JSON</a>
+    <nav aria-label="Footer">
+      <a href="/status">Public status</a>
+      <a href="/login">Account login</a>
+      <a href="/api/v1/health">Health JSON</a>
+    </nav>
   </footer>
-  </div>
 
   <script type="module" src="/assets/landing.js"></script>
 </body>
