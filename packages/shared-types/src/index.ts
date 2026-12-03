@@ -491,5 +491,66 @@ export interface PcInventoryRequest {
   inventory: PcStaticInventory;
 }
 
+export type PcAnalyticsRange = "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
+
+export interface PcAnalyticsBucket {
+  bucketAt: string;
+  cpuPctAvg: number | null;
+  cpuPctMax: number | null;
+  cpuTempCAvg: number | null;
+  gpuPctAvg: number | null;
+  gpuTempCAvg: number | null;
+  gpuVramUsedMbAvg: number | null;
+  ramUsedMbAvg: number | null;
+  ramTotalMbAvg: number | null;
+  diskUsedPctAvg: number | null;
+  diskReadKbpsAvg: number | null;
+  diskWriteKbpsAvg: number | null;
+  netUpKbpsAvg: number | null;
+  netDownKbpsAvg: number | null;
+  sampleCount: number;
+  isOfflineGap: boolean;
+}
+
+export interface PcAnalyticsSummary {
+  totalBuckets: number;
+  populatedBuckets: number;
+  uptimePctInRange: number | null;
+  maxCpuPct: number | null;
+  maxCpuTempC: number | null;
+  maxGpuTempC: number | null;
+  peakRamUsedMb: number | null;
+}
+
+export interface PcAnalyticsResponse {
+  hostId: string;
+  range: PcAnalyticsRange;
+  bucketIntervalSec: number;
+  from: string;
+  to: string;
+  points: PcAnalyticsBucket[];
+  summary: PcAnalyticsSummary;
+}
+
+export interface PcProcessHistoryItem {
+  processName: string;
+  exePath: string | null;
+  peakCpuPct: number;
+  avgCpuPct: number;
+  peakRamMb: number;
+  avgRamMb: number;
+  sampleCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface PcProcessHistoryResponse {
+  hostId: string;
+  from: string;
+  to: string;
+  processes: PcProcessHistoryItem[];
+}
+
+
 
 

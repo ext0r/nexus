@@ -36,7 +36,7 @@ export function registerHealthRoutes(
       service: "nexus-api",
       status: degraded ? "degraded" : "ok",
       timestamp: new Date().toISOString(),
-      phase: "phase-5-windows-agent",
+      phase: "phase-6-pc-analytics",
       checks: {
         database,
         redis

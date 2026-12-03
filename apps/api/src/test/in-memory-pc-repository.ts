@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type {
+  PcAnalyticsRange,
+  PcAnalyticsResponse,
   PcDiskHealthInfo,
   PcMetricPoint,
   PcNetworkConnectionInfo,
+  PcProcessHistoryItem,
   PcProcessInfo,
   PcStaticInventory,
   PcStatus
 } from "@nexus/shared-types";
+import {
+  ANALYTICS_RANGE_CONFIG,
+  buildGapfilledAnalyticsResponse,
+  roundMetric,
+  type RawAnalyticsBucketRow
+} from "../modules/pc/analytics.js";
 import type {
   PcHostRecord,
   PcLiveSnapshotRecord,
@@ -161,5 +170,198 @@ export class InMemoryPcRepository implements PcRepository {
       }
     }
     return changed;
+  }
+
+  async queryAnalytics(
+    hostId: string,
+    range: PcAnalyticsRange,
+    now: Date = new Date()
+  ): Promise<PcAnalyticsResponse> {
+    const cfg = ANALYTICS_RANGE_CONFIG[range];
+    const toMs = now.getTime();
+    const fromMs = toMs - cfg.windowSec * 1000;
+    const stepMs = cfg.bucketIntervalSec * 1000;
+
+    interface BucketAccum {
+      count: number;
+      cpuPctSum: number;
+      cpuPctMax: number;
+      cpuTempSum: number;
+      cpuTempCount: number;
+      gpuPctSum: number;
+      gpuPctCount: number;
+      gpuTempSum: number;
+      gpuTempCount: number;
+      gpuVramSum: number;
+      gpuVramCount: number;
+      ramUsedSum: number;
+      ramTotalSum: number;
+      diskUsedSum: number;
+      diskReadSum: number;
+      diskWriteSum: number;
+      netUpSum: number;
+      netDownSum: number;
+    }
+
+    const grouped = new Map<number, BucketAccum>();
+
+    for (const s of this.metrics) {
+      if (s.hostId !== hostId) continue;
+      const t = Date.parse(s.recordedAt);
+      if (Number.isNaN(t) || t < fromMs || t > toMs) continue;
+      const bucketMs = Math.floor(t / stepMs) * stepMs;
+      let acc = grouped.get(bucketMs);
+      if (!acc) {
+        acc = {
+          count: 0,
+          cpuPctSum: 0,
+          cpuPctMax: s.cpuPct,
+          cpuTempSum: 0,
+          cpuTempCount: 0,
+          gpuPctSum: 0,
+          gpuPctCount: 0,
+          gpuTempSum: 0,
+          gpuTempCount: 0,
+          gpuVramSum: 0,
+          gpuVramCount: 0,
+          ramUsedSum: 0,
+          ramTotalSum: 0,
+          diskUsedSum: 0,
+          diskReadSum: 0,
+          diskWriteSum: 0,
+          netUpSum: 0,
+          netDownSum: 0
+        };
+        grouped.set(bucketMs, acc);
+      }
+
+      acc.count += 1;
+      acc.cpuPctSum += s.cpuPct;
+      if (s.cpuPct > acc.cpuPctMax) acc.cpuPctMax = s.cpuPct;
+      if (s.cpuTempC !== null) {
+        acc.cpuTempSum += s.cpuTempC;
+        acc.cpuTempCount += 1;
+      }
+      if (s.gpuPct !== null) {
+        acc.gpuPctSum += s.gpuPct;
+        acc.gpuPctCount += 1;
+      }
+      if (s.gpuTempC !== null) {
+        acc.gpuTempSum += s.gpuTempC;
+        acc.gpuTempCount += 1;
+      }
+      if (s.gpuVramUsedMb !== null) {
+        acc.gpuVramSum += s.gpuVramUsedMb;
+        acc.gpuVramCount += 1;
+      }
+      acc.ramUsedSum += s.ramUsedMb;
+      acc.ramTotalSum += s.ramTotalMb;
+      acc.diskUsedSum += s.diskUsedPct;
+      acc.diskReadSum += s.diskReadKbps;
+      acc.diskWriteSum += s.diskWriteKbps;
+      acc.netUpSum += s.netUpKbps;
+      acc.netDownSum += s.netDownKbps;
+    }
+
+    const rowsByBucketMs = new Map<number, RawAnalyticsBucketRow>();
+    for (const [bucketMs, acc] of grouped.entries()) {
+      rowsByBucketMs.set(bucketMs, {
+        bucketMs,
+        cpuPctAvg: acc.cpuPctSum / acc.count,
+        cpuPctMax: acc.cpuPctMax,
+        cpuTempCAvg: acc.cpuTempCount > 0 ? acc.cpuTempSum / acc.cpuTempCount : null,
+        gpuPctAvg: acc.gpuPctCount > 0 ? acc.gpuPctSum / acc.gpuPctCount : null,
+        gpuTempCAvg: acc.gpuTempCount > 0 ? acc.gpuTempSum / acc.gpuTempCount : null,
+        gpuVramUsedMbAvg: acc.gpuVramCount > 0 ? acc.gpuVramSum / acc.gpuVramCount : null,
+        ramUsedMbAvg: acc.ramUsedSum / acc.count,
+        ramTotalMbAvg: acc.ramTotalSum / acc.count,
+        diskUsedPctAvg: acc.diskUsedSum / acc.count,
+        diskReadKbpsAvg: acc.diskReadSum / acc.count,
+        diskWriteKbpsAvg: acc.diskWriteSum / acc.count,
+        netUpKbpsAvg: acc.netUpSum / acc.count,
+        netDownKbpsAvg: acc.netDownSum / acc.count,
+        sampleCount: acc.count
+      });
+    }
+
+    return buildGapfilledAnalyticsResponse({
+      hostId,
+      range,
+      fromMs,
+      toMs,
+      bucketIntervalSec: cfg.bucketIntervalSec,
+      rowsByBucketMs
+    });
+  }
+
+  async queryProcessHistory(
+    hostId: string,
+    from: Date,
+    to: Date,
+    limit: number
+  ): Promise<PcProcessHistoryItem[]> {
+    const fromMs = from.getTime();
+    const toMs = to.getTime();
+
+    interface ProcAccum {
+      processName: string;
+      exePath: string | null;
+      peakCpuPct: number;
+      cpuSum: number;
+      peakRamMb: number;
+      ramSum: number;
+      sampleCount: number;
+      firstSeenMs: number;
+      lastSeenMs: number;
+    }
+
+    const grouped = new Map<string, ProcAccum>();
+
+    for (const p of this.processSamples) {
+      if (p.hostId !== hostId) continue;
+      const t = Date.parse(p.recordedAt);
+      if (Number.isNaN(t) || t < fromMs || t > toMs) continue;
+      const key = `${p.processName}\u0000${p.exePath ?? ""}`;
+      let acc = grouped.get(key);
+      if (!acc) {
+        acc = {
+          processName: p.processName,
+          exePath: p.exePath,
+          peakCpuPct: p.cpuPct,
+          cpuSum: 0,
+          peakRamMb: p.ramMb,
+          ramSum: 0,
+          sampleCount: 0,
+          firstSeenMs: t,
+          lastSeenMs: t
+        };
+        grouped.set(key, acc);
+      }
+      acc.sampleCount += 1;
+      acc.cpuSum += p.cpuPct;
+      acc.ramSum += p.ramMb;
+      if (p.cpuPct > acc.peakCpuPct) acc.peakCpuPct = p.cpuPct;
+      if (p.ramMb > acc.peakRamMb) acc.peakRamMb = p.ramMb;
+      if (t < acc.firstSeenMs) acc.firstSeenMs = t;
+      if (t > acc.lastSeenMs) acc.lastSeenMs = t;
+    }
+
+    return [...grouped.values()]
+      .sort((a, b) => {
+        if (b.peakRamMb !== a.peakRamMb) return b.peakRamMb - a.peakRamMb;
+        return b.peakCpuPct - a.peakCpuPct;
+      })
+      .slice(0, limit)
+      .map((acc) => ({
+        processName: acc.processName,
+        exePath: acc.exePath,
+        peakCpuPct: roundMetric(acc.peakCpuPct) ?? 0,
+        avgCpuPct: roundMetric(acc.cpuSum / acc.sampleCount) ?? 0,
+        peakRamMb: roundMetric(acc.peakRamMb) ?? 0,
+        avgRamMb: roundMetric(acc.ramSum / acc.sampleCount) ?? 0,
+        sampleCount: acc.sampleCount,
+        firstSeenAt: new Date(acc.firstSeenMs).toISOString(),
+        lastSeenAt: new Date(acc.lastSeenMs).toISOString()
+      }));
   }
 }

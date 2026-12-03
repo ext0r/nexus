@@ -1,12 +1,15 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import type {
+  PcAnalyticsRange,
+  PcAnalyticsResponse,
   PcHeartbeatRequest,
   PcHostSummary,
   PcInventoryRequest,
   PcLiveSnapshotRequest,
   PcLiveSnapshotResponse,
   PcMetricsBatchRequest,
+  PcProcessHistoryResponse,
   PcStaticInventory
 } from "@nexus/shared-types";
 import type { AppConfig } from "../../config/env.js";
@@ -132,6 +135,27 @@ const HostQuerySchema = Type.Object({
   hostId: Type.Optional(Type.String({ pattern: UuidRegex }))
 });
 
+const AnalyticsRangeSchema = Type.Union([
+  Type.Literal("15m"),
+  Type.Literal("1h"),
+  Type.Literal("6h"),
+  Type.Literal("24h"),
+  Type.Literal("7d"),
+  Type.Literal("30d")
+]);
+
+const AnalyticsQuerySchema = Type.Object({
+  hostId: Type.Optional(Type.String({ pattern: UuidRegex })),
+  range: Type.Optional(AnalyticsRangeSchema)
+});
+
+const ProcessHistoryQuerySchema = Type.Object({
+  hostId: Type.Optional(Type.String({ pattern: UuidRegex })),
+  from: Type.Optional(Type.String({ minLength: 10 })),
+  to: Type.Optional(Type.String({ minLength: 10 })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 }))
+});
+
 export function registerPcRoutes(
   app: FastifyInstance,
   deps: {
@@ -250,6 +274,63 @@ export function registerPcRoutes(
       return {
         hostId: host.id,
         inventory: host.staticInventory
+      };
+    }
+  );
+
+  app.get(
+    "/api/v1/pc/analytics",
+    { preHandler: requireClient, schema: { querystring: AnalyticsQuerySchema } },
+    async (request): Promise<PcAnalyticsResponse> => {
+      const query = request.query as { hostId?: string; range?: PcAnalyticsRange };
+      const host = query.hostId
+        ? await pcRepo.findHostById(query.hostId, request.auth!.userId)
+        : (await pcRepo.listHostsByUser(request.auth!.userId))[0] ?? null;
+      if (!host) {
+        throw new AppHttpError(404, "PC_HOST_NOT_FOUND", "No PC monitoring host registered yet.");
+      }
+
+      const range: PcAnalyticsRange = query.range ?? "1h";
+      return pcRepo.queryAnalytics(host.id, range, new Date());
+    }
+  );
+
+  app.get(
+    "/api/v1/pc/analytics/processes",
+    { preHandler: requireClient, schema: { querystring: ProcessHistoryQuerySchema } },
+    async (request): Promise<PcProcessHistoryResponse> => {
+      const query = request.query as {
+        hostId?: string;
+        from?: string;
+        to?: string;
+        limit?: number;
+      };
+      const host = query.hostId
+        ? await pcRepo.findHostById(query.hostId, request.auth!.userId)
+        : (await pcRepo.listHostsByUser(request.auth!.userId))[0] ?? null;
+      if (!host) {
+        throw new AppHttpError(404, "PC_HOST_NOT_FOUND", "No PC monitoring host registered yet.");
+      }
+
+      const toDate = query.to ? new Date(query.to) : new Date();
+      const fromDate = query.from
+        ? new Date(query.from)
+        : new Date(toDate.getTime() - 24 * 60 * 60 * 1000);
+
+      if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+        throw new AppHttpError(400, "INVALID_DATE_RANGE", "from and to must be valid ISO timestamps.");
+      }
+      if (fromDate.getTime() >= toDate.getTime()) {
+        throw new AppHttpError(400, "INVALID_DATE_RANGE", "from must be strictly earlier than to.");
+      }
+
+      const limit = query.limit ?? 25;
+      const processes = await pcRepo.queryProcessHistory(host.id, fromDate, toDate, limit);
+      return {
+        hostId: host.id,
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+        processes
       };
     }
   );
