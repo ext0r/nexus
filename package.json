@@ -5,6 +5,8 @@
   "scripts": {
     "typecheck": "pnpm --filter @nexus/shared-types build && pnpm -r typecheck",
     "build": "pnpm -r build",
+    "test": "pnpm --filter @nexus/shared-types build && pnpm -r test",
+    "db:generate": "pnpm --filter @nexus/api db:generate",
     "clean": "pnpm -r clean",
     "infra:dev:up": "docker compose -f infra/docker-compose.dev.yml up -d",
     "infra:dev:down": "docker compose -f infra/docker-compose.dev.yml down"

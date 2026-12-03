@@ -1,0 +1,103 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
+
+const EnvSchema = Type.Object({
+  NODE_ENV: Type.Union([
+    Type.Literal("development"),
+    Type.Literal("test"),
+    Type.Literal("production")
+  ]),
+  API_HOST: Type.String({ minLength: 1 }),
+  API_PORT: Type.Number({ minimum: 1, maximum: 65535 }),
+  LOG_LEVEL: Type.Union([
+    Type.Literal("fatal"),
+    Type.Literal("error"),
+    Type.Literal("warn"),
+    Type.Literal("info"),
+    Type.Literal("debug"),
+    Type.Literal("trace"),
+    Type.Literal("silent")
+  ]),
+  DATABASE_URL: Type.String({ minLength: 1 }),
+  REDIS_URL: Type.String({ minLength: 1 }),
+  JWT_ACCESS_SECRET: Type.String({ minLength: 32 }),
+  JWT_REFRESH_SECRET: Type.String({ minLength: 32 }),
+  NEXUS_ENCRYPTION_KEY: Type.String({ pattern: "^[0-9a-fA-F]{64}$" }),
+  NEXUS_ENCRYPTION_KEY_VERSION: Type.Number({ minimum: 1 }),
+  NTFY_ENABLED: Type.Boolean(),
+  NTFY_BASE_URL: Type.String(),
+  NTFY_TOPIC: Type.String(),
+  NTFY_TOKEN: Type.String(),
+  WEB_PUSH_VAPID_PUBLIC_KEY: Type.String(),
+  WEB_PUSH_VAPID_PRIVATE_KEY: Type.String(),
+  WEB_PUSH_SUBJECT: Type.String(),
+  APNS_ENABLED: Type.Boolean(),
+  CORS_ORIGINS: Type.Array(Type.String())
+});
+
+export type AppConfig = Static<typeof EnvSchema>;
+
+function parseBoolean(value: string | undefined, defaultValue: boolean): boolean {
+  if (value === undefined || value.trim() === "") {
+    return defaultValue;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true" || normalized === "1") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0") {
+    return false;
+  }
+  throw new Error(`Invalid boolean environment value: ${value}`);
+}
+
+function parseNumber(value: string | undefined, defaultValue: number, name: string): number {
+  if (value === undefined || value.trim() === "") {
+    return defaultValue;
+  }
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed)) {
+    throw new Error(`Invalid integer environment variable ${name}: ${value}`);
+  }
+  return parsed;
+}
+
+export function loadConfig(envSource: Record<string, string | undefined> = process.env): AppConfig {
+  const candidate = {
+    NODE_ENV: envSource.NODE_ENV ?? "development",
+    API_HOST: envSource.API_HOST ?? "127.0.0.1",
+    API_PORT: parseNumber(envSource.API_PORT, 3001, "API_PORT"),
+    LOG_LEVEL: envSource.LOG_LEVEL ?? "info",
+    DATABASE_URL: envSource.DATABASE_URL ?? "",
+    REDIS_URL: envSource.REDIS_URL ?? "",
+    JWT_ACCESS_SECRET: envSource.JWT_ACCESS_SECRET ?? "",
+    JWT_REFRESH_SECRET: envSource.JWT_REFRESH_SECRET ?? "",
+    NEXUS_ENCRYPTION_KEY: envSource.NEXUS_ENCRYPTION_KEY ?? "",
+    NEXUS_ENCRYPTION_KEY_VERSION: parseNumber(
+      envSource.NEXUS_ENCRYPTION_KEY_VERSION,
+      1,
+      "NEXUS_ENCRYPTION_KEY_VERSION"
+    ),
+    NTFY_ENABLED: parseBoolean(envSource.NTFY_ENABLED, false),
+    NTFY_BASE_URL: envSource.NTFY_BASE_URL ?? "",
+    NTFY_TOPIC: envSource.NTFY_TOPIC ?? "",
+    NTFY_TOKEN: envSource.NTFY_TOKEN ?? "",
+    WEB_PUSH_VAPID_PUBLIC_KEY: envSource.WEB_PUSH_VAPID_PUBLIC_KEY ?? "",
+    WEB_PUSH_VAPID_PRIVATE_KEY: envSource.WEB_PUSH_VAPID_PRIVATE_KEY ?? "",
+    WEB_PUSH_SUBJECT: envSource.WEB_PUSH_SUBJECT ?? "",
+    APNS_ENABLED: parseBoolean(envSource.APNS_ENABLED, false),
+    CORS_ORIGINS: (envSource.CORS_ORIGINS ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+  };
+
+  if (!Value.Check(EnvSchema, candidate)) {
+    const errors = [...Value.Errors(EnvSchema, candidate)]
+      .map((err) => `${err.path || "/"}: ${err.message}`)
+      .join("; ");
+    throw new Error(`Invalid Nexus API configuration: ${errors}`);
+  }
+
+  return candidate;
+}

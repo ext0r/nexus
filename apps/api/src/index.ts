@@ -10,6 +10,10 @@ export function getBootstrapHealth(): HealthCheckResponse {
     service: "nexus-api",
     status: "ok",
     timestamp: new Date().toISOString(),
-    phase: "phase-1-scaffold"
+    phase: "phase-2-foundation",
+    checks: {
+      database: "not_configured",
+      redis: "not_configured"
+    }
   };
 }
