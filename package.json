@@ -1,0 +1,15 @@
+{
+  "name": "nexus",
+  "private": true,
+  "packageManager": "pnpm@12.3.4",
+  "scripts": {
+    "typecheck": "pnpm --filter @nexus/shared-types build && pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "clean": "pnpm -r clean",
+    "infra:dev:up": "docker compose -f infra/docker-compose.dev.yml up -d",
+    "infra:dev:down": "docker compose -f infra/docker-compose.dev.yml down"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}

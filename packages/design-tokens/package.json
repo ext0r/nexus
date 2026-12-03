@@ -1,0 +1,14 @@
+{
+  "name": "@nexus/design-tokens",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "tokens.json",
+    "tokens.css"
+  ],
+  "scripts": {
+    "typecheck": "node -e \"process.exit(0)\"",
+    "build": "node -e \"process.exit(0)\"",
+    "clean": "node -e \"process.exit(0)\""
+  }
+}

@@ -1,0 +1,36 @@
+:root {
+  color-scheme: dark;
+
+  /* Surfaces (Matte, flat, zero gradients) */
+  --nx-bg-canvas: #0B0C0E;
+  --nx-bg-rail: #08090B;
+  --nx-bg-surface: #131518;
+  --nx-bg-surface-elevated: #1A1D22;
+  --nx-border: #242830;
+  --nx-border-strong: #323846;
+
+  /* Text (WCAG AA >= 4.5:1) */
+  --nx-text-primary: #F2F4F8;
+  --nx-text-secondary: #A0A7B4;
+  --nx-text-muted: #7A8291;
+
+  /* Brand Accent (Single restrained violet) */
+  --nx-accent: #8B5CF6;
+  --nx-accent-strong: #7C3AED;
+  --nx-accent-on-fill: #FFFFFF;
+
+  /* Semantic Status (State-only) */
+  --nx-status-healthy: #22C55E;
+  --nx-status-warning: #EAB308;
+  --nx-status-critical: #EF4444;
+  --nx-status-offline: #6B7280;
+
+  /* Radii */
+  --nx-radius-sm: 6px;
+  --nx-radius-md: 10px;
+  --nx-radius-lg: 14px;
+
+  /* Motion (Dial MOTION 1: functional state transitions only) */
+  --nx-motion-fast: 150ms;
+  --nx-motion-normal: 200ms;
+}

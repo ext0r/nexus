@@ -1,0 +1,27 @@
+{$NEXUS_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  # SSE streaming (AI responses) and WebSockets
+  @realtime path /api/v1/ai/* /api/v1/ws*
+  handle @realtime {
+    reverse_proxy nexus-api:3001 {
+      flush_interval -1
+    }
+  }
+
+  handle /api/* {
+    reverse_proxy nexus-api:3001
+  }
+}
+
+# Uncomment when enabling the self-hosted ntfy profile for zero-cost push alerts:
+# {$NTFY_DOMAIN} {
+#   reverse_proxy ntfy:80
+# }

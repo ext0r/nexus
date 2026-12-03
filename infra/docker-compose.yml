@@ -1,0 +1,100 @@
+networks:
+  nexus_internal:
+    driver: bridge
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: nexus-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      NEXUS_DOMAIN: ${NEXUS_DOMAIN:?NEXUS_DOMAIN is required}
+      NTFY_DOMAIN: ${NTFY_DOMAIN:-}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - nexus_caddy_data:/data
+      - nexus_caddy_config:/config
+    networks:
+      - nexus_internal
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: nexus-timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nexus}
+      POSTGRES_USER: ${POSTGRES_USER:-nexus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=2GB"
+      - "-c"
+      - "work_mem=32MB"
+      - "-c"
+      - "maintenance_work_mem=512MB"
+      - "-c"
+      - "effective_cache_size=6GB"
+      - "-c"
+      - "shared_preload_libraries=timescaledb"
+    volumes:
+      - nexus_pg_data:/var/lib/postgresql/data
+    networks:
+      - nexus_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexus} -d ${POSTGRES_DB:-nexus}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: nexus-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    volumes:
+      - nexus_redis_data:/data
+    networks:
+      - nexus_internal
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: nexus-ntfy
+    profiles: ["ntfy"]
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      NTFY_BASE_URL: https://${NTFY_DOMAIN:-ntfy.example.com}
+      NTFY_BEHIND_PROXY: "true"
+    volumes:
+      - nexus_ntfy_cache:/var/cache/ntfy
+      - nexus_ntfy_etc:/etc/ntfy
+    networks:
+      - nexus_internal
+
+  # Phase 2 adds apps/api/Dockerfile and enables nexus-api and nexus-worker here:
+  # nexus-api:
+  #   build: ../apps/api
+  #   depends_on: [timescaledb, redis]
+  #   networks: [nexus_internal]
+  # nexus-worker:
+  #   build: ../apps/api
+  #   command: ["node", "dist/worker.js"]
+  #   depends_on: [timescaledb, redis]
+  #   networks: [nexus_internal]
+
+volumes:
+  nexus_caddy_data:
+  nexus_caddy_config:
+  nexus_pg_data:
+  nexus_redis_data:
+  nexus_ntfy_cache:
+  nexus_ntfy_etc:

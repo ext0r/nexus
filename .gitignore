@@ -1,0 +1,54 @@
+# Environment & Secrets (never commit real env files or keys)
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+
+# Databases & Dumps
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+*.bak
+
+# Dependencies & Build Outputs
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Rust / Tauri
+target/
+
+# .NET / Windows Agent
+bin/
+obj/
+*.user
+*.suo
+
+# Go / XCC Agent
+agents/xcc-agent/dist/
+
+# Swift / iOS
+apps/ios/DerivedData/
+*.xcarchive
+*.ipa
+
+# Tooling & OS
+.impeccable/
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+pnpm-debug.log*
