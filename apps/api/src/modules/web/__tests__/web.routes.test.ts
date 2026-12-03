@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { buildApp } from "../../../app.js";
+import { loadConfig } from "../../../config/env.js";
+import { InMemoryAuthRepository } from "../../../test/in-memory-auth-repository.js";
+import { InMemoryNotificationRepository } from "../../../test/in-memory-notification-repository.js";
+
+function createTestConfig() {
+  return loadConfig({
+    NODE_ENV: "test",
+    API_HOST: "127.0.0.1",
+    API_PORT: "3001",
+    LOG_LEVEL: "silent",
+    DATABASE_URL: "postgresql://nexus:test@127.0.0.1:5432/nexus",
+    REDIS_URL: "redis://127.0.0.1:6379",
+    JWT_ACCESS_SECRET: "test-access-secret-minimum-32-characters-long",
+    JWT_REFRESH_SECRET: "test-refresh-secret-minimum-32-characters-long",
+    NEXUS_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  });
+}
+
+describe("Nexus public web routes and design hygiene", () => {
+  it("serves landing, public status, login HTML and static assets cleanly with strict CSP and antislop compliance", async () => {
+    const app = await buildApp({
+      config: createTestConfig(),
+      authRepo: new InMemoryAuthRepository(),
+      notificationRepo: new InMemoryNotificationRepository(),
+      healthChecker: {
+        async checkDatabase() {
+          return "ok";
+        },
+        async checkRedis() {
+          return "ok";
+        }
+      }
+    });
+
+    try {
+      const htmlPages = [
+        { path: "/", title: "Nexus | Personal Command Center", expectedText: "/login" },
+        { path: "/status", title: "System Status | Nexus", expectedText: "/api/v1/status/public" },
+        { path: "/login", title: "Sign in | Nexus", expectedText: "First-time setup" }
+      ];
+
+      for (const page of htmlPages) {
+        const res = await app.inject({ method: "GET", url: page.path });
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["content-type"]).toContain("text/html");
+        expect(res.headers["content-security-policy"]).toContain("default-src 'self'");
+
+        const html = res.body;
+        expect(html).toContain("<!DOCTYPE html>");
+        expect(html).toContain('<html lang="en">');
+        expect(html).toContain(`<title>${page.title}</title>`);
+        expect(html).toContain('<main id="main"');
+        expect(html).toContain("<h1 ");
+        expect(html).toContain(page.expectedText);
+        // Zero em dashes, zero inline script execution, zero inline styles
+        expect(html).not.toContain("\u2014");
+        expect(html).not.toMatch(/style="/);
+        expect(html).not.toMatch(/<script(?![^>]*src=)/);
+      }
+
+      const cssRes = await app.inject({ method: "GET", url: "/assets/nexus.css" });
+      expect(cssRes.statusCode).toBe(200);
+      expect(cssRes.headers["content-type"]).toContain("text/css");
+      expect(cssRes.body).not.toContain("linear-gradient");
+      expect(cssRes.body).not.toContain("radial-gradient");
+      expect(cssRes.body).toContain("prefers-reduced-motion");
+
+      for (const asset of ["/assets/landing.js", "/assets/status.js", "/assets/login.js"]) {
+        const jsRes = await app.inject({ method: "GET", url: asset });
+        expect(jsRes.statusCode).toBe(200);
+        expect(jsRes.headers["content-type"]).toContain("application/javascript");
+        expect(jsRes.body).not.toContain("\u2014");
+      }
+    } finally {
+      await app.close();
+    }
+  });
+});

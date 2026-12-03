@@ -1,0 +1,57 @@
+import type { FastifyInstance } from "fastify";
+import { LANDING_JS, LOGIN_JS, STATUS_JS } from "./scripts.js";
+import { NEXUS_CSS } from "./styles.js";
+import { renderLandingPage, renderLoginPage, renderStatusPage } from "./templates.js";
+
+const WEB_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+export function registerWebRoutes(app: FastifyInstance): void {
+  const sendHtml = (reply: import("fastify").FastifyReply, html: string) => {
+    return reply
+      .header("Content-Security-Policy", WEB_CSP)
+      .header("Cache-Control", "no-store")
+      .type("text/html; charset=utf-8")
+      .send(html);
+  };
+
+  app.get("/", async (_request, reply) => {
+    return sendHtml(reply, renderLandingPage());
+  });
+
+  app.get("/status", async (_request, reply) => {
+    return sendHtml(reply, renderStatusPage());
+  });
+
+  app.get("/login", async (_request, reply) => {
+    return sendHtml(reply, renderLoginPage());
+  });
+
+  app.get("/assets/nexus.css", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "public, max-age=300")
+      .type("text/css; charset=utf-8")
+      .send(NEXUS_CSS);
+  });
+
+  app.get("/assets/landing.js", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "public, max-age=300")
+      .type("application/javascript; charset=utf-8")
+      .send(LANDING_JS);
+  });
+
+  app.get("/assets/status.js", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "public, max-age=300")
+      .type("application/javascript; charset=utf-8")
+      .send(STATUS_JS);
+  });
+
+  app.get("/assets/login.js", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "public, max-age=300")
+      .type("application/javascript; charset=utf-8")
+      .send(LOGIN_JS);
+  });
+}

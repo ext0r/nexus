@@ -25,6 +25,7 @@ import { registerRealtimeRoutes } from "./modules/realtime/routes.js";
 import { registerStatusRoutes } from "./modules/status/routes.js";
 import type { StatusRepository } from "./modules/status/status.repository.js";
 import type { StatusService } from "./modules/status/status.service.js";
+import { registerWebRoutes } from "./modules/web/routes.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
@@ -154,6 +155,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   });
 
   registerHealthRoutes(app, healthChecker);
+  registerWebRoutes(app);
   registerAuthRoutes(app, config, authRepo);
   registerDeviceRoutes(app, config, authRepo);
   registerSecurityRoutes(app, config, authRepo);
