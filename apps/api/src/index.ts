@@ -1,19 +1,5 @@
-import type { HealthCheckResponse } from "@nexus/shared-types";
-
-/**
- * Phase 1 workspace verification bootstrap.
- * Phase 2 replaces this entry point with the Fastify server, Drizzle/TimescaleDB
- * connection pool, BullMQ workers, authentication, and device pairing routes.
- */
-export function getBootstrapHealth(): HealthCheckResponse {
-  return {
-    service: "nexus-api",
-    status: "ok",
-    timestamp: new Date().toISOString(),
-    phase: "phase-2-foundation",
-    checks: {
-      database: "not_configured",
-      redis: "not_configured"
-    }
-  };
-}
+export { buildApp, type AppDependencies } from "./app.js";
+export { loadConfig, type AppConfig } from "./config/env.js";
+export { createDbClient, type DbClient, type NexusDb } from "./db/client.js";
+export { runMigrations } from "./db/migrate.js";
+export { DrizzleAuthRepository, type AuthRepository } from "./repositories/auth.repository.js";

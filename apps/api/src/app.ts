@@ -1,0 +1,133 @@
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import swagger from "@fastify/swagger";
+import { type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+import type { ApiErrorEnvelope } from "@nexus/shared-types";
+import type { AppConfig } from "./config/env.js";
+import { AppHttpError } from "./errors/http-error.js";
+import type { AuthRepository } from "./repositories/auth.repository.js";
+import { registerAuthRoutes } from "./routes/auth.routes.js";
+import { registerDeviceRoutes } from "./routes/devices.routes.js";
+import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
+import { registerSecurityRoutes } from "./routes/security.routes.js";
+
+export interface AppDependencies {
+  config: AppConfig;
+  authRepo: AuthRepository;
+  healthChecker: HealthChecker;
+  registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
+}
+
+export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
+  const { config, authRepo, healthChecker } = deps;
+
+  const app = Fastify({
+    trustProxy: true,
+    logger:
+      config.NODE_ENV === "test"
+        ? false
+        : {
+            level: config.LOG_LEVEL,
+            redact: {
+              paths: [
+                "req.headers.authorization",
+                "req.body.password",
+                "req.body.refreshToken",
+                "req.body.code",
+                "req.body.pairingCode"
+              ],
+              censor: "[REDACTED]"
+            }
+          }
+  }).withTypeProvider<TypeBoxTypeProvider>();
+
+  app.decorateRequest("auth", null);
+
+  await app.register(helmet, {
+    contentSecurityPolicy: false
+  });
+
+  await app.register(cors, {
+    origin: config.CORS_ORIGINS.length > 0 ? config.CORS_ORIGINS : false,
+    credentials: true
+  });
+
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: "1 minute"
+  });
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: "3.1.0",
+      info: {
+        title: "Nexus API",
+        version: "0.1.0",
+        description: "Central VPS backend API for Nexus."
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: "http",
+            scheme: "bearer",
+            bearerFormat: "JWT"
+          }
+        }
+      }
+    }
+  });
+
+  app.get("/api/v1/openapi.json", async () => {
+    return app.swagger();
+  });
+
+  app.setErrorHandler((error: FastifyError | AppHttpError, request, reply) => {
+    const requestId = request.id;
+    if (error instanceof AppHttpError) {
+      const payload: ApiErrorEnvelope = {
+        error: {
+          code: error.code,
+          message: error.message,
+          requestId
+        }
+      };
+      return reply.code(error.statusCode).send(payload);
+    }
+
+    const statusCode = error.statusCode ?? 500;
+    const isValidation = Boolean((error as { validation?: unknown }).validation);
+    const code = isValidation
+      ? "VALIDATION_ERROR"
+      : statusCode === 429
+        ? "RATE_LIMITED"
+        : statusCode >= 500
+          ? "INTERNAL_ERROR"
+          : "REQUEST_ERROR";
+
+    if (statusCode >= 500) {
+      request.log.error(error);
+    }
+
+    const payload: ApiErrorEnvelope = {
+      error: {
+        code,
+        message: statusCode >= 500 ? "Internal server error." : error.message,
+        requestId
+      }
+    };
+    return reply.code(statusCode).send(payload);
+  });
+
+  registerHealthRoutes(app, healthChecker);
+  registerAuthRoutes(app, config, authRepo);
+  registerDeviceRoutes(app, config, authRepo);
+  registerSecurityRoutes(app, config, authRepo);
+
+  if (deps.registerExtraRoutes) {
+    await deps.registerExtraRoutes(app, deps);
+  }
+
+  return app;
+}
