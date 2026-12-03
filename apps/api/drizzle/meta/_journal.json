@@ -8,6 +8,13 @@
       "when": 1796259496945,
       "tag": "0000_condemned_lily_hollister",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796261262774,
+      "tag": "0001_free_daimon_hellstrom",
+      "breakpoints": true
     }
   ]
 }

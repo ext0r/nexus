@@ -28,13 +28,16 @@
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.41.0",
     "fastify": "^5.2.2",
+    "imapflow": "^1.0.180",
     "ioredis": "^5.6.0",
     "jose": "^6.0.10",
+    "mailparser": "^3.7.2",
     "otpauth": "^9.4.0",
     "pg": "^8.14.1",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@types/mailparser": "^3.4.5",
     "@types/node": "^22.13.10",
     "@types/pg": "^8.11.11",
     "@types/web-push": "^3.6.4",

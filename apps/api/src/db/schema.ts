@@ -2,6 +2,7 @@ import {
   bigserial,
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -12,6 +13,10 @@ import {
 import type {
   DevicePlatform,
   DeviceScope,
+  EmailAccountStatus,
+  EmailCategory,
+  EmailNotifyMode,
+  EmailProvider,
   NotificationCategory,
   NotificationChannel,
   NotificationPriority
@@ -156,4 +161,99 @@ export const notificationPreferences = pgTable(
   (table) => [
     uniqueIndex("notification_prefs_user_category_uidx").on(table.userId, table.category)
   ]
+);
+
+export const emailAccounts = pgTable(
+  "email_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<EmailProvider>().notNull(),
+    emailAddress: text("email_address").notNull(),
+    displayName: text("display_name").notNull(),
+    credentialsEnc: text("credentials_enc").notNull(),
+    syncCursor: text("sync_cursor"),
+    webhookSubscriptionId: text("webhook_subscription_id"),
+    webhookExpiresAt: timestamp("webhook_expires_at", { withTimezone: true }),
+    notifyMode: text("notify_mode").$type<EmailNotifyMode>().notNull().default("all"),
+    status: text("status").$type<EmailAccountStatus>().notNull().default("active"),
+    lastError: text("last_error"),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("email_accounts_user_addr_uidx").on(table.userId, table.emailAddress),
+    index("email_accounts_user_idx").on(table.userId)
+  ]
+);
+
+export const emailThreads = pgTable(
+  "email_threads",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: "cascade" }),
+    providerThreadId: text("provider_thread_id").notNull(),
+    subject: text("subject").notNull(),
+    snippet: text("snippet").notNull(),
+    participants: jsonb("participants").$type<string[]>().notNull().default([]),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull(),
+    unreadCount: integer("unread_count").notNull().default(0),
+    isStarred: boolean("is_starred").notNull().default(false),
+    isArchived: boolean("is_archived").notNull().default(false),
+    category: text("category").$type<EmailCategory>().notNull().default("primary"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("email_threads_acct_provider_uidx").on(table.accountId, table.providerThreadId),
+    index("email_threads_acct_last_msg_idx").on(table.accountId, table.lastMessageAt)
+  ]
+);
+
+export const emailMessages = pgTable(
+  "email_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => emailThreads.id, { onDelete: "cascade" }),
+    providerMessageId: text("provider_message_id").notNull(),
+    fromAddr: text("from_addr").notNull(),
+    toAddrs: jsonb("to_addrs").$type<string[]>().notNull().default([]),
+    ccAddrs: jsonb("cc_addrs").$type<string[]>().notNull().default([]),
+    subject: text("subject").notNull(),
+    bodyText: text("body_text").notNull(),
+    bodyHtmlSanitized: text("body_html_sanitized"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    isRead: boolean("is_read").notNull().default(false),
+    isStarred: boolean("is_starred").notNull().default(false),
+    hasAttachments: boolean("has_attachments").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("email_messages_acct_provider_uidx").on(table.accountId, table.providerMessageId),
+    index("email_messages_thread_received_idx").on(table.threadId, table.receivedAt)
+  ]
+);
+
+export const emailAttachments = pgTable(
+  "email_attachments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => emailMessages.id, { onDelete: "cascade" }),
+    providerAttachmentId: text("provider_attachment_id").notNull(),
+    filename: text("filename").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull().default(0),
+    storageKey: text("storage_key")
+  },
+  (table) => [index("email_attachments_msg_idx").on(table.messageId)]
 );

@@ -219,3 +219,101 @@ export interface UpdateNotificationPreferenceRequest {
   quietHoursEnd: string | null;
   timezone: string;
 }
+
+export type EmailProvider = "gmail" | "outlook" | "imap";
+
+export type EmailNotifyMode = "all" | "important" | "muted";
+
+export type EmailCategory =
+  | "primary"
+  | "delivery"
+  | "finance"
+  | "infrastructure"
+  | "newsletters";
+
+export type EmailAccountStatus = "active" | "syncing" | "needs_reauth" | "error";
+
+export interface EmailAccountSummary {
+  id: string;
+  provider: EmailProvider;
+  emailAddress: string;
+  displayName: string;
+  notifyMode: EmailNotifyMode;
+  status: EmailAccountStatus;
+  lastError: string | null;
+  lastSyncedAt: string | null;
+  createdAt: string;
+}
+
+export interface ConnectImapAccountRequest {
+  emailAddress: string;
+  displayName: string;
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  password: string;
+  notifyMode?: EmailNotifyMode;
+}
+
+export interface UpdateEmailAccountRequest {
+  displayName?: string;
+  notifyMode?: EmailNotifyMode;
+}
+
+export interface OAuthStartResponse {
+  provider: "gmail" | "outlook";
+  authorizationUrl: string;
+  state: string;
+}
+
+export interface EmailAttachmentSummary {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface EmailMessageItem {
+  id: string;
+  accountId: string;
+  threadId: string;
+  fromAddr: string;
+  toAddrs: string[];
+  ccAddrs: string[];
+  subject: string;
+  bodyText: string;
+  bodyHtmlSanitized: string | null;
+  receivedAt: string;
+  isRead: boolean;
+  isStarred: boolean;
+  hasAttachments: boolean;
+  attachments: EmailAttachmentSummary[];
+}
+
+export interface EmailThreadSummary {
+  id: string;
+  accountId: string;
+  subject: string;
+  snippet: string;
+  participants: string[];
+  lastMessageAt: string;
+  unreadCount: number;
+  isStarred: boolean;
+  isArchived: boolean;
+  category: EmailCategory;
+  messageCount: number;
+}
+
+export interface EmailThreadDetail {
+  thread: EmailThreadSummary;
+  messages: EmailMessageItem[];
+}
+
+export interface UpdateThreadFlagsRequest {
+  isRead?: boolean;
+  isStarred?: boolean;
+  isArchived?: boolean;
+  category?: EmailCategory;
+}
+
