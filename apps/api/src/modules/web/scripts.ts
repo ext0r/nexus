@@ -1,4 +1,11 @@
-export const LANDING_JS = `async function loadLandingStatus() {
+export const LANDING_JS = `function mapOverallClass(overall) {
+  if (overall === "operational") return "state-operational";
+  if (overall === "degraded_performance" || overall === "partial_outage") return "state-degraded";
+  if (overall === "major_outage") return "state-outage";
+  return "state-not_monitored";
+}
+
+async function loadLandingStatus() {
   const badge = document.getElementById("landing-status-badge");
   const text = document.getElementById("landing-status-text");
   const meta = document.getElementById("landing-status-meta");
@@ -9,21 +16,14 @@ export const LANDING_JS = `async function loadLandingStatus() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
 
-    badge.className = "status-summary-inline " + mapOverallClass(data.overallStatus);
+    badge.className = "launcher-status-text " + mapOverallClass(data.overallStatus);
     text.textContent = "Service status: " + data.overallLabel;
     meta.textContent = "Verified at " + new Date(data.generatedAt).toLocaleTimeString();
   } catch {
-    badge.className = "status-summary-inline state-degraded";
+    badge.className = "launcher-status-text state-degraded";
     text.textContent = "Unable to verify status right now";
-    meta.textContent = "Check /status for details";
+    meta.textContent = "Open /status for details";
   }
-}
-
-function mapOverallClass(overall) {
-  if (overall === "operational") return "state-operational";
-  if (overall === "degraded_performance" || overall === "partial_outage") return "state-degraded";
-  if (overall === "major_outage") return "state-outage";
-  return "state-not_monitored";
 }
 
 void loadLandingStatus();
@@ -33,71 +33,161 @@ export const STATUS_JS = `const STATE_LABELS = {
   operational: "Operational",
   degraded: "Degraded",
   outage: "Outage",
-  not_monitored: "Not yet monitored"
+  not_monitored: "Not Monitored"
 };
 
-function mapOverallBannerClass(overall) {
-  if (overall === "operational") return "state-operational";
-  if (overall === "degraded_performance" || overall === "partial_outage") return "state-degraded";
-  if (overall === "major_outage") return "state-outage";
-  return "state-not_monitored";
+function createSvgIcon(pathD) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", pathD);
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.4");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+  return svg;
 }
 
-function formatUptimeText(comp) {
-  if (comp.status === "not_monitored" && comp.sampleCount24h === 0) {
-    return "Not yet monitored";
-  }
-  if (comp.sampleCount24h === 0 || comp.uptime24hPct === null) {
-    return "Awaiting first recorded probe";
-  }
-  if (comp.sampleCount24h < 5) {
-    return "Collecting baseline (" + comp.uptime24hPct.toFixed(2) + "% across " + comp.sampleCount24h + " checks)";
-  }
-  return "24h uptime: " + comp.uptime24hPct.toFixed(2) + "% (" + comp.sampleCount24h + " checks)";
+function buildMicroTile(label, valueText, pct, caption, colored, iconPath) {
+  const tile = document.createElement("div");
+  tile.className = "micro-tile";
+
+  const top = document.createElement("div");
+  top.className = "micro-tile-top";
+
+  const lbl = document.createElement("span");
+  lbl.className = "micro-tile-label";
+  const dot = document.createElement("span");
+  dot.className = "status-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const lblText = document.createElement("span");
+  lblText.textContent = label;
+  lbl.append(dot, lblText);
+
+  const badge = document.createElement("span");
+  badge.className = "micro-tile-badge";
+  badge.setAttribute("aria-hidden", "true");
+  badge.appendChild(createSvgIcon(iconPath));
+
+  top.append(lbl, badge);
+
+  const val = document.createElement("div");
+  val.className = "micro-tile-value tabular" + (colored ? " is-colored" : "");
+  val.textContent = valueText;
+
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const fill = document.createElement("div");
+  fill.className = "progress-fill";
+  const clamped = pct === null ? 0 : Math.max(0, Math.min(100, pct));
+  fill.setAttribute("data-pct", String(clamped));
+  fill.style.width = clamped + "%";
+  track.appendChild(fill);
+
+  const cap = document.createElement("div");
+  cap.className = "micro-tile-cap tabular";
+  cap.textContent = caption;
+
+  tile.append(top, val, track, cap);
+  return tile;
 }
 
-function renderComponents(components) {
-  const list = document.getElementById("component-list");
-  if (!list) return;
-  list.replaceChildren();
+function formatPct(pct, count, status) {
+  if (status === "not_monitored" && count === 0) return "Off";
+  if (count === 0 || pct === null) return "Pending";
+  return pct.toFixed(pct === 100 ? 0 : 1) + "%";
+}
+
+function renderFleetCards(components) {
+  const grid = document.getElementById("component-grid");
+  if (!grid) return;
+  grid.replaceChildren();
 
   for (const comp of components) {
-    const li = document.createElement("li");
-    li.className = "component-row";
+    const card = document.createElement("article");
+    card.className = "fleet-node-card state-" + comp.status;
 
-    const left = document.createElement("div");
-    const name = document.createElement("h3");
-    name.className = "ledger-name";
-    name.textContent = comp.name;
+    const head = document.createElement("div");
+    head.className = "fleet-card-head";
 
-    const desc = document.createElement("p");
-    desc.className = "ledger-desc";
-    desc.textContent = comp.note || comp.description;
+    const iconBox = document.createElement("div");
+    iconBox.className = "fleet-icon-box";
+    iconBox.setAttribute("aria-hidden", "true");
+    iconBox.appendChild(createSvgIcon("M2.5 4.5H13.5V11.5H2.5V4.5ZM5 7.5H11"));
 
-    left.append(name, desc);
+    const titleWrap = document.createElement("div");
+    const titleRow = document.createElement("div");
+    titleRow.className = "fleet-card-title-row";
 
-    const right = document.createElement("div");
-    right.className = "component-meta-right";
+    const title = document.createElement("h2");
+    title.className = "fleet-card-title";
+    title.textContent = comp.name;
 
-    const pill = document.createElement("span");
-    pill.className = "pill state-" + comp.status;
+    const statePill = document.createElement("span");
+    statePill.className = "fleet-state-badge";
+    statePill.textContent = STATE_LABELS[comp.status] || comp.status;
 
-    const dot = document.createElement("span");
-    dot.className = "status-dot";
-    dot.setAttribute("aria-hidden", "true");
+    titleRow.append(title, statePill);
 
-    const label = document.createElement("span");
-    label.textContent = STATE_LABELS[comp.status] || comp.status;
+    const sub = document.createElement("p");
+    sub.className = "fleet-card-sub";
+    sub.textContent = comp.note || comp.description;
 
-    pill.append(dot, label);
+    titleWrap.append(titleRow, sub);
+    head.append(iconBox, titleWrap);
 
-    const uptime = document.createElement("span");
-    uptime.className = "uptime-line";
-    uptime.textContent = formatUptimeText(comp);
+    const microGrid = document.createElement("div");
+    microGrid.className = "micro-tiles-grid";
 
-    right.append(pill, uptime);
-    li.append(left, right);
-    list.append(li);
+    const val24 = formatPct(comp.uptime24hPct, comp.sampleCount24h, comp.status);
+    const val7 = formatPct(comp.uptime7dPct, comp.sampleCount7d, comp.status);
+    const val30 = formatPct(comp.uptime30dPct, comp.sampleCount30d, comp.status);
+    const checkedText = comp.lastCheckedAt
+      ? new Date(comp.lastCheckedAt).toLocaleTimeString()
+      : "Unverified";
+
+    microGrid.append(
+      buildMicroTile(
+        "24H UPTIME",
+        val24,
+        comp.uptime24hPct,
+        comp.sampleCount24h > 0 ? comp.sampleCount24h + " recorded checks" : "No active checks",
+        comp.status !== "not_monitored",
+        "M2 8.5H5L7 4.5L9 11.5L11 8.5H14"
+      ),
+      buildMicroTile(
+        "7D UPTIME",
+        val7,
+        comp.uptime7dPct,
+        comp.sampleCount7d > 0 ? comp.sampleCount7d + " checks in 7d" : "7-day baseline pending",
+        comp.status !== "not_monitored",
+        "M3 12V7M8 12V4M13 12V8"
+      ),
+      buildMicroTile(
+        "30D UPTIME",
+        val30,
+        comp.uptime30dPct,
+        comp.sampleCount30d > 0 ? comp.sampleCount30d + " checks in 30d" : "30-day retention empty",
+        false,
+        "M3 4H13V12H3V4ZM3 7H13"
+      ),
+      buildMicroTile(
+        "LAST PROBE",
+        checkedText,
+        comp.status === "operational" ? 100 : comp.status === "degraded" ? 50 : 0,
+        comp.description,
+        false,
+        "M8 4V8L10.5 9.5M13.5 8A5.5 5.5 0 1 1 2.5 8A5.5 5.5 0 0 1 13.5 8Z"
+      )
+    );
+
+    card.append(head, microGrid);
+    grid.appendChild(card);
   }
 }
 
@@ -113,47 +203,49 @@ function renderIncidentsList(containerId, items, emptyMessage) {
   }
 
   container.className = "";
-  const ul = document.createElement("ul");
-  ul.className = "ledger-list";
+  const tableWrap = document.createElement("div");
+  tableWrap.className = "table-scroll";
+  const table = document.createElement("table");
+  table.className = "flow-table";
+  const tbody = document.createElement("tbody");
 
   for (const item of items) {
-    const li = document.createElement("li");
-    li.className = "ledger-row";
-
-    const left = document.createElement("div");
-    const title = document.createElement("h3");
-    title.className = "ledger-name";
+    const tr = document.createElement("tr");
+    const tdMain = document.createElement("td");
+    const title = document.createElement("div");
+    title.className = "flow-row-primary";
     title.textContent = item.title;
-
-    const msg = document.createElement("p");
-    msg.className = "ledger-desc";
+    const msg = document.createElement("div");
+    msg.className = "flow-row-sub";
     msg.textContent = item.message;
+    tdMain.append(title, msg);
 
-    const meta = document.createElement("p");
-    meta.className = "uptime-line";
-    const started = new Date(item.startedAt).toLocaleString();
-    meta.textContent = item.resolvedAt
-      ? "Started " + started + " | Resolved " + new Date(item.resolvedAt).toLocaleString()
-      : "Started " + started + " | Components: " + item.affectedComponents.join(", ");
+    const tdTime = document.createElement("td");
+    tdTime.className = "tabular";
+    tdTime.textContent = item.resolvedAt
+      ? "Resolved " + new Date(item.resolvedAt).toLocaleString()
+      : "Started " + new Date(item.startedAt).toLocaleString();
 
-    left.append(title, msg, meta);
+    const tdStatus = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = "flow-chip";
+    pill.textContent = item.status;
+    tdStatus.appendChild(pill);
 
-    const badge = document.createElement("span");
-    badge.className = "tag-muted";
-    badge.textContent = item.status;
-
-    li.append(left, badge);
-    ul.append(li);
+    tr.append(tdMain, tdTime, tdStatus);
+    tbody.appendChild(tr);
   }
 
-  container.append(ul);
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  container.appendChild(tableWrap);
 }
 
 async function fetchStatus() {
   const errorBox = document.getElementById("status-error");
   const errorText = document.getElementById("status-error-text");
-  const banner = document.getElementById("overall-banner");
   const label = document.getElementById("overall-label");
+  const pill = document.getElementById("overall-pill");
   const timestamp = document.getElementById("overall-timestamp");
   const refreshBtn = document.getElementById("status-refresh-btn");
 
@@ -165,14 +257,37 @@ async function fetchStatus() {
     const data = await res.json();
 
     if (errorBox) errorBox.classList.add("hidden");
-    if (banner) banner.className = "overall-banner " + mapOverallBannerClass(data.overallStatus);
+    const comps = data.components || [];
+    const operationalCount = comps.filter((c) => c.status === "operational").length;
+    const attentionCount = comps.filter((c) => c.status === "degraded" || c.status === "outage").length;
+    const unmonitoredCount = comps.filter((c) => c.status === "not_monitored").length;
+
+    const kpiTotal = document.getElementById("kpi-total");
+    const kpiHealthy = document.getElementById("kpi-healthy");
+    const kpiAttention = document.getElementById("kpi-attention");
+    const kpiUnmonitored = document.getElementById("kpi-unmonitored");
+    if (kpiTotal) kpiTotal.textContent = String(comps.length);
+    if (kpiHealthy) kpiHealthy.textContent = String(operationalCount);
+    if (kpiAttention) kpiAttention.textContent = String(attentionCount);
+    if (kpiUnmonitored) kpiUnmonitored.textContent = String(unmonitoredCount);
+
     if (label) label.textContent = data.overallLabel;
+    if (pill) {
+      pill.textContent = data.overallLabel;
+      pill.className =
+        "fleet-state-badge " +
+        (data.overallStatus === "operational"
+          ? "state-operational"
+          : data.overallStatus === "major_outage"
+            ? "state-outage"
+            : "state-degraded");
+    }
     if (timestamp) {
       timestamp.textContent =
-        "Last verified " + new Date(data.generatedAt).toLocaleString() + " | Auto-refreshes every 30s";
+        "Verified " + new Date(data.generatedAt).toLocaleString() + " | Refreshes automatically every 30s";
     }
 
-    renderComponents(data.components || []);
+    renderFleetCards(comps);
     const activeAll = [].concat(data.activeIncidents || [], data.scheduledMaintenance || []);
     renderIncidentsList(
       "active-incidents-container",
@@ -224,6 +339,34 @@ const tabBootstrap = document.getElementById("tab-bootstrap");
 const formSignin = document.getElementById("form-signin");
 const formTotp = document.getElementById("form-totp");
 const formBootstrap = document.getElementById("form-bootstrap");
+
+async function loadTopbarStatus() {
+  const pill = document.getElementById("topbar-status");
+  const text = document.getElementById("topbar-status-text");
+  const railSub = document.getElementById("rail-status-sub");
+  if (!pill || !text) return;
+
+  try {
+    const res = await fetch("/api/v1/status/public", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const cls =
+      data.overallStatus === "operational"
+        ? "state-operational"
+        : data.overallStatus === "major_outage"
+          ? "state-outage"
+          : "state-degraded";
+    pill.className = "topbar-status-pill " + cls;
+    text.textContent = "System: " + data.overallLabel;
+    if (railSub) {
+      const okCount = (data.components || []).filter((c) => c.status === "operational").length;
+      railSub.textContent = okCount + " components verified healthy";
+    }
+  } catch {
+    pill.className = "topbar-status-pill state-degraded";
+    text.textContent = "Status check unavailable";
+  }
+}
 
 function showError(msg) {
   if (successBox) successBox.classList.add("hidden");
@@ -286,7 +429,8 @@ async function fetchJson(url, options) {
     data = null;
   }
   if (!res.ok) {
-    const errMsg = data && data.error && data.error.message ? data.error.message : "Request failed (" + res.status + ")";
+    const errMsg =
+      data && data.error && data.error.message ? data.error.message : "Request failed (" + res.status + ")";
     const error = new Error(errMsg);
     error.status = res.status;
     throw error;
@@ -294,9 +438,196 @@ async function fetchJson(url, options) {
   return data;
 }
 
+function renderDevicesTable(devices) {
+  const tbody = document.getElementById("devices-tbody");
+  const countLabel = document.getElementById("devices-count-label");
+  if (!tbody) return;
+  tbody.replaceChildren();
+  if (countLabel) countLabel.textContent = devices.length + " total";
+
+  if (!devices || devices.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = "No registered devices yet.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const dev of devices) {
+    const tr = document.createElement("tr");
+
+    const tdName = document.createElement("td");
+    const primary = document.createElement("div");
+    primary.className = "flow-row-primary";
+    primary.textContent = dev.name;
+    const sub = document.createElement("div");
+    sub.className = "flow-row-sub tabular";
+    sub.textContent = "ID: " + dev.id.slice(0, 8);
+    tdName.append(primary, sub);
+
+    const tdPlat = document.createElement("td");
+    const platChip = document.createElement("span");
+    platChip.className = "flow-chip";
+    platChip.textContent = dev.platform;
+    tdPlat.appendChild(platChip);
+
+    const tdScopes = document.createElement("td");
+    tdScopes.textContent = (dev.scopes || []).join(", ");
+
+    const tdSeen = document.createElement("td");
+    tdSeen.className = "tabular";
+    tdSeen.textContent = dev.lastSeenAt ? new Date(dev.lastSeenAt).toLocaleString() : "Never";
+
+    const tdStatus = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = dev.revokedAt ? "flow-status-muted" : "flow-status-active";
+    pill.textContent = dev.revokedAt ? "Revoked" : "Active";
+    tdStatus.appendChild(pill);
+
+    tr.append(tdName, tdPlat, tdScopes, tdSeen, tdStatus);
+    tbody.appendChild(tr);
+  }
+}
+
+function formatDuration(sec) {
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  return d + "d " + h + "h";
+}
+
+function buildXccTile(label, valText, pct, capText) {
+  const tile = document.createElement("div");
+  tile.className = "micro-tile";
+
+  const top = document.createElement("div");
+  top.className = "micro-tile-top";
+  const lbl = document.createElement("span");
+  lbl.className = "micro-tile-label";
+  const dot = document.createElement("span");
+  dot.className = "status-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const txt = document.createElement("span");
+  txt.textContent = label;
+  lbl.append(dot, txt);
+  top.appendChild(lbl);
+
+  const val = document.createElement("div");
+  val.className = "micro-tile-value tabular is-colored";
+  val.textContent = valText;
+
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  const fill = document.createElement("div");
+  fill.className = "progress-fill";
+  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  track.appendChild(fill);
+
+  const cap = document.createElement("div");
+  cap.className = "micro-tile-cap tabular";
+  cap.textContent = capText;
+
+  tile.append(top, val, track, cap);
+  return tile;
+}
+
+function renderXccNodes(nodes) {
+  const container = document.getElementById("xcc-nodes-container");
+  const countLabel = document.getElementById("xcc-count-label");
+  if (!container) return;
+  container.replaceChildren();
+  if (countLabel) countLabel.textContent = nodes.length + " nodes";
+
+  if (!nodes || nodes.length === 0) {
+    container.className = "empty-state";
+    container.textContent =
+      "No XCC server nodes paired yet. Pair agents/xcc-agent on an Amazon K2 Linux node to stream CPU, RAM, disk, load, swap, and systemd health here.";
+    return;
+  }
+
+  container.className = "fleet-content";
+  const grid = document.createElement("div");
+  grid.className = "fleet-cards-grid";
+
+  for (const node of nodes) {
+    const card = document.createElement("article");
+    card.className = "fleet-node-card state-" + node.status;
+
+    const head = document.createElement("div");
+    head.className = "fleet-card-head";
+    const info = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "fleet-card-title-row";
+    const name = document.createElement("h3");
+    name.className = "fleet-card-title";
+    name.textContent = node.name;
+    const badge = document.createElement("span");
+    badge.className = "fleet-state-badge";
+    badge.textContent = node.status.toUpperCase();
+    row.append(name, badge);
+    const sub = document.createElement("p");
+    sub.className = "fleet-card-sub";
+    sub.textContent = node.hostname + " | " + node.osInfo;
+    info.append(row, sub);
+    head.appendChild(info);
+
+    const m = node.latestMetric;
+    const micro = document.createElement("div");
+    micro.className = "micro-tiles-grid";
+    const cpuPct = m ? m.cpuPct : 0;
+    const ramPct = m && m.ramTotalMb > 0 ? Math.round((m.ramUsedMb / m.ramTotalMb) * 100) : 0;
+    const diskPct = m && m.diskTotalGb > 0 ? Math.round((m.diskUsedGb / m.diskTotalGb) * 100) : 0;
+    const swapPct = m && m.swapTotalMb > 0 ? Math.round((m.swapUsedMb / m.swapTotalMb) * 100) : 0;
+
+    micro.append(
+      buildXccTile("CPU", m ? cpuPct.toFixed(0) + "%" : "N/A", cpuPct, node.cpuCores + " cores"),
+      buildXccTile(
+        "RAM",
+        m ? ramPct + "%" : "N/A",
+        ramPct,
+        m ? (m.ramUsedMb / 1024).toFixed(1) + " / " + (m.ramTotalMb / 1024).toFixed(1) + " GB" : "No sample"
+      ),
+      buildXccTile(
+        "DISK",
+        m ? diskPct + "%" : "N/A",
+        diskPct,
+        m ? m.diskUsedGb.toFixed(1) + " / " + m.diskTotalGb.toFixed(0) + " GB" : "No sample"
+      ),
+      buildXccTile(
+        "LOAD",
+        m ? m.load1m.toFixed(2) : "N/A",
+        m ? Math.min(100, m.load1m * 25) : 0,
+        m ? "5m " + m.load5m.toFixed(2) + " | 15m " + m.load15m.toFixed(2) : "No sample"
+      ),
+      buildXccTile(
+        "UPTIME",
+        m ? formatDuration(m.uptimeSec) : "N/A",
+        m ? 100 : 0,
+        "Since reboot"
+      ),
+      buildXccTile(
+        "SWAP",
+        m && m.swapTotalMb > 0 ? swapPct + "%" : "Off",
+        swapPct,
+        m && m.swapTotalMb > 0 ? m.swapUsedMb + " / " + m.swapTotalMb + " MB" : "Swap disabled"
+      )
+    );
+
+    card.append(head, micro);
+    grid.appendChild(card);
+  }
+  container.appendChild(grid);
+}
+
 async function renderAuthenticatedSession(session) {
   authCard?.classList.add("hidden");
   sessionPanel?.classList.remove("hidden");
+
+  const avatar = document.getElementById("user-avatar");
+  if (avatar && session && session.user) {
+    avatar.textContent = (session.user.displayName || session.user.username || "XT").slice(0, 2).toUpperCase();
+  }
 
   const userLine = document.getElementById("session-user-line");
   if (userLine && session && session.user) {
@@ -310,18 +641,26 @@ async function renderAuthenticatedSession(session) {
 
   const headers = { Authorization: "Bearer " + session.accessToken };
   try {
-    const [sessionsData, devicesData, hostsData] = await Promise.all([
+    const [sessionsData, devicesData, pcData, xccData] = await Promise.all([
       fetchJson("/api/v1/security/sessions", { headers }),
       fetchJson("/api/v1/devices", { headers }),
-      fetchJson("/api/v1/pc/status", { headers })
+      fetchJson("/api/v1/pc/status", { headers }),
+      fetchJson("/api/v1/xcc/nodes", { headers })
     ]);
 
     const statSessions = document.getElementById("stat-sessions");
     const statDevices = document.getElementById("stat-devices");
-    const statHosts = document.getElementById("stat-hosts");
+    const statNodes = document.getElementById("stat-nodes");
     if (statSessions) statSessions.textContent = String((sessionsData.sessions || []).length);
     if (statDevices) statDevices.textContent = String((devicesData.devices || []).length);
-    if (statHosts) statHosts.textContent = String((hostsData.hosts || []).length);
+    if (statNodes) {
+      statNodes.textContent = String(
+        (pcData.hosts || []).length + (xccData.nodes || []).length
+      );
+    }
+
+    renderDevicesTable(devicesData.devices || []);
+    renderXccNodes(xccData.nodes || []);
   } catch (err) {
     if (err && err.status === 401) {
       clearSession();
@@ -462,6 +801,13 @@ document.getElementById("boot-goto-signin")?.addEventListener("click", () => {
   switchTab("signin");
 });
 
+document.getElementById("console-refresh-btn")?.addEventListener("click", () => {
+  const session = getStoredSession();
+  if (session && session.accessToken) {
+    void renderAuthenticatedSession(session);
+  }
+});
+
 document.getElementById("signout-btn")?.addEventListener("click", async () => {
   const session = getStoredSession();
   if (session && session.accessToken) {
@@ -471,16 +817,19 @@ document.getElementById("signout-btn")?.addEventListener("click", async () => {
         headers: { Authorization: "Bearer " + session.accessToken }
       });
     } catch {
-      // Clear local session regardless of network outcome
+      // Clear local session cleanly
     }
   }
   clearSession();
+  const avatar = document.getElementById("user-avatar");
+  if (avatar) avatar.textContent = "NX";
   sessionPanel?.classList.add("hidden");
   authCard?.classList.remove("hidden");
   switchTab("signin");
   showSuccess("Signed out.");
 });
 
+void loadTopbarStatus();
 const existingSession = getStoredSession();
 if (existingSession && existingSession.accessToken) {
   void renderAuthenticatedSession(existingSession);

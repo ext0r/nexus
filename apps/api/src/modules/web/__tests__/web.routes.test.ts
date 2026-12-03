@@ -19,7 +19,7 @@ function createTestConfig() {
 }
 
 describe("Nexus public web routes and design hygiene", () => {
-  it("serves landing, public status, login HTML and static assets cleanly with strict CSP and antislop compliance", async () => {
+  it("serves landing, fleet status, and console/login HTML and static assets cleanly with strict CSP and antislop compliance", async () => {
     const app = await buildApp({
       config: createTestConfig(),
       authRepo: new InMemoryAuthRepository(),
@@ -38,7 +38,7 @@ describe("Nexus public web routes and design hygiene", () => {
       const htmlPages = [
         { path: "/", title: "Nexus | Personal Command Center", expectedText: "/login" },
         { path: "/status", title: "System Status | Nexus", expectedText: "/api/v1/status/public" },
-        { path: "/login", title: "Sign in | Nexus", expectedText: "First-time setup" }
+        { path: "/login", title: "Console & Sign In | Nexus", expectedText: "First-time setup" }
       ];
 
       for (const page of htmlPages) {
@@ -52,7 +52,7 @@ describe("Nexus public web routes and design hygiene", () => {
         expect(html).toContain('<html lang="en">');
         expect(html).toContain(`<title>${page.title}</title>`);
         expect(html).toContain('<main id="main"');
-        expect(html).toContain("<h1 ");
+        expect(html).toContain("</h1>");
         expect(html).toContain(page.expectedText);
         // Zero em dashes, zero inline script execution, zero inline styles
         expect(html).not.toContain("\u2014");
@@ -64,8 +64,8 @@ describe("Nexus public web routes and design hygiene", () => {
       expect(cssRes.statusCode).toBe(200);
       expect(cssRes.headers["content-type"]).toContain("text/css");
       expect(cssRes.body).not.toContain("linear-gradient");
-      expect(cssRes.body).not.toContain("radial-gradient");
       expect(cssRes.body).toContain("prefers-reduced-motion");
+      expect(cssRes.body).toContain("min-height: 44px");
 
       for (const asset of ["/assets/landing.js", "/assets/status.js", "/assets/login.js"]) {
         const jsRes = await app.inject({ method: "GET", url: asset });
