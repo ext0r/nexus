@@ -23,6 +23,7 @@ ENV NODE_ENV=production
 RUN corepack enable
 
 COPY --from=builder /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY --from=builder /app/packages/design-tokens/package.json packages/design-tokens/
 COPY --from=builder /app/packages/shared-types/package.json packages/shared-types/
 COPY --from=builder /app/packages/shared-types/dist packages/shared-types/dist
 COPY --from=builder /app/apps/api/package.json apps/api/

@@ -17,6 +17,8 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - nexus_caddy_data:/data
       - nexus_caddy_config:/config
+    depends_on:
+      - nexus-api
     networks:
       - nexus_internal
 
@@ -31,13 +33,13 @@ services:
     command:
       - "postgres"
       - "-c"
-      - "shared_buffers=2GB"
+      - "shared_buffers=512MB"
       - "-c"
-      - "work_mem=32MB"
+      - "work_mem=16MB"
       - "-c"
-      - "maintenance_work_mem=512MB"
+      - "maintenance_work_mem=128MB"
       - "-c"
-      - "effective_cache_size=6GB"
+      - "effective_cache_size=2GB"
       - "-c"
       - "shared_preload_libraries=timescaledb"
     volumes:

@@ -10,6 +10,17 @@ export function registerHealthRoutes(
   app: FastifyInstance,
   healthChecker: HealthChecker
 ): void {
+  app.get("/", async () => {
+    return {
+      service: "nexus",
+      status: "ok",
+      endpoints: {
+        health: "/api/v1/health",
+        openapi: "/api/v1/openapi.json"
+      }
+    };
+  });
+
   app.get("/api/v1/health", async (_request, reply): Promise<HealthCheckResponse> => {
     const [database, redis] = await Promise.all([
       healthChecker.checkDatabase(),
@@ -25,7 +36,7 @@ export function registerHealthRoutes(
       service: "nexus-api",
       status: degraded ? "degraded" : "ok",
       timestamp: new Date().toISOString(),
-      phase: "phase-2-foundation",
+      phase: "phase-4-packages",
       checks: {
         database,
         redis
