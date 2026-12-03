@@ -4,9 +4,21 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
+import { DrizzleMailRepository } from "./modules/mail/mail.repository.js";
+import { GmailAdapter } from "./modules/mail/providers/gmail.adapter.js";
+import { ImapAdapter } from "./modules/mail/providers/imap.adapter.js";
+import { MsGraphAdapter } from "./modules/mail/providers/msgraph.adapter.js";
+import { MailSyncService } from "./modules/mail/sync.service.js";
+import { NotificationDispatcher } from "./modules/notifications/dispatcher.js";
 import { DrizzleNotificationRepository } from "./modules/notifications/notification.repository.js";
+import {
+  ApnsTransport,
+  NtfyTransport,
+  WebPushTransport
+} from "./modules/notifications/transports.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
+import { createQueueRegistry } from "./workers/queues.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -19,15 +31,53 @@ async function main(): Promise<void> {
   });
   await redis.connect();
 
+  const queues = createQueueRegistry(config.REDIS_URL);
   const authRepo = new DrizzleAuthRepository(dbClient.db);
   const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
+  const mailRepo = new DrizzleMailRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
+
+  const notificationDispatcher = new NotificationDispatcher(
+    notificationRepo,
+    realtimeHub,
+    [
+      new NtfyTransport(config),
+      new WebPushTransport(config, {
+        async listPushSubscriptions() {
+          return [];
+        }
+      }),
+      new ApnsTransport(config)
+    ],
+    {
+      async enqueueDispatch(notificationId, userId) {
+        await queues.notificationsQueue.add("dispatch", { notificationId, userId });
+      }
+    }
+  );
+
+  const mailSyncService = new MailSyncService({
+    config,
+    mailRepo,
+    adapters: [
+      new GmailAdapter(config),
+      new MsGraphAdapter(config),
+      new ImapAdapter()
+    ],
+    notificationDispatcher,
+    realtimeHub
+  });
 
   const app = await buildApp({
     config,
     authRepo,
     notificationRepo,
     realtimeHub,
+    mailRepo,
+    mailSyncService,
+    async enqueueAccountSync(accountId) {
+      await queues.mailSyncQueue.add("sync-account", { accountId });
+    },
     healthChecker: {
       async checkDatabase() {
         return (await dbClient.checkHealth()) ? "ok" : "unavailable";
@@ -45,6 +95,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     await app.close();
+    await queues.close();
     await redis.quit();
     await dbClient.close();
   };

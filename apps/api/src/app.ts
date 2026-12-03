@@ -8,6 +8,10 @@ import { type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { ApiErrorEnvelope } from "@nexus/shared-types";
 import type { AppConfig } from "./config/env.js";
 import { AppHttpError } from "./errors/http-error.js";
+import type { MailRepository } from "./modules/mail/mail.repository.js";
+import type { MailOAuthExchanger } from "./modules/mail/providers/oauth.js";
+import { registerMailRoutes } from "./modules/mail/routes.js";
+import type { MailSyncService } from "./modules/mail/sync.service.js";
 import type { NotificationRepository } from "./modules/notifications/notification.repository.js";
 import { registerNotificationRoutes } from "./modules/notifications/routes.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
@@ -23,6 +27,10 @@ export interface AppDependencies {
   authRepo: AuthRepository;
   notificationRepo: NotificationRepository;
   realtimeHub?: RealtimeHub;
+  mailRepo?: MailRepository;
+  mailSyncService?: MailSyncService;
+  mailOAuthExchanger?: MailOAuthExchanger;
+  enqueueAccountSync?: (accountId: string) => Promise<void>;
   healthChecker: HealthChecker;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
@@ -136,6 +144,17 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerSecurityRoutes(app, config, authRepo);
   registerNotificationRoutes(app, config, authRepo, notificationRepo);
   registerRealtimeRoutes(app, config, authRepo, realtimeHub);
+
+  if (deps.mailRepo && deps.mailSyncService) {
+    registerMailRoutes(app, {
+      config,
+      authRepo,
+      mailRepo: deps.mailRepo,
+      syncService: deps.mailSyncService,
+      ...(deps.mailOAuthExchanger ? { oauthExchanger: deps.mailOAuthExchanger } : {}),
+      ...(deps.enqueueAccountSync ? { enqueueAccountSync: deps.enqueueAccountSync } : {})
+    });
+  }
 
   if (deps.registerExtraRoutes) {
     await deps.registerExtraRoutes(app, deps);

@@ -3,16 +3,22 @@ import { Redis } from "ioredis";
 
 export const QUEUE_NOTIFICATIONS = "nexus-notifications";
 export const QUEUE_MAINTENANCE = "nexus-maintenance";
+export const QUEUE_MAIL_SYNC = "nexus-mail-sync";
 
 export interface NotificationDispatchJobData {
   notificationId: string;
   userId: string;
 }
 
+export interface MailSyncJobData {
+  accountId?: string;
+}
+
 export interface QueueRegistry {
   connection: Redis;
   notificationsQueue: Queue<NotificationDispatchJobData>;
   maintenanceQueue: Queue<Record<string, never>>;
+  mailSyncQueue: Queue<MailSyncJobData>;
   close(): Promise<void>;
 }
 
@@ -41,13 +47,20 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     defaultJobOptions
   });
 
+  const mailSyncQueue = new Queue<MailSyncJobData>(QUEUE_MAIL_SYNC, {
+    connection,
+    defaultJobOptions
+  });
+
   return {
     connection,
     notificationsQueue,
     maintenanceQueue,
+    mailSyncQueue,
     async close(): Promise<void> {
       await notificationsQueue.close();
       await maintenanceQueue.close();
+      await mailSyncQueue.close();
       await connection.quit();
     }
   };

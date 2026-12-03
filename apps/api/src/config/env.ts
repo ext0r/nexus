@@ -32,6 +32,12 @@ const EnvSchema = Type.Object({
   WEB_PUSH_VAPID_PRIVATE_KEY: Type.String(),
   WEB_PUSH_SUBJECT: Type.String(),
   APNS_ENABLED: Type.Boolean(),
+  API_PUBLIC_URL: Type.String(),
+  GMAIL_CLIENT_ID: Type.String(),
+  GMAIL_CLIENT_SECRET: Type.String(),
+  MSGRAPH_CLIENT_ID: Type.String(),
+  MSGRAPH_CLIENT_SECRET: Type.String(),
+  MAIL_WEBHOOK_SECRET: Type.String(),
   CORS_ORIGINS: Type.Array(Type.String())
 });
 
@@ -86,6 +92,12 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     WEB_PUSH_VAPID_PRIVATE_KEY: envSource.WEB_PUSH_VAPID_PRIVATE_KEY ?? "",
     WEB_PUSH_SUBJECT: envSource.WEB_PUSH_SUBJECT ?? "",
     APNS_ENABLED: parseBoolean(envSource.APNS_ENABLED, false),
+    API_PUBLIC_URL: envSource.API_PUBLIC_URL ?? "http://127.0.0.1:3001",
+    GMAIL_CLIENT_ID: envSource.GMAIL_CLIENT_ID ?? "",
+    GMAIL_CLIENT_SECRET: envSource.GMAIL_CLIENT_SECRET ?? "",
+    MSGRAPH_CLIENT_ID: envSource.MSGRAPH_CLIENT_ID ?? "",
+    MSGRAPH_CLIENT_SECRET: envSource.MSGRAPH_CLIENT_SECRET ?? "",
+    MAIL_WEBHOOK_SECRET: envSource.MAIL_WEBHOOK_SECRET ?? "",
     CORS_ORIGINS: (envSource.CORS_ORIGINS ?? "")
       .split(",")
       .map((item) => item.trim())

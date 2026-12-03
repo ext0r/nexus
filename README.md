@@ -76,7 +76,8 @@ Security architecture and secret policies: [docs/security.md](docs/security.md)
 
 - **Phase 1 (Planning & Monorepo Scaffold):** Complete
 - **Phase 2 (Backend Foundation):** Complete (API, auth/2FA, pairing, security center, notifications core, WS hub, BullMQ workers, Dockerfile)
-- **Phase 3 (Unified Inbox):** Next
+- **Phase 3 (Unified Inbox):** Complete (Gmail OAuth/PubSub, MS Graph Delta/Webhooks, IMAP adapter, HTML sanitizer, cross-inbox search, notifications)
+- **Phase 4 (Package Tracking):** Next
 - **Phase 3 (Unified Inbox):** Pending
 - **Phase 4 (Package Tracking):** Pending
 - **Phase 5 (Windows Monitoring Agent):** Pending

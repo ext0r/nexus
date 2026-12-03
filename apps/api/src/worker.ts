@@ -3,6 +3,11 @@ import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
+import { DrizzleMailRepository } from "./modules/mail/mail.repository.js";
+import { GmailAdapter } from "./modules/mail/providers/gmail.adapter.js";
+import { ImapAdapter } from "./modules/mail/providers/imap.adapter.js";
+import { MsGraphAdapter } from "./modules/mail/providers/msgraph.adapter.js";
+import { MailSyncService } from "./modules/mail/sync.service.js";
 import { NotificationDispatcher } from "./modules/notifications/dispatcher.js";
 import { DrizzleNotificationRepository } from "./modules/notifications/notification.repository.js";
 import {
@@ -14,8 +19,10 @@ import { RealtimeHub } from "./modules/realtime/hub.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import {
   createQueueRegistry,
+  QUEUE_MAIL_SYNC,
   QUEUE_MAINTENANCE,
   QUEUE_NOTIFICATIONS,
+  type MailSyncJobData,
   type NotificationDispatchJobData
 } from "./workers/queues.js";
 
@@ -29,6 +36,7 @@ async function main(): Promise<void> {
 
   const authRepo = new DrizzleAuthRepository(dbClient.db);
   const notificationRepo = new DrizzleNotificationRepository(dbClient.db);
+  const mailRepo = new DrizzleMailRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
   const dispatcher = new NotificationDispatcher(notificationRepo, realtimeHub, [
     new NtfyTransport(config),
@@ -40,12 +48,36 @@ async function main(): Promise<void> {
     new ApnsTransport(config)
   ]);
 
+  const mailSyncService = new MailSyncService({
+    config,
+    mailRepo,
+    adapters: [
+      new GmailAdapter(config),
+      new MsGraphAdapter(config),
+      new ImapAdapter()
+    ],
+    notificationDispatcher: dispatcher,
+    realtimeHub
+  });
+
   const notificationsWorker = new Worker<NotificationDispatchJobData>(
     QUEUE_NOTIFICATIONS,
     async (job) => {
       await dispatcher.deliverRemoteById(job.data.notificationId, job.data.userId);
     },
     { connection: workerConnection, concurrency: 4 }
+  );
+
+  const mailSyncWorker = new Worker<MailSyncJobData>(
+    QUEUE_MAIL_SYNC,
+    async (job) => {
+      if (job.data.accountId) {
+        await mailSyncService.syncAccount(job.data.accountId);
+      } else {
+        await mailSyncService.syncAllActiveAccounts();
+      }
+    },
+    { connection: workerConnection, concurrency: 2 }
   );
 
   const maintenanceWorker = new Worker<Record<string, never>>(
@@ -64,8 +96,15 @@ async function main(): Promise<void> {
     { name: "cleanup-expired-auth", data: {} }
   );
 
+  await registry.mailSyncQueue.upsertJobScheduler(
+    "sync-active-mail-accounts",
+    { every: 2 * 60 * 1000 },
+    { name: "sync-active-mail-accounts", data: {} }
+  );
+
   const shutdown = async (): Promise<void> => {
     await notificationsWorker.close();
+    await mailSyncWorker.close();
     await maintenanceWorker.close();
     await registry.close();
     await workerConnection.quit();
