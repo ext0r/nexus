@@ -173,8 +173,24 @@ function renderFleetCards(components) {
         val30,
         comp.uptime30dPct,
         comp.sampleCount30d > 0 ? comp.sampleCount30d + " checks in 30d" : "30-day retention empty",
-        false,
+        comp.status !== "not_monitored",
         "M3 4H13V12H3V4ZM3 7H13"
+      ),
+      buildMicroTile(
+        "COVERAGE 24H",
+        comp.status === "not_monitored" && comp.sampleCount24h === 0 ? "Off" : Math.min(100, Math.round((comp.sampleCount24h / 1440) * 100)) + "%",
+        Math.min(100, (comp.sampleCount24h / 1440) * 100),
+        comp.sampleCount24h + " of 1440 expected probes",
+        comp.status !== "not_monitored",
+        "M3 12V4M3 12H13M5.5 9L8 6.5L10 8.5L13 5"
+      ),
+      buildMicroTile(
+        "CHECKS 30D",
+        comp.sampleCount30d > 0 ? String(comp.sampleCount30d) : "Off",
+        null,
+        comp.sampleCount30d > 0 ? "Stored in status_check_samples" : "No samples stored",
+        false,
+        "M3 5H13M3 8H13M3 11H9"
       ),
       buildMicroTile(
         "LAST PROBE",
@@ -438,6 +454,23 @@ async function fetchJson(url, options) {
   return data;
 }
 
+function createSvgIcon(pathD) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", pathD);
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.4");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+  return svg;
+}
+
 function renderDevicesTable(devices) {
   const tbody = document.getElementById("devices-tbody");
   const countLabel = document.getElementById("devices-count-label");
@@ -458,14 +491,25 @@ function renderDevicesTable(devices) {
   for (const dev of devices) {
     const tr = document.createElement("tr");
 
+    tr.setAttribute("data-search", (dev.name + " " + dev.platform + " " + (dev.scopes || []).join(" ")).toLowerCase());
     const tdName = document.createElement("td");
+    const cell = document.createElement("div");
+    cell.className = "flow-icon-cell";
+    const avatar = document.createElement("span");
+    const tone = dev.platform === "ios" ? "blue" : dev.platform === "windows_agent" ? "green" : dev.platform === "xcc_agent" ? "teal" : "violet";
+    avatar.className = "flow-avatar-circle flow-avatar-" + tone;
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.appendChild(createSvgIcon(dev.platform === "xcc_agent" ? "M3 4H13V7H3V4ZM3 9H13V12H3V9Z" : dev.platform === "ios" ? "M5 2.5H11V13.5H5V2.5ZM7.5 11.5H8.5" : "M2.5 3.5H13.5V10.5H2.5V3.5ZM6 13H10"));
+    const nameWrap = document.createElement("div");
     const primary = document.createElement("div");
     primary.className = "flow-row-primary";
     primary.textContent = dev.name;
     const sub = document.createElement("div");
     sub.className = "flow-row-sub tabular";
     sub.textContent = "ID: " + dev.id.slice(0, 8);
-    tdName.append(primary, sub);
+    nameWrap.append(primary, sub);
+    cell.append(avatar, nameWrap);
+    tdName.appendChild(cell);
 
     const tdPlat = document.createElement("td");
     const platChip = document.createElement("span");
@@ -490,6 +534,81 @@ function renderDevicesTable(devices) {
     tbody.appendChild(tr);
   }
 }
+
+function renderNotificationsTable(items) {
+  const tbody = document.getElementById("notifications-tbody");
+  const countLabel = document.getElementById("notifications-count-label");
+  const bell = document.getElementById("bell-badge");
+  if (!tbody) return;
+  tbody.replaceChildren();
+  const unread = items.filter((n) => !n.readAt).length;
+  if (countLabel) countLabel.textContent = items.length + " recent, " + unread + " unread";
+  if (bell) {
+    bell.textContent = String(unread);
+    bell.classList.toggle("hidden", unread === 0);
+  }
+
+  if (items.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = "No notifications recorded yet.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const n of items) {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-search", (n.title + " " + n.body + " " + n.category).toLowerCase());
+
+    const tdMain = document.createElement("td");
+    const title = document.createElement("div");
+    title.className = "flow-row-primary";
+    title.textContent = n.title;
+    const body = document.createElement("div");
+    body.className = "flow-row-sub";
+    body.textContent = n.body;
+    tdMain.append(title, body);
+
+    const tdCat = document.createElement("td");
+    const chip = document.createElement("span");
+    chip.className = "flow-chip";
+    chip.textContent = n.category.replace(/_/g, " ");
+    tdCat.appendChild(chip);
+
+    const tdPri = document.createElement("td");
+    tdPri.textContent = n.priority;
+
+    const tdTime = document.createElement("td");
+    tdTime.className = "tabular";
+    tdTime.textContent = new Date(n.createdAt).toLocaleString();
+
+    const tdState = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = n.readAt ? "flow-status-muted" : "flow-status-active";
+    pill.textContent = n.readAt ? "Read" : "Unread";
+    tdState.appendChild(pill);
+
+    tr.append(tdMain, tdCat, tdPri, tdTime, tdState);
+    tbody.appendChild(tr);
+  }
+  applyRowFilter();
+}
+
+function applyRowFilter() {
+  const input = document.getElementById("row-filter");
+  const q = input ? input.value.trim().toLowerCase() : "";
+  for (const id of ["devices-tbody", "notifications-tbody"]) {
+    const body = document.getElementById(id);
+    if (!body) continue;
+    for (const row of body.querySelectorAll("tr[data-search]")) {
+      row.classList.toggle("hidden", q !== "" && !row.getAttribute("data-search").includes(q));
+    }
+  }
+}
+
+document.getElementById("row-filter")?.addEventListener("input", applyRowFilter);
 
 function formatDuration(sec) {
   const d = Math.floor(sec / 86400);
@@ -641,11 +760,14 @@ async function renderAuthenticatedSession(session) {
 
   const headers = { Authorization: "Bearer " + session.accessToken };
   try {
-    const [sessionsData, devicesData, pcData, xccData] = await Promise.all([
+    document.getElementById("topbar-search-wrap")?.classList.remove("hidden");
+    document.getElementById("bell-link")?.classList.remove("hidden");
+    const [sessionsData, devicesData, pcData, xccData, notifData] = await Promise.all([
       fetchJson("/api/v1/security/sessions", { headers }),
       fetchJson("/api/v1/security/devices", { headers }),
       fetchJson("/api/v1/pc/status", { headers }),
-      fetchJson("/api/v1/xcc/nodes", { headers })
+      fetchJson("/api/v1/xcc/nodes", { headers }),
+      fetchJson("/api/v1/notifications?limit=25", { headers })
     ]);
 
     const statSessions = document.getElementById("stat-sessions");
@@ -660,7 +782,9 @@ async function renderAuthenticatedSession(session) {
     }
 
     renderDevicesTable(devicesData.devices || []);
+    renderNotificationsTable(notifData.notifications || []);
     renderXccNodes(xccData.nodes || []);
+    applyRowFilter();
   } catch (err) {
     if (err && err.status === 401) {
       clearSession();
@@ -823,6 +947,8 @@ document.getElementById("signout-btn")?.addEventListener("click", async () => {
   clearSession();
   const avatar = document.getElementById("user-avatar");
   if (avatar) avatar.textContent = "NX";
+  document.getElementById("topbar-search-wrap")?.classList.add("hidden");
+  document.getElementById("bell-link")?.classList.add("hidden");
   sessionPanel?.classList.add("hidden");
   authCard?.classList.remove("hidden");
   switchTab("signin");

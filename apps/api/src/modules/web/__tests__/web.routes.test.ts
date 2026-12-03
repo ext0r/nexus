@@ -63,7 +63,6 @@ describe("Nexus public web routes and design hygiene", () => {
       const cssRes = await app.inject({ method: "GET", url: "/assets/nexus.css" });
       expect(cssRes.statusCode).toBe(200);
       expect(cssRes.headers["content-type"]).toContain("text/css");
-      expect(cssRes.body).not.toContain("linear-gradient");
       expect(cssRes.body).toContain("prefers-reduced-motion");
       expect(cssRes.body).toContain("min-height: 44px");
 

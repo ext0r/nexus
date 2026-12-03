@@ -12,6 +12,7 @@ export function renderLandingPage(): string {
 <body class="landing-body">
   <a class="skip-link" href="#main">Skip to main content</a>
 
+  <div class="landing-frame">
   <header class="landing-header">
     <div class="landing-brand-group">
       <a class="landing-wordmark" href="/">Nexus</a>
@@ -21,14 +22,17 @@ export function renderLandingPage(): string {
         <a class="pill-nav-link" href="/login">Console</a>
       </nav>
     </div>
-    <a class="pill-action-link" href="/login">Sign in</a>
+    <a class="pill-action-link" href="/login">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.5" r="2.6" stroke="currentColor" stroke-width="1.4"/><path d="M2.8 13.5C3.4 11 5.4 9.8 8 9.8S12.6 11 13.2 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      Sign in
+    </a>
   </header>
 
   <main id="main" class="landing-main">
     <p class="landing-caption">Nexus Control Plane</p>
     <h1 class="landing-hero-title">
       Personal command center
-      <span class="landing-hero-emphasis">Built for XTor and XCC</span>
+      <span class="landing-hero-emphasis">Built for <strong>XTor and XCC</strong></span>
     </h1>
 
     <section class="command-launcher" aria-live="polite" aria-label="Live service summary and workspace entry">
@@ -41,8 +45,8 @@ export function renderLandingPage(): string {
       </div>
       <div class="launcher-footer-row">
         <div class="launcher-chips">
-          <a class="launcher-chip" href="/status">System Status</a>
-          <a class="launcher-chip" href="/api/v1/openapi.json">OpenAPI Spec</a>
+          <a class="launcher-chip" href="/status"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 8.5H4.8L6.6 4.5L9.4 11.5L11.2 8.5H14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>&nbsp;System Status</a>
+          <a class="launcher-chip" href="/api/v1/openapi.json"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 4L2 8L5 12M11 4L14 8L11 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>&nbsp;OpenAPI Spec</a>
         </div>
         <a class="launcher-go-btn" href="/login" aria-label="Open Nexus Console">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -92,10 +96,12 @@ export function renderLandingPage(): string {
   </main>
 
   <footer class="landing-footer">
+    <span>Nexus on XCC</span>
     <a href="/status">Public Status</a>
     <a href="/login">Account Login</a>
     <a href="/api/v1/health">Health JSON</a>
   </footer>
+  </div>
 
   <script type="module" src="/assets/landing.js"></script>
 </body>
@@ -142,11 +148,12 @@ export function renderStatusPage(): string {
 
       <section id="overall-banner" class="fleet-hero-card" aria-live="polite">
         <div>
-          <p class="fleet-eyebrow">Nexus Service Status</p>
-          <h1 id="overall-label" class="fleet-h1">Checking verified health for every service...</h1>
-          <p id="overall-timestamp" class="fleet-subtitle">
-            Review Nexus API, database, Redis, background workers, and module telemetry. Auto-refreshes every 30 seconds.
+          <p class="fleet-eyebrow">NEXUS DASHBOARD</p>
+          <h1 class="fleet-h1">Quick health view for every service</h1>
+          <p class="fleet-subtitle">
+            Review API, database, Redis, workers, email, packages, PC, and XCC health at a glance. Live cards refresh every 30 seconds.
           </p>
+          <p class="fleet-meta"><span id="overall-label">Checking verified health...</span><span id="overall-timestamp"></span></p>
         </div>
         <span id="overall-pill" class="fleet-state-badge">Checking</span>
       </section>
@@ -219,7 +226,7 @@ export function renderLoginPage(): string {
   <meta name="theme-color" content="#050608">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
-<body>
+<body class="console-body">
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <div class="console-layout">
@@ -272,11 +279,24 @@ export function renderLoginPage(): string {
 
     <div class="console-main-wrap">
       <header class="console-topbar">
-        <div id="topbar-status" class="topbar-status-pill state-not_monitored">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="topbar-status-text">Checking system health...</span>
+        <div class="topbar-left">
+          <div id="topbar-status" class="topbar-status-pill state-not_monitored">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="topbar-status-text">Checking system health...</span>
+          </div>
+          <label id="topbar-search-wrap" class="topbar-search hidden">
+            <span class="sr-only">Filter devices and notifications</span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <input id="row-filter" type="search" placeholder="Search devices, notifications..." autocomplete="off">
+          </label>
         </div>
-        <span id="user-avatar" class="topbar-avatar" aria-label="Account initials">NX</span>
+        <div class="topbar-right">
+          <a id="bell-link" class="topbar-bell hidden" href="#notifications-title" aria-label="Jump to notifications">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 11V7.5A4 4 0 0 1 12 7.5V11L13 12.5H3L4 11Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.5 14H9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span id="bell-badge" class="bell-badge hidden">0</span>
+          </a>
+          <span id="user-avatar" class="topbar-avatar" aria-label="Account initials">NX</span>
+        </div>
       </header>
 
       <main id="main" class="console-main">
@@ -365,24 +385,24 @@ export function renderLoginPage(): string {
 
           <section class="flow-kpi-grid" aria-label="Account summary metrics">
             <article class="flow-kpi-card">
-              <span class="flow-circle-icon flow-circle-emerald" aria-hidden="true">S</span>
+              <span class="flow-circle-icon flow-circle-emerald" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 12L12 4M6 4H12V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               <div>
                 <div class="flow-kpi-label">Active Sessions</div>
-                <div id="stat-sessions" class="flow-kpi-value tabular">-</div>
+                <div id="stat-sessions" class="flow-kpi-value kpi-green tabular">-</div>
               </div>
             </article>
             <article class="flow-kpi-card">
-              <span class="flow-circle-icon flow-circle-blue" aria-hidden="true">D</span>
+              <span class="flow-circle-icon flow-circle-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="4" y="2.5" width="8" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7 11.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
               <div>
                 <div class="flow-kpi-label">Registered Devices</div>
-                <div id="stat-devices" class="flow-kpi-value tabular">-</div>
+                <div id="stat-devices" class="flow-kpi-value kpi-blue tabular">-</div>
               </div>
             </article>
             <article class="flow-kpi-card">
-              <span class="flow-circle-icon flow-circle-violet" aria-hidden="true">N</span>
+              <span class="flow-circle-icon flow-circle-violet" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="4" rx="1.2" stroke="currentColor" stroke-width="1.5"/><rect x="2.5" y="9" width="11" height="4" rx="1.2" stroke="currentColor" stroke-width="1.5"/></svg></span>
               <div>
                 <div class="flow-kpi-label">Monitored Nodes</div>
-                <div id="stat-nodes" class="flow-kpi-value tabular">-</div>
+                <div id="stat-nodes" class="flow-kpi-value kpi-violet tabular">-</div>
               </div>
             </article>
           </section>
@@ -405,6 +425,29 @@ export function renderLoginPage(): string {
                 </thead>
                 <tbody id="devices-tbody">
                   <tr><td colspan="5">Loading devices...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="notifications" class="flow-table-card" aria-labelledby="notifications-title">
+            <div class="flow-table-header">
+              <h2 id="notifications-title" class="flow-table-title">Recent Notifications</h2>
+              <span id="notifications-count-label" class="field-help tabular"></span>
+            </div>
+            <div class="table-scroll">
+              <table class="flow-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Alert</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Priority</th>
+                    <th scope="col">Time</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="notifications-tbody">
+                  <tr><td colspan="5">Loading notifications...</td></tr>
                 </tbody>
               </table>
             </div>
