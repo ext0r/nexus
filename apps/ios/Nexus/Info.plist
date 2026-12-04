@@ -26,6 +26,14 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>xyz.xtor.nexus.refresh</string>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock Nexus with Face ID to protect your accounts and telemetry.</string>
 	<key>UIApplicationSceneManifest</key>

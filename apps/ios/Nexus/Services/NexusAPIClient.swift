@@ -42,7 +42,7 @@ actor NexusAPIClient {
         self.refreshToken = refreshToken
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForResource = 150 // the assistant can think for a while; other calls keep a 15 s request timeout
         self.session = URLSession(configuration: config)
     }
 
@@ -139,6 +139,12 @@ actor NexusAPIClient {
     }
 
     /// Gmail or Outlook: the server returns the provider's sign-in page; after consent it lands on the web console.
+    /// The Nexus assistant: it can read mail, packages, PC and servers and take small actions (see the server's tool list).
+    func chat(_ turns: [ChatTurn]) async throws -> AssistantReply {
+        struct Body: Encodable { let messages: [ChatTurn] }
+        return try await request(path: "/api/v1/ai/chat", method: "POST", body: Body(messages: turns), authenticated: true, timeout: 120)
+    }
+
     func startMailOAuth(provider: String) async throws -> URL {
         struct Empty: Encodable {}
         struct Resp: Decodable { let authorizationUrl: String }
@@ -320,13 +326,14 @@ actor NexusAPIClient {
         path: String,
         method: String,
         body: Body?,
-        authenticated: Bool
+        authenticated: Bool,
+        timeout: TimeInterval = 15
     ) async throws -> Resp {
         guard let url = URL(string: "\(baseURL)\(path)") else {
             throw NexusAPIError.invalidURL
         }
         let bodyData = try body.map { try JSONEncoder().encode($0) }
-        return try await executeURLRequest(url: url, method: method, bodyData: bodyData, authenticated: authenticated)
+        return try await executeURLRequest(url: url, method: method, bodyData: bodyData, authenticated: authenticated, timeout: timeout)
     }
 
     private func executeURLRequest<Resp: Decodable>(
@@ -334,10 +341,12 @@ actor NexusAPIClient {
         method: String,
         bodyData: Data?,
         authenticated: Bool,
+        timeout: TimeInterval = 15,
         isRetry: Bool = false
     ) async throws -> Resp {
         var req = URLRequest(url: url)
         req.httpMethod = method
+        req.timeoutInterval = timeout
         if let bodyData {
             req.httpBody = bodyData
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -356,7 +365,7 @@ actor NexusAPIClient {
 
         if http.statusCode == 401 && authenticated && !isRetry {
             _ = try await refreshAccessTokenSingleFlight()
-            return try await executeURLRequest(url: url, method: method, bodyData: bodyData, authenticated: true, isRetry: true)
+            return try await executeURLRequest(url: url, method: method, bodyData: bodyData, authenticated: true, timeout: timeout, isRetry: true)
         }
 
         if http.statusCode < 200 || http.statusCode >= 300 {

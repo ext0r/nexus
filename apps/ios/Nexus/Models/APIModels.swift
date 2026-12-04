@@ -316,6 +316,22 @@ struct XccAnalyticsResponse: Codable, Sendable {
     let points: [XccAnalyticsBucket]
 }
 
+struct ChatTurn: Codable, Sendable, Hashable {
+    let role: String
+    let content: String
+}
+
+struct AssistantAction: Codable, Sendable, Hashable {
+    let tool: String
+    let summary: String
+}
+
+struct AssistantReply: Codable, Sendable {
+    let reply: String
+    let actions: [AssistantAction]
+    let model: String
+}
+
 struct NotificationItem: Codable, Identifiable, Sendable {
     let id: String
     let category: String

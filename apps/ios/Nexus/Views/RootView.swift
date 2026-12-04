@@ -83,6 +83,7 @@ struct BiometricLockView: View {
 struct MainTabView: View {
     @EnvironmentObject private var session: AppSessionStore
     @State private var selectedTab = 0
+    @State private var showingAssistant = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -120,5 +121,24 @@ struct MainTabView: View {
                 .tag(4)
         }
         .tint(NexusColors.pillActiveBg)
+        // the assistant floats above every tab: a glass button just over the tab bar
+        .overlay(alignment: .bottomTrailing) {
+            Button { showingAssistant = true } label: {
+                Label("Ask Nexus", systemImage: "bubble.left.and.text.bubble.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .nexusGlass(prominent: true)
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 16)
+            .padding(.bottom, 64)
+            .accessibilityLabel("Ask the Nexus assistant")
+        }
+        .sheet(isPresented: $showingAssistant) {
+            AssistantView()
+                .presentationDetents([.large])
+        }
     }
 }

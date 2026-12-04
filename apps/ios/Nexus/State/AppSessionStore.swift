@@ -1,5 +1,6 @@
 import Foundation
 import LocalAuthentication
+import SwiftUI
 import UIKit
 
 @MainActor
@@ -106,7 +107,57 @@ final class AppSessionStore: ObservableObject {
         isAuthenticated = true
         isBiometricLocked = false
         startRealtime()
+        await realtime.requestLocalNotificationPermission()
         await refreshAll()
+    }
+
+    // MARK: - App lifecycle: re-lock on leave, alerts while away
+
+    private static let lastAlertKey = "nexus_last_alert_at"
+    private var wasInBackground = false
+
+    func handleScenePhase(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            wasInBackground = true
+            if isAuthenticated && biometricLockEnabled {
+                isBiometricLocked = true
+            }
+            realtime.disconnect()
+            BackgroundRefresh.schedule()
+            Task { await self.markAlertsSeen() }
+        case .active:
+            guard wasInBackground else { return }
+            wasInBackground = false
+            if isAuthenticated && !isBiometricLocked {
+                startRealtime()
+                Task { await self.refreshAll() }
+            }
+        default:
+            break
+        }
+    }
+
+    /// Everything up to now has been seen in the app; background checks only alert on what comes after.
+    private func markAlertsSeen() async {
+        guard isAuthenticated, let items = try? await api.listNotifications(),
+              let newest = items.map(\.createdAt).max() else { return }
+        UserDefaults.standard.set(newest, forKey: Self.lastAlertKey)
+    }
+
+    /// Runs from iOS background refresh: posts a local notification for each alert created since the last check.
+    func checkForNewAlerts() async {
+        guard isAuthenticated, let items = try? await api.listNotifications() else { return }
+        let last = UserDefaults.standard.string(forKey: Self.lastAlertKey)
+        if let newest = items.map(\.createdAt).max() {
+            UserDefaults.standard.set(newest, forKey: Self.lastAlertKey)
+        }
+        guard let last else { return } // first run sets the baseline only
+        // server timestamps are ISO 8601 in UTC with the same shape, so string order is time order
+        let fresh = items.filter { $0.readAt == nil && $0.createdAt > last }.sorted { $0.createdAt < $1.createdAt }
+        for item in fresh.suffix(5) {
+            await realtime.postLocalNotification(title: item.title, body: item.body)
+        }
     }
 
     func signOut() async {

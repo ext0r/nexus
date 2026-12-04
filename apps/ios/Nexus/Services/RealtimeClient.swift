@@ -70,7 +70,7 @@ final class RealtimeClient: ObservableObject {
         socketTask = nil
     }
 
-    private func postLocalNotification(title: String, body: String) async {
+    func postLocalNotification(title: String, body: String) async {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
