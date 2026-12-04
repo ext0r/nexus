@@ -58,11 +58,11 @@ export function renderLandingPage(): string {
         <div class="lx-panel-head">
           <div>
             <h2 id="now-h">Right now</h2>
-            <p class="lx-note" id="now-note">Checking /api/v1/status/public</p>
+            <p class="lx-note" id="now-note" aria-live="polite">Checking /api/v1/status/public</p>
           </div>
           <span class="lx-chip is-off" id="now-chip">Checking</span>
         </div>
-        <ul class="lx-list" id="now-list" aria-live="polite">
+        <ul class="lx-list" id="now-list">
           <li class="lx-row is-loading"><span class="lx-state" aria-hidden="true"></span><span class="lx-name">Checking services</span><span class="lx-meta"></span></li>
           <li class="lx-row is-loading"><span class="lx-state" aria-hidden="true"></span><span class="lx-name">Checking services</span><span class="lx-meta"></span></li>
           <li class="lx-row is-loading"><span class="lx-state" aria-hidden="true"></span><span class="lx-name">Checking services</span><span class="lx-meta"></span></li>

@@ -242,12 +242,14 @@ button {
 .lx-loader-ring path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
+  opacity: 0;
   animation: lx-draw 700ms var(--lx-draw) 380ms forwards;
 }
 
 .lx-loader .lx-tile path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
+  opacity: 0;
   animation: lx-draw 420ms var(--lx-ease) 120ms forwards;
 }
 
@@ -279,7 +281,7 @@ button {
 @keyframes lx-leave { to { opacity: 0; visibility: hidden; } }
 @keyframes lx-reveal { to { visibility: visible; } }
 @keyframes lx-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-@keyframes lx-draw { to { stroke-dashoffset: 0; } }
+@keyframes lx-draw { from { opacity: var(--lx-o, 1); } to { stroke-dashoffset: 0; opacity: var(--lx-o, 1); } }
 @keyframes lx-focus { from { opacity: 0; filter: blur(10px); transform: translateY(0.12em); } }
 @keyframes lx-rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes lx-rise-far { from { opacity: 0; transform: translateY(48px); } }
@@ -515,6 +517,7 @@ button {
 }
 
 .lx-thin {
+  --lx-o: 0.8;
   stroke-width: 1.2;
   opacity: 0.8;
 }
@@ -726,6 +729,7 @@ button {
 .go .lx-doodle path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
+  opacity: 0;
   animation: lx-draw 1000ms var(--lx-draw) 800ms forwards;
 }
 .go .lx-doodle path { animation-duration: 700ms; animation-delay: 1500ms; }
@@ -737,7 +741,7 @@ button {
 .go .lx-panel { animation: lx-rise-far 1000ms var(--lx-ease) 900ms both; }
 .lx-row.lx-in { animation: lx-fade 240ms ease-out both; }
 
-.go .lx-close .lx-ring path { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.go .lx-close .lx-ring path { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
 .go .lx-close .lx-ringed.seen .lx-ring path { animation: lx-draw 1000ms var(--lx-draw) 150ms forwards; }
 
 .go .lx-steps::before { transform: scaleX(0); transition: transform 1400ms var(--lx-draw); }
@@ -763,6 +767,61 @@ button {
   .lx-meta { grid-column: 2; text-align: left; margin-top: -8px; }
 }
 
+/* ---- reference-led moments: a beam that lights the panel, a scan on each refresh ---- */
+.lx-hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 0;
+  width: min(560px, 70vw);
+  height: 72%;
+  transform: translateX(-50%);
+  transform-origin: top center;
+  clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(167, 139, 250, 0.1) 60%, rgba(167, 139, 250, 0) 100%);
+  pointer-events: none;
+}
+
+.go .lx-hero::before { animation: lx-beam 1300ms var(--lx-ease) 150ms both; }
+
+@keyframes lx-beam {
+  from { opacity: 0; transform: translateX(-50%) scaleY(0.15); }
+}
+
+.lx-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 35%;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(167, 139, 250, 0), var(--nx-accent-text), rgba(167, 139, 250, 0));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lx-panel.is-scanning::before { animation: lx-scan 1100ms var(--lx-draw) both; }
+
+@keyframes lx-scan {
+  0% { opacity: 0; transform: translateX(-100%); }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(290%); }
+}
+
+.lx-row {
+  transition: background-color var(--nx-motion-fast);
+}
+
+.lx-row:hover {
+  background: var(--lx-row-hover);
+}
+
+.lx-cipher {
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lx *,
   .lx *::before,
@@ -776,10 +835,13 @@ button {
   .go .lx-hero .lx-ring path,
   .go .lx-close .lx-ring path,
   .go .lx-doodle path,
-  .lx-loader path { stroke-dashoffset: 0; }
+  .lx-loader path,
+  .lx-loader .lx-tile path,
+  .lx-loader-ring path { stroke-dashoffset: 0; opacity: var(--lx-o, 1); }
   .lx-track span { width: 100%; opacity: 0.5; }
   .go .lx-steps::before { transition: none; transform: scaleX(1); }
   .go .lx-steps.seen li:nth-child(n) { transition-delay: 0ms; }
+  .lx-panel::before { display: none; }
 }
 
 /* ---- launcher chips (login console) ---- */

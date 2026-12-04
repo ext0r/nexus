@@ -9,7 +9,11 @@ function sleep(ms) {
 
 // Loader: wait for fonts and let the mark finish drawing, never longer than 3s.
 // The page entrance starts only after the loader has faded, so nothing plays behind it.
+var markPageStarted;
+var pageStarted = new Promise(function (resolve) { markPageStarted = resolve; });
+
 function startPage() {
+  markPageStarted();
   body.classList.remove("lx-loading", "lx-lifting");
   body.classList.add("go");
   if (main) main.removeAttribute("aria-busy");
@@ -63,7 +67,7 @@ function overallClass(overall) {
 function row(name, stateKey, uptime) {
   var state = STATES[stateKey] || STATES.not_monitored;
   var li = document.createElement("li");
-  li.className = "lx-row lx-in " + state[1];
+  li.className = "lx-row " + state[1];
   var dot = document.createElement("span");
   dot.className = "lx-state";
   dot.setAttribute("aria-hidden", "true");
@@ -71,14 +75,50 @@ function row(name, stateKey, uptime) {
   var label = document.createElement("span");
   label.className = "lx-name";
   label.textContent = name;
+  var value = typeof uptime === "number" ? state[0] + ", " + uptime.toFixed(2) + "% 24h" : state[0];
   var meta = document.createElement("span");
   meta.className = "lx-meta tabular";
-  meta.textContent = typeof uptime === "number" ? state[0] + ", " + uptime.toFixed(2) + "% 24h" : state[0];
+  var spoken = document.createElement("span");
+  spoken.className = "sr-only";
+  spoken.textContent = value;
+  var shown = document.createElement("span");
+  shown.className = "lx-cipher";
+  shown.setAttribute("aria-hidden", "true");
+  shown.textContent = value;
+  meta.append(spoken, shown);
   li.append(dot, label, meta);
   return li;
 }
 
+// Values resolve out of cipher glyphs, left to right, the first time real data lands.
+var GLYPHS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789%";
+function decode(el, delay) {
+  var target = el.textContent;
+  var duration = 520;
+  var start = performance.now() + delay;
+  function frame(now) {
+    var t = Math.min(1, Math.max(0, (now - start) / duration));
+    var settled = Math.floor(t * target.length);
+    var out = target.slice(0, settled);
+    for (var i = settled; i < target.length; i++) {
+      out += target[i] === " " || target[i] === "," ? target[i] : GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+    }
+    el.textContent = out;
+    if (t < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+function scan(panel) {
+  if (!panel || reduced) return;
+  panel.classList.remove("is-scanning");
+  void panel.offsetWidth;
+  panel.classList.add("is-scanning");
+}
+
+var firstLoad = true;
 async function loadStatus() {
+  var panel = document.getElementById("now");
   var list = document.getElementById("now-list");
   var chip = document.getElementById("now-chip");
   var note = document.getElementById("now-note");
@@ -88,6 +128,14 @@ async function loadStatus() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     var data = await res.json();
     var items = (data.components || []).map(function (c) { return row(c.name, c.status, c.uptime24hPct); });
+    if (firstLoad) {
+      // first data waits for the page entrance, then decodes as the panel settles into view
+      await pageStarted;
+      items.forEach(function (li, i) {
+        li.classList.add("lx-in");
+        if (!reduced) decode(li.querySelector(".lx-cipher"), 1100 + i * 45);
+      });
+    }
     list.replaceChildren.apply(list, items);
     chip.className = "lx-chip " + overallClass(data.overallStatus);
     chip.textContent = data.overallLabel;
@@ -98,9 +146,13 @@ async function loadStatus() {
     chip.textContent = "Unavailable";
     note.textContent = "Could not reach /api/v1/status/public. The status page has details.";
   }
+  firstLoad = false;
+  scan(panel);
 }
 
 void loadStatus();
+// Refresh every minute while the tab is visible; each refresh runs one scan along the panel.
+setInterval(function () { if (!document.hidden) void loadStatus(); }, 60000);
 `;
 
 export const STATUS_JS = `const STATE_LABELS = {
