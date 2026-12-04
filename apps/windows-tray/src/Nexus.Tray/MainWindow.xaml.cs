@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -215,6 +216,11 @@ public partial class MainWindow : Window
 
     // ---------- dashboard ----------
 
+    private IReadOnlyList<EmailAccountSummary> _accounts = [];
+    private IReadOnlyList<PcHostSummary> _hosts = [];
+    private PcLiveSnapshot? _live;
+    private IReadOnlyList<XccNodeSummary> _servers = [];
+
     private async Task EnterDashboardAsync(string displayName)
     {
         _displayName = displayName;
@@ -226,6 +232,13 @@ public partial class MainWindow : Window
         await RefreshNowAsync();
     }
 
+    /// <summary>Optional sections (no PC agent yet, no servers) must not take the whole refresh down.</summary>
+    private static async Task<T?> Optional<T>(Task<T> task) where T : class
+    {
+        try { return await task; }
+        catch (NexusApiException ex) when (ex.Status is 403 or 404) { return null; }
+    }
+
     public async Task RefreshNowAsync()
     {
         if (_api is null || _refreshing) return;
@@ -234,8 +247,15 @@ public partial class MainWindow : Window
         {
             var packagesTask = _api.GetPackagesAsync();
             var threadsTask = _api.GetThreadsAsync();
+            var accountsTask = Optional(_api.GetMailAccountsAsync());
+            var hostsTask = Optional(_api.GetPcStatusAsync());
+            var serversTask = Optional(_api.GetServersAsync());
             _packages = (await packagesTask).Packages;
             _threads = (await threadsTask).Threads;
+            _accounts = (await accountsTask)?.Accounts ?? [];
+            _hosts = (await hostsTask)?.Hosts ?? [];
+            _servers = (await serversTask)?.Nodes ?? [];
+            _live = _hosts.Count > 0 ? await Optional(_api.GetPcLiveAsync(_hosts[0].Id)) : null;
 
             foreach (var p in Tracking.PackageChanges(_lastPackageStatus, _packages))
                 Notify?.Invoke(Tracking.PackageTitle(p), Tracking.PackageState(p.Status).Label);
@@ -247,7 +267,7 @@ public partial class MainWindow : Window
             _lastUnread = _threads.Where(t => t.UnreadCount > 0).Select(t => t.Id).ToHashSet();
 
             CheckedLine.Text = "Checked " + DateTime.Now.ToString("t", CultureInfo.CurrentCulture);
-            RenderRows();
+            RenderView();
             Motion.Scan(ScanStreak, Panel.ActualWidth);
         }
         catch (NexusApiException ex) when (ex.Status == 401)
@@ -266,44 +286,332 @@ public partial class MainWindow : Window
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshNowAsync();
 
-    private void Tab_Checked(object sender, RoutedEventArgs e)
+    private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (Rows is null) return; // fires during InitializeComponent
-        RenderRows();
+        RenderView();
         Motion.SlideIn(Rows);
     }
 
-    private void RenderRows()
+    private void RenderView()
     {
         Rows.Children.Clear();
         var unread = _threads.Count(t => t.UnreadCount > 0);
-        InboxTabText.Text = unread > 0 ? $"Inbox  {unread}" : "Inbox";
+        InboxNavText.Text = unread > 0 ? $"Inbox  {unread}" : "Inbox";
 
-        if (PackagesTab.IsChecked == true)
+        if (NavInbox.IsChecked == true) RenderInbox(unread);
+        else if (NavPackages.IsChecked == true) RenderPackages();
+        else if (NavPc.IsChecked == true) RenderPc();
+        else if (NavServers.IsChecked == true) RenderServers();
+        else RenderOverview(unread);
+    }
+
+    // Overview answers one question: does anything need me right now?
+    private void RenderOverview(int unread)
+    {
+        SetHeader("Right now", "What changed across mail, packages, this PC and your servers.");
+        var moving = _packages.Where(p => p.Status is "out_for_delivery" or "exception").ToList();
+        var troubled = _servers.Where(s => s.Status != "online").ToList();
+        var pc = _hosts.FirstOrDefault();
+
+        var list = Card();
+        if (unread == 0 && moving.Count == 0 && troubled.Count == 0 && pc?.Status != "offline")
+            list.Children.Add(EmptyRow("Nothing needs you. Mail is read, no package is out for delivery and every machine is online."));
+        if (unread > 0)
+            list.Children.Add(Row(Tone.Active, unread == 1 ? "1 unread thread" : $"{unread} unread threads",
+                _threads.First(t => t.UnreadCount > 0).Subject, null, () => NavInbox.IsChecked = true));
+        foreach (var p in moving)
         {
-            if (_packages.Count == 0) Rows.Children.Add(EmptyRow("No packages yet. Add tracking numbers from the web console."));
-            foreach (var p in _packages)
+            var (label, tone) = Tracking.PackageState(p.Status);
+            list.Children.Add(Row(tone, Tracking.PackageTitle(p), label, p.TrackingUrl));
+        }
+        foreach (var s in troubled)
+            list.Children.Add(Row(ServerTone(s.Status), s.Name, Cap(s.Status) + LastSeen(s.LastHeartbeatAt), null, () => NavServers.IsChecked = true));
+        if (pc?.Status == "offline")
+            list.Children.Add(Row(Tone.Off, pc.Hostname, "Offline" + LastSeen(pc.LastHeartbeatAt), null, () => NavPc.IsChecked = true));
+        Rows.Children.Add((UIElement)list.Parent);
+
+        Rows.Children.Add(Section("At a glance"));
+        var glance = Card();
+        glance.Children.Add(Row(Tone.Off, "Mail", $"{_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")} connected, {unread} unread", null, () => NavInbox.IsChecked = true));
+        glance.Children.Add(Row(Tone.Off, "Packages", $"{_packages.Count} tracked, {_packages.Count(p => p.Status == "delivered")} delivered", null, () => NavPackages.IsChecked = true));
+        glance.Children.Add(Row(pc is null ? Tone.Off : pc.Status == "online" ? Tone.Ok : Tone.Off, "This PC",
+            pc is null ? "No agent paired" : pc.LatestMetric is { } m ? $"CPU {m.CpuPct:0}%, RAM {Pct(m.RamUsedMb, m.RamTotalMb):0}%" : Cap(pc.Status), null, () => NavPc.IsChecked = true));
+        glance.Children.Add(Row(troubled.Count == 0 && _servers.Count > 0 ? Tone.Ok : _servers.Count == 0 ? Tone.Off : Tone.Warn, "Servers",
+            $"{_servers.Count(s => s.Status == "online")} of {_servers.Count} online", null, () => NavServers.IsChecked = true));
+        Rows.Children.Add((UIElement)glance.Parent);
+    }
+
+    private void RenderInbox(int unread)
+    {
+        SetHeader("Inbox", unread > 0 ? $"{unread} unread across every connected account." : "Every connected account, in one list.");
+
+        var connect = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+        connect.Children.Add(Glass("Connect Gmail", async b => await ConnectMailAsync(b, "gmail"), primary: true));
+        connect.Children.Add(Glass("Connect Outlook", async b => await ConnectMailAsync(b, "outlook")));
+        Rows.Children.Add(connect);
+
+        if (_accounts.Count > 0)
+        {
+            var accounts = Card();
+            foreach (var a in _accounts)
             {
-                var (label, tone) = Tracking.PackageState(p.Status);
-                var eta = p.EstimatedDeliveryAt is not null && DateTime.TryParse(p.EstimatedDeliveryAt, out var when)
-                    ? ", due " + when.ToLocalTime().ToString("ddd d MMM", CultureInfo.CurrentCulture) : "";
-                Rows.Children.Add(Row(tone, Tracking.PackageTitle(p), label + eta, p.TrackingUrl));
+                var tone = a.Status switch { "active" => Tone.Ok, "syncing" => Tone.Active, "needs_reauth" => Tone.Warn, _ => Tone.Bad };
+                var meta = $"{Cap(a.Provider)}, {AccountState(a.Status)}" + (a.LastError is { Length: > 0 } err && tone != Tone.Ok ? $": {err}" : "");
+                accounts.Children.Add(Row(tone, a.EmailAddress, meta, null,
+                    action: ("Sync now", async b => { await _api!.SyncMailAccountAsync(a.Id); b.Content = "Syncing"; })));
+            }
+            Rows.Children.Add((UIElement)accounts.Parent);
+        }
+
+        var threads = Card();
+        if (_threads.Count == 0)
+            threads.Children.Add(EmptyRow(_accounts.Count == 0
+                ? "No mail yet. Connect Gmail or Outlook above; you can add as many accounts as you like."
+                : "No threads yet. The first sync can take a minute."));
+        foreach (var t in _threads)
+        {
+            var from = t.Participants.Count > 0 ? t.Participants[0] : "";
+            threads.Children.Add(Row(t.UnreadCount > 0 ? Tone.Active : Tone.Off, t.Subject, from + "  ·  " + t.Snippet, null, bold: t.UnreadCount > 0));
+        }
+        Rows.Children.Add((UIElement)threads.Parent);
+    }
+
+    private async Task ConnectMailAsync(Button button, string provider)
+    {
+        try
+        {
+            button.IsEnabled = false;
+            var start = await _api!.StartMailOAuthAsync(provider);
+            if (Uri.TryCreate(start.AuthorizationUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps)
+            {
+                Process.Start(new ProcessStartInfo(url.ToString()) { UseShellExecute = true });
+                CheckedLine.Text = "Finish signing in in your browser, then press Refresh.";
             }
         }
-        else
+        catch (NexusApiException ex)
         {
-            if (_threads.Count == 0) Rows.Children.Add(EmptyRow("No mail yet. Connect an inbox from the web console."));
-            foreach (var t in _threads)
-            {
-                var from = t.Participants.Count > 0 ? t.Participants[0] : "";
-                Rows.Children.Add(Row(t.UnreadCount > 0 ? Tone.Active : Tone.Off, t.Subject, from, null, bold: t.UnreadCount > 0));
-            }
+            CheckedLine.Text = ex.Message; // e.g. OAuth keys not set on the server yet
+        }
+        finally
+        {
+            button.IsEnabled = true;
         }
     }
 
-    private UIElement Row(Tone tone, string title, string meta, string? link, bool bold = false)
+    private void RenderPackages()
     {
-        var dot = new Ellipse { Width = 12, Height = 12, Margin = new Thickness(0, 4, 14, 0), VerticalAlignment = VerticalAlignment.Top };
+        SetHeader("Packages", "Found in your mail automatically, or added here by tracking number.");
+
+        var add = new DockPanel { Margin = new Thickness(0, 0, 0, 14), LastChildFill = true };
+        var number = new TextBox { Width = 260, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Tracking number" };
+        var label = new TextBox { Width = 200, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Label (optional)" };
+        add.Children.Add(Field("Tracking number", number));
+        add.Children.Add(Field("Label, optional", label));
+        var addButton = Glass("Add package", async b =>
+        {
+            if (number.Text.Trim().Length < 6) { CheckedLine.Text = "Tracking numbers are at least 6 characters."; return; }
+            try
+            {
+                await _api!.AddPackageAsync(number.Text.Trim(), label.Text);
+                number.Clear(); label.Clear();
+                await RefreshNowAsync();
+            }
+            catch (NexusApiException ex) { CheckedLine.Text = ex.Message; }
+        }, primary: true);
+        addButton.VerticalAlignment = VerticalAlignment.Bottom;
+        addButton.HorizontalAlignment = HorizontalAlignment.Left;
+        add.Children.Add(addButton);
+        Rows.Children.Add(add);
+
+        var list = Card();
+        if (_packages.Count == 0) list.Children.Add(EmptyRow("No packages yet. Shipping emails add them on their own, or add a tracking number above."));
+        foreach (var p in _packages)
+        {
+            var (state, tone) = Tracking.PackageState(p.Status);
+            var eta = p.EstimatedDeliveryAt is not null && DateTime.TryParse(p.EstimatedDeliveryAt, out var when)
+                ? ", due " + when.ToLocalTime().ToString("ddd d MMM", CultureInfo.CurrentCulture) : "";
+            list.Children.Add(Row(tone, Tracking.PackageTitle(p), $"{p.CarrierName}, {state}{eta}", p.TrackingUrl));
+        }
+        Rows.Children.Add((UIElement)list.Parent);
+    }
+
+    private void RenderPc()
+    {
+        var host = _hosts.FirstOrDefault();
+        if (host is null)
+        {
+            SetHeader("This PC", "Live load, temperatures and the busiest processes.");
+            var empty = Card();
+            empty.Children.Add(EmptyRow("No PC agent is paired yet. Install Nexus Agent with a pairing code from the web console (PC, then Pair this PC)."));
+            Rows.Children.Add((UIElement)empty.Parent);
+            return;
+        }
+
+        SetHeader(host.Hostname, $"{host.OsVersion}. {Cap(host.Status)}{LastSeen(host.LastHeartbeatAt)}.");
+        if (host.LatestMetric is { } m)
+        {
+            var meters = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 4) };
+            meters.Children.Add(Meter("CPU", m.CpuPct, m.CpuTempC is { } ct ? $"{m.CpuPct:0}%  ·  {ct:0}°C" : $"{m.CpuPct:0}%", host.CpuModel));
+            meters.Children.Add(Meter("Memory", Pct(m.RamUsedMb, m.RamTotalMb), $"{m.RamUsedMb / 1024:0.0} of {m.RamTotalMb / 1024:0} GB", ""));
+            meters.Children.Add(Meter("GPU", m.GpuPct ?? 0, m.GpuPct is null ? "No reading" : $"{m.GpuPct:0}%" + (m.GpuTempC is { } gt ? $"  ·  {gt:0}°C" : ""), host.GpuModel));
+            meters.Children.Add(Meter("Disk", m.DiskUsedPct, $"{m.DiskUsedPct:0}% used", $"Up {Kbps(m.NetUpKbps)}, down {Kbps(m.NetDownKbps)}"));
+            Rows.Children.Add(meters);
+        }
+
+        if (_live is { Processes.Count: > 0 })
+        {
+            Rows.Children.Add(Section("Busiest processes"));
+            var procs = Card();
+            foreach (var p in _live.Processes.OrderByDescending(p => p.CpuPct).Take(10))
+                procs.Children.Add(Row(Tone.Off, p.ProcessName, $"CPU {p.CpuPct:0.0}%, {p.RamMb:0} MB" + (p.GpuPct is > 0 ? $", GPU {p.GpuPct:0}%" : ""), null));
+            Rows.Children.Add((UIElement)procs.Parent);
+        }
+        if (_live is { DisksHealth.Count: > 0 })
+        {
+            Rows.Children.Add(Section("Drives"));
+            var disks = Card();
+            foreach (var d in _live.DisksHealth)
+            {
+                var ok = d.HealthStatus.Equals("healthy", StringComparison.OrdinalIgnoreCase) || d.HealthStatus.Equals("ok", StringComparison.OrdinalIgnoreCase);
+                disks.Children.Add(Row(ok ? Tone.Ok : Tone.Warn, $"{d.Mount}  {d.Name}", $"{d.UsedGb:0} of {d.TotalGb:0} GB, {d.HealthStatus}" + (d.TemperatureC is { } t ? $", {t:0}°C" : ""), null));
+            }
+            Rows.Children.Add((UIElement)disks.Parent);
+        }
+    }
+
+    private void RenderServers()
+    {
+        SetHeader("Servers", "Every machine running the Nexus server agent.");
+        if (_servers.Count == 0)
+        {
+            var empty = Card();
+            empty.Children.Add(EmptyRow("No servers yet. Install the XCC agent on a Linux machine with a pairing code from the web console."));
+            Rows.Children.Add((UIElement)empty.Parent);
+            return;
+        }
+        foreach (var s in _servers)
+        {
+            var card = Card();
+            card.Children.Add(Row(ServerTone(s.Status), s.Name, $"{s.Hostname}, {Cap(s.Status)}{LastSeen(s.LastHeartbeatAt)}", null, bold: true));
+            if (s.LatestMetric is { } m)
+            {
+                var meters = new UniformGrid { Columns = 3, Margin = new Thickness(12, 0, 12, 8) };
+                meters.Children.Add(Meter("CPU", m.CpuPct, $"{m.CpuPct:0}%  ·  load {m.Load1m:0.00}", $"{s.CpuCores} cores", compact: true));
+                meters.Children.Add(Meter("Memory", Pct(m.RamUsedMb, m.RamTotalMb), $"{m.RamUsedMb / 1024:0.0} of {m.RamTotalMb / 1024:0.0} GB", "", compact: true));
+                meters.Children.Add(Meter("Disk", Pct(m.DiskUsedGb, m.DiskTotalGb), $"{m.DiskUsedGb:0} of {m.DiskTotalGb:0} GB", "", compact: true));
+                card.Children.Add(meters);
+            }
+            var down = s.Services.Where(x => x.ActiveState != "active").ToList();
+            foreach (var svc in down)
+                card.Children.Add(Row(Tone.Bad, svc.UnitName, $"{svc.ActiveState} ({svc.SubState})", null));
+            if (s.Services.Count > 0 && down.Count == 0)
+                card.Children.Add(Row(Tone.Ok, $"{s.Services.Count} watched services", "All running", null));
+            Rows.Children.Add((UIElement)card.Parent);
+        }
+    }
+
+    // ---------- building blocks ----------
+
+    private void SetHeader(string title, string sub)
+    {
+        ViewTitle.Text = title;
+        ViewSub.Text = sub;
+    }
+
+    private static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..].Replace('_', ' ');
+    private static double Pct(double used, double total) => total <= 0 ? 0 : Math.Clamp(used / total * 100, 0, 100);
+    private static string Kbps(double k) => k >= 1024 ? $"{k / 1024:0.0} MB/s" : $"{k:0} KB/s";
+    private static Tone ServerTone(string status) => status switch { "online" => Tone.Ok, "degraded" => Tone.Warn, "critical" => Tone.Bad, _ => Tone.Off };
+
+    private static string AccountState(string status) => status switch
+    {
+        "active" => "synced",
+        "syncing" => "syncing",
+        "needs_reauth" => "sign in again",
+        _ => "sync failed"
+    };
+
+    private static string LastSeen(string? iso)
+    {
+        if (iso is null || !DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)) return "";
+        var ago = DateTime.UtcNow - at;
+        return ago.TotalMinutes < 1 ? ", seen just now"
+            : ago.TotalHours < 1 ? $", seen {ago.TotalMinutes:0} min ago"
+            : ago.TotalDays < 1 ? $", seen {ago.TotalHours:0} h ago"
+            : $", seen {ago.TotalDays:0} d ago";
+    }
+
+    /// <summary>A surface card; callers add rows to the returned panel and add <c>panel.Parent</c> to the view.</summary>
+    private StackPanel Card()
+    {
+        var panel = new StackPanel();
+        _ = new Border
+        {
+            Child = panel,
+            Background = (Brush)FindResource("Surface"),
+            BorderBrush = (Brush)FindResource("Border"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Margin = new Thickness(0, 0, 0, 14),
+            ClipToBounds = true
+        };
+        return panel;
+    }
+
+    private UIElement Section(string text) => new TextBlock
+    {
+        Text = text,
+        FontSize = 13,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = (Brush)FindResource("Text2"),
+        Margin = new Thickness(2, 8, 0, 8)
+    };
+
+    private UIElement Field(string caption, TextBox box)
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 0) };
+        stack.Children.Add(new TextBlock { Text = caption, Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 0, 0, 6) });
+        stack.Children.Add(box);
+        return stack;
+    }
+
+    private Button Glass(string text, Func<Button, Task> onClick, bool primary = false)
+    {
+        var b = new Button { Content = text, Style = (Style)FindResource(primary ? "PillButton" : "GlassButton"), Margin = new Thickness(0, 0, 8, 0) };
+        b.Click += async (_, _) => await onClick(b);
+        return b;
+    }
+
+    private UIElement Meter(string name, double pct, string value, string detail, bool compact = false)
+    {
+        var fill = new Border { Background = (Brush)FindResource("Ribbon"), CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
+        var track = new Border { Background = (Brush)FindResource("Track"), CornerRadius = new CornerRadius(3), Height = 6, Margin = new Thickness(0, 10, 0, 8), Child = fill };
+        track.SizeChanged += (_, e) => fill.Width = e.NewSize.Width * Math.Clamp(pct, 0, 100) / 100;
+
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = name, FontSize = 12, Foreground = (Brush)FindResource("Text2") });
+        stack.Children.Add(new TextBlock { Text = value, FontSize = compact ? 15 : 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) });
+        stack.Children.Add(track);
+        if (detail.Length > 0)
+            stack.Children.Add(new TextBlock { Text = detail, FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis });
+        if (compact) return new Border { Child = stack, Margin = new Thickness(4, 4, 12, 4) };
+        return new Border
+        {
+            Child = stack,
+            Background = (Brush)FindResource("Surface"),
+            BorderBrush = (Brush)FindResource("Border"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(18, 16, 18, 14),
+            Margin = new Thickness(0, 0, 12, 12)
+        };
+    }
+
+    private UIElement Row(Tone tone, string title, string meta, string? link, Action? open = null, bool bold = false,
+        (string Label, Func<Button, Task> Run)? action = null)
+    {
+        var dot = new Ellipse { Width = 10, Height = 10, Margin = new Thickness(0, 5, 14, 0), VerticalAlignment = VerticalAlignment.Top };
         var brush = tone switch
         {
             Tone.Ok => (Brush)FindResource("Healthy"),
@@ -321,18 +629,31 @@ public partial class MainWindow : Window
 
         var line = new DockPanel();
         line.Children.Add(dot);
+        if (action is { } a)
+        {
+            var b = Glass(a.Label, a.Run);
+            b.Height = 32;
+            b.Margin = new Thickness(12, 0, 0, 0);
+            DockPanel.SetDock(b, Dock.Right);
+            line.Children.Add(b);
+        }
         line.Children.Add(text);
         var row = new Border
         {
             Child = line,
             Padding = new Thickness(16, 12, 16, 12),
             BorderBrush = (Brush)FindResource("RowLine"),
-            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderThickness = new Thickness(0, 0, 0, 1),
             Background = Brushes.Transparent
         };
         row.MouseEnter += (_, _) => row.Background = (Brush)FindResource("RowHover");
         row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-        if (link is not null && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+        if (open is not null)
+        {
+            row.Cursor = System.Windows.Input.Cursors.Hand;
+            row.MouseLeftButtonUp += (_, _) => open();
+        }
+        else if (link is not null && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
         {
             row.Cursor = System.Windows.Input.Cursors.Hand;
             row.ToolTip = "Open carrier tracking";

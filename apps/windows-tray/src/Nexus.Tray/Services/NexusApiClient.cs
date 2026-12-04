@@ -95,6 +95,30 @@ public sealed class NexusApiClient : IDisposable
     public Task<ThreadList> GetThreadsAsync(CancellationToken ct = default) =>
         SendAsync<ThreadList>(HttpMethod.Get, "api/v1/mail/threads?archived=false&limit=50", null, authorized: true, ct);
 
+    public Task<PcStatusList> GetPcStatusAsync(CancellationToken ct = default) =>
+        SendAsync<PcStatusList>(HttpMethod.Get, "api/v1/pc/status", null, authorized: true, ct);
+
+    public Task<PcLiveSnapshot> GetPcLiveAsync(string hostId, CancellationToken ct = default) =>
+        SendAsync<PcLiveSnapshot>(HttpMethod.Get, "api/v1/pc/processes?hostId=" + Uri.EscapeDataString(hostId), null, authorized: true, ct);
+
+    public Task<XccNodeList> GetServersAsync(CancellationToken ct = default) =>
+        SendAsync<XccNodeList>(HttpMethod.Get, "api/v1/xcc/nodes", null, authorized: true, ct);
+
+    public Task<AccountList> GetMailAccountsAsync(CancellationToken ct = default) =>
+        SendAsync<AccountList>(HttpMethod.Get, "api/v1/mail/accounts", null, authorized: true, ct);
+
+    /// <summary>Starts Gmail or Outlook sign-in; the returned URL is opened in the browser and lands back on the web console.</summary>
+    public Task<OAuthStart> StartMailOAuthAsync(string provider, CancellationToken ct = default) =>
+        SendAsync<OAuthStart>(HttpMethod.Post, "api/v1/mail/accounts/oauth/" + Uri.EscapeDataString(provider) + "/start", new { }, authorized: true, ct);
+
+    public Task<JsonElement> SyncMailAccountAsync(string accountId, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "api/v1/mail/accounts/" + Uri.EscapeDataString(accountId) + "/sync", new { }, authorized: true, ct);
+
+    public Task<JsonElement> AddPackageAsync(string trackingNumber, string? label, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "api/v1/packages",
+            string.IsNullOrWhiteSpace(label) ? new { trackingNumber } : new { trackingNumber, customLabel = label.Trim() },
+            authorized: true, ct);
+
     public async Task SignOutAsync(CancellationToken ct = default)
     {
         try

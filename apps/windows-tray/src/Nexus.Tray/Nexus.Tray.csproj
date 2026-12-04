@@ -22,5 +22,6 @@
   <ItemGroup>
     <Resource Include="Assets\Fonts\LibreCaslonDisplay-Regular.ttf" />
     <Resource Include="Assets\nexus.ico" />
+    <Resource Include="Assets\wordmark.png" />
   </ItemGroup>
 </Project>

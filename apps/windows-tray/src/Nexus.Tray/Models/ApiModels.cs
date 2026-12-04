@@ -1,6 +1,6 @@
 namespace Nexus.Tray.Models;
 
-// Mirrors packages/shared-types (AuthTokensResponse, LoginResponse, PackageSummary, EmailThreadSummary).
+// Mirrors packages/shared-types: auth, packages, mail, PC and XCC summaries (only the fields this app shows).
 
 public sealed record UserProfile(string Id, string Username, string DisplayName, bool TotpEnabled);
 
@@ -48,6 +48,79 @@ public sealed record EmailThreadSummary(
     string Category);
 
 public sealed record ThreadList(IReadOnlyList<EmailThreadSummary> Threads);
+
+public sealed record EmailAccountSummary(
+    string Id,
+    string Provider,
+    string EmailAddress,
+    string DisplayName,
+    string Status,
+    string? LastError,
+    string? LastSyncedAt);
+
+public sealed record AccountList(IReadOnlyList<EmailAccountSummary> Accounts);
+
+public sealed record OAuthStart(string Provider, string AuthorizationUrl);
+
+public sealed record PcMetricPoint(
+    string RecordedAt,
+    double CpuPct,
+    double? CpuTempC,
+    double? GpuPct,
+    double? GpuTempC,
+    double? GpuVramUsedMb,
+    double? GpuVramTotalMb,
+    double RamUsedMb,
+    double RamTotalMb,
+    double DiskUsedPct,
+    double NetUpKbps,
+    double NetDownKbps,
+    double UptimeSec);
+
+public sealed record PcHostSummary(
+    string Id,
+    string Hostname,
+    string OsVersion,
+    string CpuModel,
+    string GpuModel,
+    string Status,
+    string? LastHeartbeatAt,
+    PcMetricPoint? LatestMetric);
+
+public sealed record PcStatusList(IReadOnlyList<PcHostSummary> Hosts);
+
+public sealed record PcProcessInfo(int Pid, string ProcessName, double CpuPct, double RamMb, double? GpuPct);
+
+public sealed record PcDiskHealthInfo(string Name, string Mount, double TotalGb, double UsedGb, string HealthStatus, double? TemperatureC);
+
+public sealed record PcLiveSnapshot(string? UpdatedAt, IReadOnlyList<PcProcessInfo> Processes, IReadOnlyList<PcDiskHealthInfo> DisksHealth);
+
+public sealed record XccMetricPoint(
+    double CpuPct,
+    double RamUsedMb,
+    double RamTotalMb,
+    double DiskUsedGb,
+    double DiskTotalGb,
+    double Load1m,
+    double NetUpKbps,
+    double NetDownKbps,
+    double UptimeSec);
+
+public sealed record XccServiceStatus(string UnitName, string ActiveState, string SubState);
+
+public sealed record XccNodeSummary(
+    string Id,
+    string Name,
+    string Hostname,
+    string? Location,
+    string OsInfo,
+    int CpuCores,
+    string Status,
+    string? LastHeartbeatAt,
+    XccMetricPoint? LatestMetric,
+    IReadOnlyList<XccServiceStatus> Services);
+
+public sealed record XccNodeList(IReadOnlyList<XccNodeSummary> Nodes);
 
 public sealed record ApiErrorBody(string Code, string Message);
 
