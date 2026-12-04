@@ -12,12 +12,16 @@ struct AssistantView: View {
         let text: String
         var actions: [AssistantAction] = []
         var isError = false
+        var pending: [PendingControl] = []
+        var screenshots: [PendingControl] = []
     }
 
     @State private var bubbles: [Bubble] = []
     @State private var turns: [ChatTurn] = []
     @State private var draft = ""
     @State private var isThinking = false
+    @State private var decided: [String: String] = [:]
+    @State private var shots: [String: UIImage] = [:]
     @FocusState private var inputFocused: Bool
 
     private let prompts = [
@@ -130,6 +134,12 @@ struct AssistantView: View {
                         .foregroundStyle(NexusColors.accentText)
                 }
             }
+            ForEach(bubble.pending, id: \.self) { p in
+                confirmRow(p)
+            }
+            ForEach(bubble.screenshots, id: \.self) { s in
+                screenshotView(s)
+            }
         }
         .padding(12)
         .background(bubble.fromUser ? Color(hex: 0x231E2B) : NexusColors.surface)
@@ -139,6 +149,66 @@ struct AssistantView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: .infinity, alignment: bubble.fromUser ? .trailing : .leading)
+    }
+
+    /// Nothing happens on the PC until Confirm is tapped.
+    @ViewBuilder
+    private func confirmRow(_ p: PendingControl) -> some View {
+        if let outcome = decided[p.id] {
+            Text("\(outcome): \(p.summary)").font(.caption).foregroundStyle(NexusColors.textMuted)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(p.summary).font(.footnote.weight(.semibold)).foregroundStyle(NexusColors.textPrimary)
+                HStack(spacing: 10) {
+                    Button { decide(p, confirm: true) } label: {
+                        Text("Confirm").font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 16).frame(minHeight: 40).nexusGlass(prominent: true)
+                    }
+                    .buttonStyle(.plain)
+                    Button { decide(p, confirm: false) } label: {
+                        Text("Cancel").font(.footnote.weight(.medium)).foregroundStyle(NexusColors.textPrimary)
+                            .padding(.horizontal, 16).frame(minHeight: 40).nexusGlass()
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func screenshotView(_ s: PendingControl) -> some View {
+        if let image = shots[s.id] {
+            ShareLink(item: Image(uiImage: image), preview: SharePreview(s.summary, image: Image(uiImage: image))) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .accessibilityLabel(s.summary)
+        } else if decided[s.id] == "Unavailable" {
+            Text("The screenshot is no longer available.").font(.caption).foregroundStyle(NexusColors.textMuted)
+        } else {
+            Text("Loading \(s.summary)...")
+                .font(.caption).foregroundStyle(NexusColors.textMuted)
+                .task {
+                    if let data = try? await session.api.controlImage(id: s.id), let image = UIImage(data: data) {
+                        shots[s.id] = image
+                    } else {
+                        decided[s.id] = "Unavailable"
+                    }
+                }
+        }
+    }
+
+    private func decide(_ p: PendingControl, confirm: Bool) {
+        decided[p.id] = confirm ? "Sending" : "Cancelling"
+        Task {
+            do {
+                let c = try await session.api.decideControl(id: p.id, confirm: confirm)
+                decided[p.id] = c.status == "queued" ? "Sent" : c.status == "cancelled" ? "Cancelled" : c.status.capitalized
+            } catch {
+                decided[p.id] = "Failed (\(error.localizedDescription))"
+            }
+        }
     }
 
     private func send(_ text: String) {
@@ -152,7 +222,9 @@ struct AssistantView: View {
             do {
                 let reply = try await session.api.chat(Array(turns.suffix(20)))
                 turns.append(ChatTurn(role: "assistant", content: reply.reply))
-                bubbles.append(Bubble(fromUser: false, text: reply.reply, actions: reply.actions))
+                bubbles.append(Bubble(
+                    fromUser: false, text: reply.reply, actions: reply.actions,
+                    pending: reply.pending ?? [], screenshots: reply.screenshots ?? []))
                 if !reply.actions.isEmpty {
                     await session.refreshInbox()
                     await session.refreshPackages()

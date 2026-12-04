@@ -326,10 +326,25 @@ struct AssistantAction: Codable, Sendable, Hashable {
     let summary: String
 }
 
+/// A PC command the assistant prepared (close an app, shut down...) or a screenshot it took.
+struct PendingControl: Codable, Hashable, Sendable {
+    let id: String
+    let summary: String
+}
+
 struct AssistantReply: Codable, Sendable {
     let reply: String
     let actions: [AssistantAction]
     let model: String
+    let pending: [PendingControl]?
+    let screenshots: [PendingControl]?
+}
+
+struct ControlCommandInfo: Codable, Sendable {
+    let id: String
+    let summary: String
+    let status: String
+    let message: String?
 }
 
 struct NotificationItem: Codable, Identifiable, Sendable {

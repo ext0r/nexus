@@ -145,6 +145,32 @@ actor NexusAPIClient {
         return try await request(path: "/api/v1/ai/chat", method: "POST", body: Body(messages: turns), authenticated: true, timeout: 120)
     }
 
+    /// Confirm or cancel a PC command the assistant prepared.
+    func decideControl(id: String, confirm: Bool) async throws -> ControlCommandInfo {
+        struct Empty: Encodable {}
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) ?? id
+        return try await request(
+            path: "/api/v1/control/commands/\(safe)/\(confirm ? "confirm" : "cancel")", method: "POST", body: Empty(), authenticated: true)
+    }
+
+    /// A screenshot's JPEG bytes (needs the bearer token, so it cannot be a plain AsyncImage URL).
+    func controlImage(id: String, isRetry: Bool = false) async throws -> Data {
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) ?? id
+        guard let url = URL(string: "\(baseURL)/api/v1/control/commands/\(safe)/image") else { throw NexusAPIError.invalidURL }
+        guard let token = accessToken else { throw NexusAPIError.missingSession }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 && !isRetry {
+            _ = try await refreshAccessTokenSingleFlight()
+            return try await controlImage(id: id, isRetry: true)
+        }
+        guard status == 200 else { throw NexusAPIError.serverError(status: status, message: "The screenshot is no longer available.") }
+        return data
+    }
+
     func startMailOAuth(provider: String) async throws -> URL {
         struct Empty: Encodable {}
         struct Resp: Decodable { let authorizationUrl: String }
