@@ -1,4 +1,6 @@
-{$NEXUS_DOMAIN} {
+# site, console and API on the apex; api. is the same backend for the apps and agents;
+# the legacy host keeps already-paired agents reporting until they are moved over
+{$NEXUS_DOMAIN}, api.{$NEXUS_DOMAIN}, {$NEXUS_LEGACY_DOMAIN} {
   encode zstd gzip
 
   header {
@@ -19,6 +21,10 @@
   handle {
     reverse_proxy nexus-api:3001
   }
+}
+
+www.{$NEXUS_DOMAIN} {
+  redir https://{$NEXUS_DOMAIN}{uri} permanent
 }
 
 # Uncomment when enabling the self-hosted ntfy profile for zero-cost push alerts:

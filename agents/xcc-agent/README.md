@@ -21,7 +21,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o nexus-xcc-age
 
 ```bash
 sudo install -m 0755 nexus-xcc-agent /usr/local/bin/nexus-xcc-agent
-sudo nexus-xcc-agent --pair YOUR_CODE --server https://nexus.3-141-103-132.sslip.io --name "XCC-K2-01" --location "us-east" --services "nginx,wings"
+sudo nexus-xcc-agent --pair YOUR_CODE --server https://n3xusapp.dev --name "XCC-K2-01" --location "us-east" --services "nginx,wings"
 sudo cp nexus-xcc-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now nexus-xcc-agent

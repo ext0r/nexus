@@ -13,6 +13,7 @@ services:
     environment:
       NEXUS_DOMAIN: ${NEXUS_DOMAIN:?NEXUS_DOMAIN is required}
       NTFY_DOMAIN: ${NTFY_DOMAIN:-}
+      NEXUS_LEGACY_DOMAIN: ${NEXUS_LEGACY_DOMAIN:-localhost}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - nexus_caddy_data:/data
