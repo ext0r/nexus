@@ -2282,6 +2282,15 @@ canvas.telemetry-canvas {
   word-break: break-word;
 }
 
+.detail-message-html {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  border: 0;
+  border-radius: 10px;
+  background: #FFFFFF;
+}
+
 .btn-sm {
   min-height: 44px;
   padding: 0 12px;

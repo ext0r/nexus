@@ -107,6 +107,14 @@ describe("Nexus public web routes and design hygiene", () => {
         expect(jsRes.headers["content-type"]).toContain("application/javascript");
         expect(jsRes.body).not.toContain("\u2014");
       }
+
+      // email frame: styles and https images allowed, scripts never, only framable by the console itself
+      const frame = await app.inject({ method: "GET", url: "/mail-frame" });
+      expect(frame.statusCode).toBe(200);
+      const frameCsp = String(frame.headers["content-security-policy"]);
+      expect(frameCsp).toContain("script-src 'none'");
+      expect(frameCsp).toContain("frame-ancestors 'self'");
+      expect(frame.body).not.toContain("<script");
     } finally {
       await app.close();
     }

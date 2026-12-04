@@ -6,7 +6,8 @@
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
     X-Content-Type-Options "nosniff"
-    X-Frame-Options "DENY"
+    # default only: the API's own value (SAMEORIGIN, plus CSP frame-ancestors) wins, so the email frame can load
+    ?X-Frame-Options "DENY"
     Referrer-Policy "strict-origin-when-cross-origin"
   }
 

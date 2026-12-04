@@ -1337,10 +1337,7 @@ async function openThreadDetail(threadId) {
       const meta = document.createElement("div");
       meta.className = "flow-row-sub tabular";
       meta.textContent = new Date(msg.receivedAt).toLocaleString();
-      const body = document.createElement("pre");
-      body.className = "detail-message-body";
-      body.textContent = msg.bodyText || "";
-      box.append(from, meta, body);
+      box.append(from, meta, msg.bodyHtmlSanitized ? renderEmailHtml(msg.bodyHtmlSanitized) : plainBody(msg.bodyText));
       panel.appendChild(box);
     }
   } catch (err) {
@@ -1350,6 +1347,41 @@ async function openThreadDetail(threadId) {
     e.textContent = err instanceof Error ? err.message : "Failed to load thread.";
     panel.appendChild(e);
   }
+}
+
+function plainBody(text) {
+  const body = document.createElement("pre");
+  body.className = "detail-message-body";
+  body.textContent = text || "";
+  return body;
+}
+
+// The email renders in a sandboxed frame: no scripts (sandbox and the frame's own CSP), links open
+// in a new tab, and the frame grows to the email's height. Emails are designed for white paper.
+function renderEmailHtml(html) {
+  const frame = document.createElement("iframe");
+  frame.className = "detail-message-html";
+  frame.title = "Email content";
+  frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.src = "/mail-frame";
+  frame.addEventListener("load", () => {
+    const doc = frame.contentDocument;
+    if (!doc || doc.body.dataset.filled) return;
+    doc.open();
+    doc.write(
+      '<!doctype html><html><head><meta charset="utf-8"><base target="_blank">' +
+      "<style>html,body{margin:0;background:#fff;color:#1f1d20;font:14px/1.5 -apple-system,'Segoe UI',sans-serif;}" +
+      "body{padding:16px;overflow-wrap:anywhere;}img{max-width:100%;height:auto;}table{max-width:100%;}</style>" +
+      '</head><body data-filled="1">' + html + "</body></html>"
+    );
+    doc.close();
+    const fit = () => { frame.style.height = doc.documentElement.scrollHeight + "px"; };
+    fit();
+    doc.addEventListener("load", fit, true); // images arriving late
+    setTimeout(fit, 400);
+  }, { once: true });
+  return frame;
 }
 
 function renderPackagesView() {

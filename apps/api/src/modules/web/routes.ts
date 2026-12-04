@@ -30,6 +30,9 @@ import { renderLandingPage, renderLoginPage, renderStatusPage } from "./template
 const WEB_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss: ws:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
+const MAIL_FRAME_CSP =
+  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' https:; img-src https: data: cid:; font-src https: data:; frame-ancestors 'self'; form-action 'none'";
+
 export function registerWebRoutes(app: FastifyInstance): void {
   const sendHtml = (reply: import("fastify").FastifyReply, html: string) => {
     return reply
@@ -38,6 +41,16 @@ export function registerWebRoutes(app: FastifyInstance): void {
       .type("text/html; charset=utf-8")
       .send(html);
   };
+
+  // Empty, script-free document that the console writes one email's sanitized HTML into.
+  // Its own policy lets email styles and https images render; the console page itself stays strict.
+  app.get("/mail-frame", async (_request, reply) => {
+    return reply
+      .header("Content-Security-Policy", MAIL_FRAME_CSP)
+      .header("Cache-Control", "public, max-age=3600")
+      .type("text/html; charset=utf-8")
+      .send('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+  });
 
   app.get("/", async (_request, reply) => {
     return sendHtml(reply, renderLandingPage());
