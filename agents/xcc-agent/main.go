@@ -23,7 +23,7 @@ type AgentConfig struct {
 
 func main() {
 	pairCode := flag.String("pair", "", "One-time Nexus device pairing code")
-	serverURL := flag.String("server", "https://n3xusapp.dev", "Nexus backend base URL")
+	serverURL := flag.String("server", "https://api.n3xusapp.dev", "Nexus backend base URL")
 	nodeName := flag.String("name", "", "Human-readable node label (defaults to hostname)")
 	location := flag.String("location", "", "Region or datacenter label")
 	servicesCsv := flag.String("services", "", "Comma-separated systemd unit names to monitor")
