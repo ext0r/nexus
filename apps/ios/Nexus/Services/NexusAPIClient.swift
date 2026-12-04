@@ -138,6 +138,16 @@ actor NexusAPIClient {
         return res.accounts
     }
 
+    /// Gmail or Outlook: the server returns the provider's sign-in page; after consent it lands on the web console.
+    func startMailOAuth(provider: String) async throws -> URL {
+        struct Empty: Encodable {}
+        struct Resp: Decodable { let authorizationUrl: String }
+        let res: Resp = try await request(
+            path: "/api/v1/mail/accounts/oauth/\(provider)/start", method: "POST", body: Empty(), authenticated: true)
+        guard let url = URL(string: res.authorizationUrl), url.scheme == "https" else { throw NexusAPIError.invalidURL }
+        return url
+    }
+
     func connectImapAccount(
         emailAddress: String,
         displayName: String,

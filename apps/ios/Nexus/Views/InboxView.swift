@@ -6,6 +6,8 @@ struct InboxView: View {
     @State private var selectedCategory = "all"
     @State private var searchText = ""
     @State private var showingImapSheet = false
+    @State private var oauthError: String?
+    @Environment(\.openURL) private var openURL
 
     private let categories = [
         ("all", "All"),
@@ -113,20 +115,35 @@ struct InboxView: View {
             .navigationTitle("Inbox")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingImapSheet = true
+                    Menu {
+                        Button("Connect Gmail") { connect("gmail") }
+                        Button("Connect Outlook") { connect("outlook") }
+                        Button("Connect IMAP") { showingImapSheet = true }
                     } label: {
                         Image(systemName: "plus")
                             .frame(minWidth: 44, minHeight: 44)
                     }
-                    .accessibilityLabel("Connect IMAP account")
+                    .accessibilityLabel("Connect a mail account")
                 }
+            }
+            .alert("Could not start sign-in", isPresented: Binding(get: { oauthError != nil }, set: { if !$0 { oauthError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(oauthError ?? "")
             }
             .sheet(isPresented: $showingImapSheet) {
                 ConnectImapSheet {
                     await session.refreshInbox(category: selectedCategory, query: searchText)
                 }
             }
+        }
+    }
+
+    /// Add as many Gmail and Outlook accounts as you like; each sign-in adds one.
+    private func connect(_ provider: String) {
+        Task {
+            do { openURL(try await session.api.startMailOAuth(provider: provider)) }
+            catch { oauthError = error.localizedDescription }
         }
     }
 

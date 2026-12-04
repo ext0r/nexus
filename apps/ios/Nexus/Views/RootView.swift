@@ -59,10 +59,9 @@ struct BiometricLockView: View {
             } label: {
                 Text("Unlock Nexus")
                     .font(.headline)
-                    .foregroundStyle(NexusColors.pillActiveFg)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(NexusColors.pillActiveBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .nexusGlass(prominent: true)
             }
             .padding(.horizontal, 28)
 

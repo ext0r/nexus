@@ -1,27 +1,28 @@
 import SwiftUI
 
 enum NexusColors {
-    static let canvas = Color(hex: 0x05060A)
-    static let liliCanvas = Color(hex: 0x02040B)
-    static let liliLauncher = Color(hex: 0x17181C)
-    static let liliTile = Color(hex: 0x14151A)
-    static let liliTileBorder = Color(hex: 0x1B1D24)
-    static let rail = Color(hex: 0x060608)
-    static let surface = Color(hex: 0x0E1014)
-    static let surfaceElevated = Color(hex: 0x15181C)
-    static let border = Color(hex: 0x1F222A)
-    static let borderStrong = Color(hex: 0x2B303C)
+    static let canvas = Color(hex: 0x080708)
+    static let liliCanvas = Color(hex: 0x070509)
+    static let liliLauncher = Color(hex: 0x19161A)
+    static let liliTile = Color(hex: 0x161317)
+    static let liliTileBorder = Color(hex: 0x221E24)
+    static let rail = Color(hex: 0x080608)
+    static let surface = Color(hex: 0x120F13)
+    static let surfaceElevated = Color(hex: 0x1A161B)
+    static let border = Color(hex: 0x262128)
+    static let borderStrong = Color(hex: 0x362E39)
 
-    static let textPrimary = Color(hex: 0xF5F7FA)
-    static let textSecondary = Color(hex: 0xA0A7B4)
-    static let textMuted = Color(hex: 0x9CA3AF)
+    static let textPrimary = Color(hex: 0xF4EFF3)
+    static let textSecondary = Color(hex: 0xADA4B0)
+    static let textMuted = Color(hex: 0xA99FAC)
 
-    static let pillActiveBg = Color(hex: 0xFFFFFF)
-    static let pillActiveFg = Color(hex: 0x09090B)
+    static let pillActiveBg = Color(hex: 0xF4EFF3)
+    static let pillActiveFg = Color(hex: 0x121014)
     static let flowMutedBadgeBg = Color(hex: 0x262626)
     static let flowChipBorder = Color(hex: 0x3A3A3A)
-    static let accent = Color(hex: 0x7C3AED)
-    static let accentText = Color(hex: 0xA78BFA)
+    static let accent = Color(hex: 0x8F7BFE)
+    static let pink = Color(hex: 0xE8A9C4)
+    static let accentText = Color(hex: 0xA99BFF)
     static let infoText = Color(hex: 0x60A5FA)
 
     static let healthyDot = Color(hex: 0x22C55E)
@@ -48,7 +49,7 @@ enum NexusTone {
     case warning
     case critical
     case neutral
-    /// In progress (in transit, out for delivery): violet, as on the web and the Windows tray.
+    /// In progress (in transit, out for delivery): periwinkle, as on the web and the Windows tray.
     case active
 
     var dot: Color {
@@ -115,7 +116,7 @@ enum NexusTone {
         case .warning: return NexusColors.warningBorder
         case .critical: return NexusColors.criticalBorder
         case .neutral: return NexusColors.border
-        case .active: return Color(hex: 0x2A1A52)
+        case .active: return Color(hex: 0x2E2652)
         }
     }
 
@@ -125,7 +126,7 @@ enum NexusTone {
         case .warning: return NexusColors.warningBg
         case .critical: return NexusColors.criticalBg
         case .neutral: return NexusColors.surfaceElevated
-        case .active: return Color(hex: 0x17112A)
+        case .active: return Color(hex: 0x19152B)
         }
     }
 
@@ -189,7 +190,7 @@ struct LiLiBackdropView: View {
                 .offset(x: 30, y: -20)
                 .ignoresSafeArea()
 
-                // the overhead beam and violet foot of the web stage; the beam lights once on appear
+                // the overhead beam and periwinkle foot of the web stage; the beam lights once on appear
                 NexusBeam()
                     .fill(LinearGradient(
                         colors: [Color.white.opacity(0.16), NexusColors.accentText.opacity(0.07), Color.clear],
@@ -235,50 +236,93 @@ enum NexusFont {
     }
 }
 
-/// The Nexus mark (packages/design-tokens/logo/nexus-mark.svg): a folded ribbon N, blue to violet,
-/// drawn on a 64-unit grid. The diagonal passes over the left stem and under the right one.
+/// The Nexus mark (packages/design-tokens/logo): two paper stems, a periwinkle-to-pink diagonal and a pink dot,
+/// drawn on the masters' 2048 grid (viewBox 171 382 1706 1284), so it matches the web favicon exactly.
 struct NexusMark: View {
+    /// Width; the height follows the mark's 1706:1284 proportion.
     var size: CGFloat = 40
-    /// 0 to 1: the strokes grow in from their tops, matching the web loader's entrance.
+    /// 0 to 1: the stems rise and the diagonal draws, matching the web loader's entrance.
     var drawProgress: CGFloat = 1
 
     var body: some View {
-        let u = size / 64
-        let shadow = Color(red: 5 / 255, green: 6 / 255, blue: 10 / 255).opacity(0.55)
+        let u = size / 1706
         ZStack(alignment: .topLeading) {
-            stem(u, x: 11, top: Color(hex: 0x8FA6FF), bottom: Color(hex: 0x4F5FF0), sheen: 0.28)
+            stem(u, x: 171)
+            stem(u, x: 1087)
             Path { p in
-                p.move(to: CGPoint(x: 17.5 * u, y: 19.5 * u))
-                p.addLine(to: CGPoint(x: 46.5 * u, y: 44.5 * u))
+                p.move(to: CGPoint(x: (354 - 171) * u, y: (565 - 382) * u))
+                p.addLine(to: CGPoint(x: (1270 - 171) * u, y: (1483 - 382) * u))
             }
             .trim(from: 0, to: drawProgress)
             .stroke(
-                LinearGradient(colors: [Color(hex: 0x5A6BFF), Color(hex: 0x9B6DFF)],
+                LinearGradient(colors: [NexusColors.accent, NexusColors.pink],
                                startPoint: .topLeading, endPoint: .bottomTrailing),
-                style: StrokeStyle(lineWidth: 13 * u, lineCap: .round)
+                style: StrokeStyle(lineWidth: 366 * u, lineCap: .round)
             )
-            .shadow(color: shadow, radius: 1.6 * u, y: 1.5 * u)
-            stem(u, x: 40, top: Color(hex: 0xD2C2FF), bottom: Color(hex: 0x7C3AED), sheen: 0.32)
-                .shadow(color: shadow, radius: 1.6 * u, y: 1.5 * u)
+            Circle()
+                .fill(NexusColors.pink)
+                .frame(width: 310 * u, height: 310 * u)
+                .offset(x: (1663 - 155 - 171) * u, y: (1509 - 155 - 382) * u)
+                .opacity(drawProgress >= 1 ? 1 : 0)
         }
-        .frame(width: size, height: size, alignment: .topLeading)
+        .frame(width: size, height: 1284 * u, alignment: .topLeading)
         .accessibilityHidden(true)
     }
 
-    private func stem(_ u: CGFloat, x: CGFloat, top: Color, bottom: Color, sheen: Double) -> some View {
-        ZStack(alignment: .topLeading) {
-            Capsule()
-                .fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
-                .frame(width: 13 * u, height: 38 * u)
-            Capsule()
-                .fill(Color.white.opacity(sheen))
-                .frame(width: 2.2 * u, height: 24 * u)
-                .offset(x: 2.5 * u, y: 3 * u)
-        }
-        .frame(width: 13 * u, height: 38 * u * max(drawProgress, 0.001), alignment: .top)
-        .clipped()
-        .offset(x: x * u, y: 13 * u)
+    private func stem(_ u: CGFloat, x: CGFloat) -> some View {
+        Capsule()
+            .fill(NexusColors.pillActiveBg)
+            .frame(width: 366 * u, height: 1284 * u * max(drawProgress, 0.001))
+            .offset(x: (x - 171) * u)
     }
+}
+
+/// Liquid glass for buttons. iOS 26 gets the system material (it refracts and reacts to touch);
+/// earlier versions get a translucent capsule with a lit top edge, the same look as the web and desktop.
+struct NexusGlass: ViewModifier {
+    var prominent = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(
+                prominent ? .regular.tint(NexusColors.accent.opacity(0.55)).interactive() : .regular.interactive(),
+                in: Capsule())
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background(
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)
+                    if prominent {
+                        Capsule().fill(LinearGradient(
+                            colors: [NexusColors.accent.opacity(0.5), NexusColors.pink.opacity(0.36)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    Capsule().fill(LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
+                        startPoint: .top, endPoint: .center))
+                }
+            )
+            .overlay(
+                Capsule().strokeBorder(LinearGradient(
+                    colors: [Color.white.opacity(0.42), Color.white.opacity(0.08), Color.white.opacity(0.16)],
+                    startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            )
+            .clipShape(Capsule())
+    }
+}
+
+extension View {
+    func nexusGlass(prominent: Bool = false) -> some View { modifier(NexusGlass(prominent: prominent)) }
 }
 
 /// The hand-drawn ring the web draws around one word (same path, on a 200x110 box).

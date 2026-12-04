@@ -235,15 +235,14 @@ struct AuthView: View {
     private func submitLabel(_ text: String) -> some View {
         HStack(spacing: 8) {
             if isSubmitting {
-                ProgressView().tint(NexusColors.pillActiveFg)
+                ProgressView().tint(.white)
             }
             Text(text)
                 .font(.subheadline.weight(.semibold))
         }
-        .foregroundStyle(NexusColors.pillActiveFg)
+        .foregroundStyle(.white)
         .frame(maxWidth: .infinity, minHeight: 48)
-        .background(NexusColors.pillActiveBg)
-        .clipShape(Capsule())
+        .nexusGlass(prominent: true)
     }
 
     private func submitSignIn() async {

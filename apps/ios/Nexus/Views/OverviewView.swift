@@ -182,10 +182,7 @@ struct OverviewView: View {
                             .foregroundStyle(NexusColors.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(Color(hex: 0x33353D), lineWidth: 1)
-                            )
+                            .nexusGlass()
                     }
                     .frame(minHeight: 44)
 
@@ -197,10 +194,7 @@ struct OverviewView: View {
                             .foregroundStyle(NexusColors.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(Color(hex: 0x33353D), lineWidth: 1)
-                            )
+                            .nexusGlass()
                     }
                     .frame(minHeight: 44)
                 }
@@ -214,10 +208,7 @@ struct OverviewView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(NexusColors.textPrimary)
                         .frame(width: 44, height: 44)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color(hex: 0x3A3C44), lineWidth: 1)
-                        )
+                        .nexusGlass()
                 }
                 .accessibilityLabel("Open Console")
             }
