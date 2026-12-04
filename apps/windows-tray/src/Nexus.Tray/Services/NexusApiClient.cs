@@ -92,6 +92,9 @@ public sealed class NexusApiClient : IDisposable
     public Task<PackageList> GetPackagesAsync(CancellationToken ct = default) =>
         SendAsync<PackageList>(HttpMethod.Get, "api/v1/packages?archived=false&limit=50", null, authorized: true, ct);
 
+    public Task<PackageDetail> GetPackageAsync(string id, CancellationToken ct = default) =>
+        SendAsync<PackageDetail>(HttpMethod.Get, "api/v1/packages/" + Uri.EscapeDataString(id), null, authorized: true, ct);
+
     public Task<ThreadList> GetThreadsAsync(CancellationToken ct = default) =>
         SendAsync<ThreadList>(HttpMethod.Get, "api/v1/mail/threads?archived=false&limit=50", null, authorized: true, ct);
 

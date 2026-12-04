@@ -432,7 +432,10 @@ public partial class MainWindow : Window
             var (state, tone) = Tracking.PackageState(p.Status);
             var eta = p.EstimatedDeliveryAt is not null && DateTime.TryParse(p.EstimatedDeliveryAt, out var when)
                 ? ", due " + when.ToLocalTime().ToString("ddd d MMM", CultureInfo.CurrentCulture) : "";
-            list.Children.Add(Row(tone, Tracking.PackageTitle(p), $"{p.CarrierName}, {state}{eta}", p.TrackingUrl));
+            var open = _expandedPackage == p.Id;
+            list.Children.Add(Row(tone, Tracking.PackageTitle(p), $"{p.CarrierName}, {state}{eta}  ·  {(open ? "Hide" : "Show")} history", null,
+                open: async () => await TogglePackageAsync(p.Id)));
+            if (open) list.Children.Add(PackageHistory(p));
         }
         Rows.Children.Add((UIElement)list.Parent);
     }
@@ -479,6 +482,61 @@ public partial class MainWindow : Window
             }
             Rows.Children.Add((UIElement)disks.Parent);
         }
+    }
+
+    private string? _expandedPackage;
+    private PackageDetail? _packageDetail;
+
+    private async Task TogglePackageAsync(string id)
+    {
+        if (_expandedPackage == id) { _expandedPackage = null; RenderView(); return; }
+        _expandedPackage = id;
+        _packageDetail = null;
+        RenderView();
+        try { _packageDetail = await _api!.GetPackageAsync(id); }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Could not load the tracking history."; }
+        if (_expandedPackage == id && NavPackages.IsChecked == true) RenderView();
+    }
+
+    /// <summary>Every scan, newest first: the dot is filled for the latest step only.</summary>
+    private UIElement PackageHistory(PackageSummary p)
+    {
+        var stack = new StackPanel { Margin = new Thickness(40, 0, 16, 14) };
+        var detail = _packageDetail?.Package.Id == p.Id ? _packageDetail : null;
+        if (detail is null)
+            stack.Children.Add(new TextBlock { Text = "Loading history...", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
+        else if (detail.Events.Count == 0)
+            stack.Children.Add(new TextBlock
+            {
+                Text = "No scans yet. Steps appear from shipping emails, and every carrier scan shows up once the carrier's API key is on the server.",
+                Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap
+            });
+        else
+        {
+            var first = true;
+            foreach (var ev in detail.Events.OrderByDescending(e => e.OccurredAt))
+            {
+                var when = DateTime.TryParse(ev.OccurredAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)
+                    ? at.ToLocalTime().ToString("ddd d MMM, t", CultureInfo.CurrentCulture) : ev.OccurredAt;
+                var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 5, 12, 0), VerticalAlignment = VerticalAlignment.Top, Stroke = (Brush)FindResource("AccentText"), StrokeThickness = 1.5 };
+                if (first) dot.Fill = (Brush)FindResource("AccentText");
+                var text = new StackPanel();
+                text.Children.Add(new TextBlock { Text = ev.Description.Length > 0 ? ev.Description : Tracking.PackageState(ev.Status).Label, FontSize = 13, TextWrapping = TextWrapping.Wrap, FontWeight = first ? FontWeights.SemiBold : FontWeights.Normal });
+                text.Children.Add(new TextBlock { Text = ev.Location is { Length: > 0 } loc ? $"{when}  ·  {loc}" : when, FontSize = 12, Foreground = (Brush)FindResource("Muted") });
+                var line = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                line.Children.Add(dot);
+                line.Children.Add(text);
+                stack.Children.Add(line);
+                first = false;
+            }
+        }
+        if (p.TrackingUrl is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+        {
+            var link = new Button { Content = "Open carrier page", Style = (Style)FindResource("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left };
+            link.Click += (_, _) => Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
+            stack.Children.Add(link);
+        }
+        return stack;
     }
 
     private void RenderServers()

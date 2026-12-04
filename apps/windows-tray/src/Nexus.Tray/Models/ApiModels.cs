@@ -35,6 +35,10 @@ public sealed record PackageSummary(
     bool IsArchived,
     string? LastCheckedAt);
 
+public sealed record PackageEvent(string Id, string OccurredAt, string Status, string Description, string? Location);
+
+public sealed record PackageDetail(PackageSummary Package, IReadOnlyList<PackageEvent> Events);
+
 public sealed record PackageList(IReadOnlyList<PackageSummary> Packages);
 
 public sealed record EmailThreadSummary(
