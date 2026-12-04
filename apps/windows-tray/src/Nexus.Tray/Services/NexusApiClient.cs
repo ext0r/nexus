@@ -1,0 +1,189 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Nexus.Tray.Models;
+
+namespace Nexus.Tray.Services;
+
+public sealed class NexusApiException(int status, string code, string message) : Exception(message)
+{
+    public int Status { get; } = status;
+    public string Code { get; } = code;
+}
+
+public abstract record SignInStep;
+public sealed record SignedIn(AuthTokens Tokens) : SignInStep;
+public sealed record NeedsTwoFactor(string ChallengeToken) : SignInStep;
+
+/// <summary>
+/// Talks to the Nexus API as an interactive client. The access token lives only in memory;
+/// the refresh token rotates on every refresh and each new one is handed to <see cref="RefreshTokenRotated"/>
+/// so it can be persisted (reusing an old one makes the server revoke the whole session family).
+/// </summary>
+public sealed class NexusApiClient : IDisposable
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly HttpClient _http;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private string? _accessToken;
+    private string? _refreshToken;
+    private AuthTokens? _lastTokens;
+
+    public NexusApiClient(Uri serverUrl, HttpMessageHandler? handler = null)
+    {
+        ServerUrl = ValidateServerUrl(serverUrl);
+        _http = handler is null ? new HttpClient() : new HttpClient(handler);
+        _http.BaseAddress = ServerUrl;
+        _http.Timeout = TimeSpan.FromSeconds(20);
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("NexusTray/1.0");
+    }
+
+    public Uri ServerUrl { get; }
+
+    public event Action<string>? RefreshTokenRotated;
+
+    /// <summary>Only https is allowed, except for a loopback address during local development.</summary>
+    public static Uri ValidateServerUrl(Uri url)
+    {
+        if (!url.IsAbsoluteUri)
+            throw new ArgumentException("Server URL must be absolute.", nameof(url));
+        var isLoopback = url.IsLoopback;
+        if (url.Scheme != Uri.UriSchemeHttps && !(isLoopback && url.Scheme == Uri.UriSchemeHttp))
+            throw new ArgumentException("Server URL must use https.", nameof(url));
+        return new Uri(url.GetLeftPart(UriPartial.Authority) + "/");
+    }
+
+    public void UseRefreshToken(string refreshToken) => _refreshToken = refreshToken;
+
+    public async Task<SignInStep> SignInAsync(string username, string password, CancellationToken ct = default)
+    {
+        var body = new { username, password, deviceName = DeviceName, platform = "windows_desktop" };
+        var res = await SendAsync<LoginResponse>(HttpMethod.Post, "api/v1/auth/login", body, authorized: false, ct);
+        if (res.Requires2fa)
+            return new NeedsTwoFactor(res.ChallengeToken ?? throw new NexusApiException(500, "BAD_RESPONSE", "Missing 2FA challenge."));
+
+        var tokens = new AuthTokens(res.AccessToken!, res.RefreshToken!, res.ExpiresInSeconds, res.DeviceId!, res.SessionId!, res.User!);
+        Adopt(tokens);
+        return new SignedIn(tokens);
+    }
+
+    public async Task<AuthTokens> VerifyTwoFactorAsync(string challengeToken, string code, CancellationToken ct = default)
+    {
+        var body = new { challengeToken, code, deviceName = DeviceName, platform = "windows_desktop" };
+        var tokens = await SendAsync<AuthTokens>(HttpMethod.Post, "api/v1/auth/2fa/verify", body, authorized: false, ct);
+        Adopt(tokens);
+        return tokens;
+    }
+
+    /// <summary>Restores a saved session; returns false when the refresh token is no longer accepted.</summary>
+    public async Task<UserProfile?> ResumeAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            return (await RefreshAsync(ct)).User;
+        }
+        catch (NexusApiException ex) when (ex.Status == 401)
+        {
+            return null;
+        }
+    }
+
+    public Task<PackageList> GetPackagesAsync(CancellationToken ct = default) =>
+        SendAsync<PackageList>(HttpMethod.Get, "api/v1/packages?archived=false&limit=50", null, authorized: true, ct);
+
+    public Task<ThreadList> GetThreadsAsync(CancellationToken ct = default) =>
+        SendAsync<ThreadList>(HttpMethod.Get, "api/v1/mail/threads?archived=false&limit=50", null, authorized: true, ct);
+
+    public async Task SignOutAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            if (_accessToken is not null)
+                await SendAsync<JsonElement>(HttpMethod.Post, "api/v1/auth/logout", new { }, authorized: true, ct);
+        }
+        catch (Exception)
+        {
+            // signing out locally must succeed even when the server is unreachable
+        }
+        _accessToken = null;
+        _refreshToken = null;
+        _lastTokens = null;
+    }
+
+    private static string DeviceName => $"Nexus Tray ({Environment.MachineName})";
+
+    private void Adopt(AuthTokens tokens)
+    {
+        _lastTokens = tokens;
+        _accessToken = tokens.AccessToken;
+        _refreshToken = tokens.RefreshToken;
+        RefreshTokenRotated?.Invoke(tokens.RefreshToken);
+    }
+
+    private async Task<AuthTokens> RefreshAsync(CancellationToken ct)
+    {
+        var tokenAtStart = _refreshToken;
+        await _refreshLock.WaitAsync(ct);
+        try
+        {
+            // another caller already rotated it while we waited: use theirs, never refresh twice
+            if (_refreshToken != tokenAtStart && _lastTokens is not null)
+                return _lastTokens;
+            if (_refreshToken is null)
+                throw new NexusApiException(401, "NO_SESSION", "Not signed in.");
+
+            var tokens = await SendAsync<AuthTokens>(HttpMethod.Post, "api/v1/auth/refresh", new { refreshToken = _refreshToken }, authorized: false, ct);
+            Adopt(tokens);
+            return tokens;
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+    }
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, bool authorized, CancellationToken ct)
+    {
+        if (authorized && _accessToken is null)
+            await RefreshAsync(ct);
+
+        var response = await SendOnceAsync(method, path, body, authorized, ct);
+        if (authorized && response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            response.Dispose();
+            await RefreshAsync(ct);
+            response = await SendOnceAsync(method, path, body, authorized, ct);
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                ApiErrorEnvelope? envelope = null;
+                try { envelope = await response.Content.ReadFromJsonAsync<ApiErrorEnvelope>(Json, ct); }
+                catch (JsonException) { }
+                throw new NexusApiException(
+                    (int)response.StatusCode,
+                    envelope?.Error.Code ?? "HTTP_" + (int)response.StatusCode,
+                    envelope?.Error.Message ?? $"Request failed ({(int)response.StatusCode}).");
+            }
+            return (await response.Content.ReadFromJsonAsync<T>(Json, ct))!;
+        }
+    }
+
+    private Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string path, object? body, bool authorized, CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = JsonContent.Create(body, options: Json);
+        if (authorized && _accessToken is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+        return _http.SendAsync(request, ct);
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        _refreshLock.Dispose();
+    }
+}

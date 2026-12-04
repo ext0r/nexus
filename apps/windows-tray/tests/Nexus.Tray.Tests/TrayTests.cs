@@ -1,0 +1,149 @@
+using System.IO;
+using System.Net;
+using System.Text;
+using Nexus.Tray.Models;
+using Nexus.Tray.Services;
+using Xunit;
+
+namespace Nexus.Tray.Tests;
+
+public class TrackingTests
+{
+    private static PackageSummary Pkg(string id, string status) =>
+        new(id, "1Z999", "UPS", null, status, null, null, null, false, null);
+
+    [Fact]
+    public void Green_only_for_delivered()
+    {
+        Assert.Equal(Tone.Ok, Tracking.PackageState("delivered").Tone);
+        Assert.Equal(Tone.Active, Tracking.PackageState("in_transit").Tone);
+        Assert.Equal(Tone.Bad, Tracking.PackageState("exception").Tone);
+        Assert.Equal(Tone.Off, Tracking.PackageState("something_new").Tone);
+    }
+
+    [Fact]
+    public void First_poll_never_notifies_then_status_changes_do()
+    {
+        Assert.Empty(Tracking.PackageChanges(null, [Pkg("a", "delivered")]));
+
+        var before = new Dictionary<string, string> { ["a"] = "in_transit", ["b"] = "delivered" };
+        var changes = Tracking.PackageChanges(before, [Pkg("a", "out_for_delivery"), Pkg("b", "delivered"), Pkg("c", "in_transit")]);
+        Assert.Equal(["a"], changes.Select(p => p.Id));
+    }
+
+    [Fact]
+    public void New_unread_threads_are_detected_once()
+    {
+        EmailThreadSummary T(string id, int unread) => new(id, "s", "", [], "", unread, false, "primary");
+        Assert.Empty(Tracking.NewUnread(null, [T("x", 1)]));
+        var fresh = Tracking.NewUnread(new HashSet<string> { "x" }, [T("x", 2), T("y", 1), T("z", 0)]);
+        Assert.Equal(["y"], fresh.Select(t => t.Id));
+    }
+
+    [Fact]
+    public void Label_falls_back_to_carrier_and_number()
+    {
+        Assert.Equal("UPS 1Z999", Tracking.PackageTitle(Pkg("a", "pending")));
+        Assert.Equal("Desk lamp", Tracking.PackageTitle(Pkg("a", "pending") with { CustomLabel = "Desk lamp" }));
+    }
+}
+
+public class SessionStoreTests
+{
+    [Fact]
+    public void Round_trips_encrypted_and_never_stores_plaintext()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "nexus-tray-test-" + Guid.NewGuid() + ".bin");
+        try
+        {
+            var store = new SessionStore(path);
+            store.Save(new SavedSession("https://nexus.example", "refresh-secret-123", "XTor"));
+            Assert.DoesNotContain("refresh-secret-123", Encoding.UTF8.GetString(File.ReadAllBytes(path)));
+            Assert.Equal("refresh-secret-123", store.Load()!.RefreshToken);
+            store.Clear();
+            Assert.Null(store.Load());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Corrupted_file_loads_as_signed_out()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "nexus-tray-test-" + Guid.NewGuid() + ".bin");
+        File.WriteAllBytes(path, [1, 2, 3, 4]);
+        Assert.Null(new SessionStore(path).Load());
+        Assert.False(File.Exists(path));
+    }
+}
+
+public class ApiClientTests
+{
+    [Theory]
+    [InlineData("http://nexus.example")]
+    [InlineData("ftp://nexus.example")]
+    public void Rejects_non_https_servers(string url) =>
+        Assert.Throws<ArgumentException>(() => NexusApiClient.ValidateServerUrl(new Uri(url)));
+
+    [Fact]
+    public void Allows_https_and_loopback_http()
+    {
+        Assert.Equal("https://nexus.example/", NexusApiClient.ValidateServerUrl(new Uri("https://nexus.example/some/path")).ToString());
+        Assert.Equal("http://localhost:3001/", NexusApiClient.ValidateServerUrl(new Uri("http://localhost:3001")).ToString());
+    }
+
+    private sealed class Stub(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public List<string> Calls { get; } = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls.Add(request.Method + " " + request.RequestUri!.AbsolutePath);
+            return Task.FromResult(respond(request));
+        }
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode code, string body) =>
+        new(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private const string Tokens = """
+        {"accessToken":"a2","refreshToken":"r2","expiresInSeconds":900,"deviceId":"d","sessionId":"s",
+         "user":{"id":"u","username":"xtor","displayName":"XTor","totpEnabled":true}}
+        """;
+
+    [Fact]
+    public async Task Refreshes_once_on_401_and_reports_the_rotated_token()
+    {
+        var packagesCalls = 0;
+        var stub = new Stub(req => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/auth/refresh" => Json(HttpStatusCode.OK, Tokens),
+            "/api/v1/packages" when packagesCalls++ == 0 => Json(HttpStatusCode.Unauthorized, """{"error":{"code":"UNAUTHORIZED","message":"expired"}}"""),
+            "/api/v1/packages" => Json(HttpStatusCode.OK, """{"packages":[]}"""),
+            _ => Json(HttpStatusCode.NotFound, "{}")
+        });
+        using var api = new NexusApiClient(new Uri("https://nexus.example"), stub);
+        var rotated = new List<string>();
+        api.RefreshTokenRotated += rotated.Add;
+        api.UseRefreshToken("r1");
+
+        var list = await api.GetPackagesAsync();
+
+        Assert.Empty(list.Packages);
+        // one refresh to get a first access token, one more after the 401; each rotation is reported
+        Assert.Equal(2, rotated.Count);
+        Assert.All(rotated, t => Assert.Equal("r2", t));
+        Assert.Contains("POST /api/v1/auth/refresh", stub.Calls);
+    }
+
+    [Fact]
+    public async Task Surfaces_server_error_codes()
+    {
+        var stub = new Stub(_ => Json((HttpStatusCode)429, """{"error":{"code":"ACCOUNT_LOCKED","message":"Too many failed attempts."}}"""));
+        using var api = new NexusApiClient(new Uri("https://nexus.example"), stub);
+        var ex = await Assert.ThrowsAsync<NexusApiException>(() => api.SignInAsync("xtor", "wrong"));
+        Assert.Equal("ACCOUNT_LOCKED", ex.Code);
+        Assert.Equal(429, ex.Status);
+    }
+}

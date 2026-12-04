@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Nexus.Tray/Nexus.Tray.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Nexus.Tray.Tests/Nexus.Tray.Tests.csproj" />
+  </Folder>
+</Solution>

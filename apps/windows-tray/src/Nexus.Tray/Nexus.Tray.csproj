@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <!-- WinForms only for the NotifyIcon tray; its global usings are removed so WPF types stay unambiguous -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Nexus.Tray</RootNamespace>
+    <AssemblyName>Nexus.Tray</AssemblyName>
+    <ApplicationIcon>Assets\nexus.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.Net.Http" />
+    <InternalsVisibleTo Include="Nexus.Tray.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Fonts\LibreCaslonDisplay-Regular.ttf" />
+    <Resource Include="Assets\nexus.ico" />
+  </ItemGroup>
+</Project>

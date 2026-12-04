@@ -1,0 +1,67 @@
+using System.Windows;
+
+namespace Nexus.Tray;
+
+public partial class App : Application
+{
+    private const string InstanceName = "Nexus.Tray.SingleInstance";
+    private Mutex? _instanceMutex;
+    private EventWaitHandle? _showSignal;
+    private TrayIcon? _tray;
+    private MainWindow? _window;
+
+    /// <summary>True only while quitting from the tray menu; until then closing the window just hides it.</summary>
+    public static bool IsQuitting { get; private set; }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _instanceMutex = new Mutex(true, InstanceName, out var isFirst);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");
+        if (!isFirst)
+        {
+            _showSignal.Set(); // a second launch brings the running window forward instead
+            Shutdown();
+            return;
+        }
+
+        _window = new MainWindow();
+        _tray = new TrayIcon(ShowWindow, () => _ = _window.RefreshNowAsync(), () => _ = _window.SignOutAsync(), Quit);
+        _window.Notify = _tray.Notify;
+        _window.HiddenToTray += _tray.ShowHiddenHintOnce;
+
+        // wait for "show yourself" from later launches without blocking the UI thread
+        ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(ShowWindow), null, Timeout.Infinite, executeOnlyOnce: false);
+
+        if (!e.Args.Contains("--tray")) ShowWindow();
+    }
+
+    private void ShowWindow()
+    {
+        if (_window is null) return;
+        _window.Show();
+        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        _window.Activate();
+    }
+
+    private void Quit()
+    {
+        IsQuitting = true;
+        _window?.Close();
+        _tray?.Dispose();
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        _showSignal?.Dispose();
+        if (_instanceMutex is not null)
+        {
+            try { _instanceMutex.ReleaseMutex(); } catch (ApplicationException) { }
+            _instanceMutex.Dispose();
+        }
+        base.OnExit(e);
+    }
+}
