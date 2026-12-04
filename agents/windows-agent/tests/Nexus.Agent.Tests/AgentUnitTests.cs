@@ -67,7 +67,7 @@ public sealed class AgentUnitTests
             Assert.False(store.Exists);
 
             var secretToken = "nx_dev_test_secret_token_value";
-            store.Save(new StoredAgentCredentials("https://nexus.3-141-103-132.sslip.io", secretToken));
+            store.Save(new StoredAgentCredentials("https://api.n3xusapp.dev", secretToken));
             Assert.True(store.Exists);
 
             var rawBytes = File.ReadAllBytes(credPath);
@@ -77,7 +77,7 @@ public sealed class AgentUnitTests
             var loaded = store.Load();
             Assert.NotNull(loaded);
             Assert.Equal(secretToken, loaded!.DeviceToken);
-            Assert.Equal("https://nexus.3-141-103-132.sslip.io", loaded.ServerUrl);
+            Assert.Equal("https://api.n3xusapp.dev", loaded.ServerUrl);
         }
         finally
         {

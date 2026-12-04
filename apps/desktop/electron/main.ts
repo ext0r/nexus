@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, Notification, safeStorage, shell, Tr
 import fs from "node:fs";
 import path from "node:path";
 
-const DEFAULT_SERVER_URL = "https://nexus.3-141-103-132.sslip.io";
+const DEFAULT_SERVER_URL = "https://api.n3xusapp.dev";
 
 interface StoredUser {
   id: string;

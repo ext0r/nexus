@@ -19,7 +19,7 @@ dotnet run --project src/Nexus.Agent -- --probe
 
 Pair with your Nexus VPS (using a pairing code from `/api/v1/devices/pair/init`):
 ```powershell
-dotnet run --project src/Nexus.Agent -- --pair NX-XXXX-XXXX-XXXX --server https://nexus.3-141-103-132.sslip.io
+dotnet run --project src/Nexus.Agent -- --pair NX-XXXX-XXXX-XXXX --server https://api.n3xusapp.dev
 ```
 
 Run tests:

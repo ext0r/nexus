@@ -2,7 +2,7 @@ namespace Nexus.Agent.Config;
 
 public sealed class AgentOptions
 {
-    public string ServerUrl { get; set; } = "https://nexus.3-141-103-132.sslip.io";
+    public string ServerUrl { get; set; } = "https://api.n3xusapp.dev";
     public int HeartbeatIntervalSeconds { get; set; } = 15;
     public int SampleIntervalSeconds { get; set; } = 10;
     public int BatchUploadIntervalSeconds { get; set; } = 30;

@@ -3,7 +3,7 @@
 # Pairing is skipped when -PairingCode is omitted (re-install over an existing pairing).
 param(
   [string]$PairingCode,
-  [string]$Server = "https://nexus.3-141-103-132.sslip.io",
+  [string]$Server = "https://api.n3xusapp.dev",
   [string]$ServiceName = "NexusAgent",
   [string]$SourceDir = "$PSScriptRoot\..\publish",
   [string]$InstallDir = "$env:ProgramFiles\Nexus Agent"

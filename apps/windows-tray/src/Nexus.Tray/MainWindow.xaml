@@ -37,7 +37,7 @@
                     <Grid>
                         <StackPanel x:Name="PasswordStep">
                             <TextBlock Text="Server" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
-                            <TextBox x:Name="ServerBox" Text="https://nexus.3-141-103-132.sslip.io"/>
+                            <TextBox x:Name="ServerBox" Text="https://api.n3xusapp.dev"/>
                             <TextBlock Text="Username" Style="{StaticResource FieldLabel}"/>
                             <TextBox x:Name="UsernameBox"/>
                             <TextBlock Text="Password" Style="{StaticResource FieldLabel}"/>
