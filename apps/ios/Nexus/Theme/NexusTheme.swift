@@ -235,33 +235,49 @@ enum NexusFont {
     }
 }
 
-/// The Nexus mark (packages/design-tokens/logo): violet tile with a single-stroke white N.
+/// The Nexus mark (packages/design-tokens/logo/nexus-mark.svg): a folded ribbon N, blue to violet,
+/// drawn on a 64-unit grid. The diagonal passes over the left stem and under the right one.
 struct NexusMark: View {
     var size: CGFloat = 40
+    /// 0 to 1: the strokes grow in from their tops, matching the web loader's entrance.
     var drawProgress: CGFloat = 1
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-                .fill(NexusColors.accent)
-            NexusNShape()
-                .trim(from: 0, to: drawProgress)
-                .stroke(Color.white, style: StrokeStyle(lineWidth: size * 6.5 / 64, lineCap: .round, lineJoin: .round))
+        let u = size / 64
+        let shadow = Color(red: 5 / 255, green: 6 / 255, blue: 10 / 255).opacity(0.55)
+        ZStack(alignment: .topLeading) {
+            stem(u, x: 11, top: Color(hex: 0x8FA6FF), bottom: Color(hex: 0x4F5FF0), sheen: 0.28)
+            Path { p in
+                p.move(to: CGPoint(x: 17.5 * u, y: 19.5 * u))
+                p.addLine(to: CGPoint(x: 46.5 * u, y: 44.5 * u))
+            }
+            .trim(from: 0, to: drawProgress)
+            .stroke(
+                LinearGradient(colors: [Color(hex: 0x5A6BFF), Color(hex: 0x9B6DFF)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                style: StrokeStyle(lineWidth: 13 * u, lineCap: .round)
+            )
+            .shadow(color: shadow, radius: 1.6 * u, y: 1.5 * u)
+            stem(u, x: 40, top: Color(hex: 0xD2C2FF), bottom: Color(hex: 0x7C3AED), sheen: 0.32)
+                .shadow(color: shadow, radius: 1.6 * u, y: 1.5 * u)
         }
-        .frame(width: size, height: size)
+        .frame(width: size, height: size, alignment: .topLeading)
         .accessibilityHidden(true)
     }
-}
 
-struct NexusNShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let u = rect.width / 64
-        var p = Path()
-        p.move(to: CGPoint(x: 21 * u, y: 43 * u))
-        p.addLine(to: CGPoint(x: 21 * u, y: 21 * u))
-        p.addLine(to: CGPoint(x: 43 * u, y: 43 * u))
-        p.addLine(to: CGPoint(x: 43 * u, y: 21 * u))
-        return p
+    private func stem(_ u: CGFloat, x: CGFloat, top: Color, bottom: Color, sheen: Double) -> some View {
+        ZStack(alignment: .topLeading) {
+            Capsule()
+                .fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+                .frame(width: 13 * u, height: 38 * u)
+            Capsule()
+                .fill(Color.white.opacity(sheen))
+                .frame(width: 2.2 * u, height: 24 * u)
+                .offset(x: 2.5 * u, y: 3 * u)
+        }
+        .frame(width: 13 * u, height: 38 * u * max(drawProgress, 0.001), alignment: .top)
+        .clipped()
+        .offset(x: x * u, y: 13 * u)
     }
 }
 
