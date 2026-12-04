@@ -1,7 +1,0 @@
-packages:
-  - "apps/api"
-  - "packages/*"
-
-allowBuilds:
-  esbuild: true
-  msgpackr-extract: true

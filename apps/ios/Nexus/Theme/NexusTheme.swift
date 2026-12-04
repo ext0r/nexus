@@ -48,6 +48,8 @@ enum NexusTone {
     case warning
     case critical
     case neutral
+    /// In progress (in transit, out for delivery): violet, as on the web and the Windows tray.
+    case active
 
     var dot: Color {
         switch self {
@@ -55,6 +57,7 @@ enum NexusTone {
         case .warning: return NexusColors.warningDot
         case .critical: return NexusColors.criticalDot
         case .neutral: return NexusColors.offlineDot
+        case .active: return NexusColors.accentText
         }
     }
 
@@ -64,6 +67,7 @@ enum NexusTone {
         case .warning: return NexusColors.warningText
         case .critical: return NexusColors.criticalText
         case .neutral: return NexusColors.offlineText
+        case .active: return NexusColors.accentText
         }
     }
 
@@ -72,7 +76,7 @@ enum NexusTone {
         case .healthy: return Color(hex: 0x0F1612)
         case .warning: return Color(hex: 0x17130C)
         case .critical: return Color(hex: 0x180F11)
-        case .neutral: return Color(hex: 0x111316)
+        case .neutral, .active: return Color(hex: 0x111316)
         }
     }
 
@@ -96,7 +100,7 @@ enum NexusTone {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-        case .neutral:
+        case .neutral, .active:
             return LinearGradient(
                 colors: [Color(hex: 0x121418), Color(hex: 0x101114)],
                 startPoint: .topLeading,
@@ -111,6 +115,7 @@ enum NexusTone {
         case .warning: return NexusColors.warningBorder
         case .critical: return NexusColors.criticalBorder
         case .neutral: return NexusColors.border
+        case .active: return Color(hex: 0x2A1A52)
         }
     }
 
@@ -120,6 +125,7 @@ enum NexusTone {
         case .warning: return NexusColors.warningBg
         case .critical: return NexusColors.criticalBg
         case .neutral: return NexusColors.surfaceElevated
+        case .active: return Color(hex: 0x17112A)
         }
     }
 
@@ -127,7 +133,9 @@ enum NexusTone {
         switch status {
         case "online", "operational", "delivered":
             return .healthy
-        case "degraded", "out_for_delivery", "in_transit":
+        case "out_for_delivery", "in_transit":
+            return .active
+        case "degraded":
             return .warning
         case "critical", "outage", "exception", "offline":
             return .critical
@@ -148,6 +156,8 @@ extension Color {
 
 struct LiLiBackdropView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var beamLit = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -178,9 +188,130 @@ struct LiLiBackdropView: View {
                 }
                 .offset(x: 30, y: -20)
                 .ignoresSafeArea()
+
+                // the overhead beam and violet foot of the web stage; the beam lights once on appear
+                NexusBeam()
+                    .fill(LinearGradient(
+                        colors: [Color.white.opacity(0.16), NexusColors.accentText.opacity(0.07), Color.clear],
+                        startPoint: .top, endPoint: .bottom))
+                    .frame(maxWidth: 520)
+                    .frame(height: 430)
+                    .scaleEffect(x: 1, y: beamLit ? 1 : 0.15, anchor: .top)
+                    .opacity(beamLit ? 1 : 0)
+                    .ignoresSafeArea()
+
+                RadialGradient(
+                    colors: [NexusColors.accent.opacity(0.22), Color.clear],
+                    center: .bottom, startRadius: 10, endRadius: 420
+                )
+                .ignoresSafeArea()
             }
         }
         .accessibilityHidden(true)
+        .onAppear {
+            if reduceMotion { beamLit = true } else {
+                withAnimation(.easeOut(duration: 1.3).delay(0.15)) { beamLit = true }
+            }
+        }
+    }
+}
+
+struct NexusBeam: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + rect.width * 0.44, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.56, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Libre Caslon Display, bundled: the same serif as the web and the Windows tray.
+enum NexusFont {
+    static func serif(_ size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle) -> Font {
+        .custom("LibreCaslonDisplay-Regular", size: size, relativeTo: style)
+    }
+}
+
+/// The Nexus mark (packages/design-tokens/logo): violet tile with a single-stroke white N.
+struct NexusMark: View {
+    var size: CGFloat = 40
+    var drawProgress: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(NexusColors.accent)
+            NexusNShape()
+                .trim(from: 0, to: drawProgress)
+                .stroke(Color.white, style: StrokeStyle(lineWidth: size * 6.5 / 64, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct NexusNShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let u = rect.width / 64
+        var p = Path()
+        p.move(to: CGPoint(x: 21 * u, y: 43 * u))
+        p.addLine(to: CGPoint(x: 21 * u, y: 21 * u))
+        p.addLine(to: CGPoint(x: 43 * u, y: 43 * u))
+        p.addLine(to: CGPoint(x: 43 * u, y: 21 * u))
+        return p
+    }
+}
+
+/// The hand-drawn ring the web draws around one word (same path, on a 200x110 box).
+struct HandDrawnRing: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 200, sy = rect.height / 110
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        var p = Path()
+        p.move(to: pt(170, 22))
+        p.addCurve(to: pt(34, 20), control1: pt(140, 6), control2: pt(70, 4))
+        p.addCurve(to: pt(26, 84), control1: pt(6, 33), control2: pt(2, 64))
+        p.addCurve(to: pt(176, 86), control1: pt(56, 108), control2: pt(138, 110))
+        p.addCurve(to: pt(170, 20), control1: pt(202, 69), control2: pt(198, 34))
+        p.addCurve(to: pt(100, 9), control1: pt(150, 10), control2: pt(122, 8))
+        return p
+    }
+}
+
+/// Side-to-side shake for a rejected form, like the web and the tray.
+struct ShakeEffect: GeometryEffect {
+    var animatableData: CGFloat
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 6 * sin(animatableData * .pi * 4), y: 0))
+    }
+}
+
+/// Package status wording and tone, identical on web, Windows tray and iOS. Green only for delivered.
+enum PackageStatusText {
+    static func label(_ status: String) -> String {
+        switch status {
+        case "delivered": return "Delivered"
+        case "out_for_delivery": return "Out for delivery"
+        case "in_transit": return "In transit"
+        case "info_received": return "Label created"
+        case "pending": return "Pending"
+        case "exception": return "Exception"
+        case "expired": return "Expired"
+        default: return status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    static func tone(_ status: String) -> NexusTone {
+        switch status {
+        case "delivered": return .healthy
+        case "out_for_delivery", "in_transit": return .active
+        case "exception": return .critical
+        case "expired": return .warning
+        default: return .neutral
+        }
     }
 }
 

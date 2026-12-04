@@ -79,10 +79,7 @@ struct PackagesView: View {
                 FlowFinCategoryChip(text: pkg.trackingSource == "email_parsed" ? "Email-tracked" : pkg.carrierName)
             }
             Spacer()
-            FlowFinStatusBadge(
-                label: pkg.status.replacingOccurrences(of: "_", with: " ").capitalized,
-                isPrimary: isDelivered
-            )
+            StatusPill(label: PackageStatusText.label(pkg.status), tone: PackageStatusText.tone(pkg.status))
         }
         .padding(.vertical, 6)
     }
@@ -108,9 +105,9 @@ struct PackageDetailView: View {
                                 .font(.title3.weight(.semibold))
                                 .foregroundStyle(NexusColors.textPrimary)
                             Spacer()
-                            FlowFinStatusBadge(
-                                label: detail.package.status.replacingOccurrences(of: "_", with: " ").capitalized,
-                                isPrimary: detail.package.status == "delivered"
+                            StatusPill(
+                                label: PackageStatusText.label(detail.package.status),
+                                tone: PackageStatusText.tone(detail.package.status)
                             )
                         }
                         Text(detail.package.trackingNumber)

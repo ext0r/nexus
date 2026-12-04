@@ -6,6 +6,8 @@
 
 Nexus is a private, self-hosted personal management and monitoring platform that connects unified email inboxes, package tracking, Windows 11 desktop telemetry and analytics, XCC server monitoring, centralized notifications, and a Qwen AI assistant through one central VPS backend.
 
+> **Branches:** this `ios` branch holds the SwiftUI iPhone app (`apps/ios`); every push builds an unsigned `Nexus.ipa` for Sideloadly in GitHub Actions. Client apps live on [`main`](../../tree/main), the API and infrastructure on [`server`](../../tree/server).
+
 ---
 
 ## Core Architecture
