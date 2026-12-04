@@ -2560,6 +2560,209 @@ canvas.telemetry-canvas {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* =========================================================================
+   SIGN-IN STAGE (console while signed out)
+   The same stage as the landing page: overhead beam, streaks, violet foot,
+   a serif welcome with a drawn ring, and the form as a Nexus panel.
+   ========================================================================= */
+.is-signed-out .console-rail,
+.is-signed-out .console-topbar {
+  display: none;
+}
+
+.is-signed-out .console-layout,
+.is-signed-out .console-main-wrap {
+  display: block;
+  min-height: 100vh;
+}
+
+.is-signed-out .console-main {
+  position: relative;
+  isolation: isolate;
+  max-width: none;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 48px 20px;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(100deg, rgba(255, 255, 255, 0) 0 34px, rgba(255, 255, 255, 0.04) 44px, rgba(255, 255, 255, 0) 74px),
+    radial-gradient(ellipse 46% 60% at 50% 0%, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 70%),
+    radial-gradient(ellipse 70% 40% at 50% 100%, rgba(124, 58, 237, 0.22), rgba(124, 58, 237, 0) 70%),
+    #02040B;
+}
+
+.is-signed-out .console-main::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 0;
+  width: min(520px, 80vw);
+  height: 70%;
+  transform: translateX(-50%);
+  transform-origin: top center;
+  clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(167, 139, 250, 0.08) 60%, rgba(167, 139, 250, 0) 100%);
+  pointer-events: none;
+  animation: lx-beam 1300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.auth-hero,
+.auth-back {
+  display: none;
+}
+
+.is-signed-out .auth-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 700;
+  animation: lx-fade 600ms ease-out both;
+}
+
+.auth-brand:hover {
+  text-decoration: none;
+}
+
+.auth-hero-title {
+  margin: 0;
+  font: 400 clamp(2.75rem, 6vw, 4.5rem)/1.02 "Libre Caslon Display", Georgia, serif;
+  letter-spacing: -0.02em;
+  animation: lx-focus 800ms cubic-bezier(0.16, 1, 0.3, 1) 100ms both;
+}
+
+.auth-hero .lx-ring path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  animation: lx-draw 900ms cubic-bezier(0.65, 0, 0.35, 1) 700ms forwards;
+}
+
+.auth-hero-sub {
+  margin: 0;
+  max-width: 42ch;
+  font-size: 15px;
+  color: var(--nx-text-secondary);
+  text-wrap: balance;
+  animation: lx-rise 700ms cubic-bezier(0.16, 1, 0.3, 1) 250ms both;
+}
+
+.is-signed-out .auth-card-flow {
+  width: 100%;
+  max-width: 440px;
+  background: #0F1115;
+  border: 1px solid #1E212A;
+  border-radius: 14px;
+  overflow: hidden;
+  animation: lx-rise-far 900ms cubic-bezier(0.16, 1, 0.3, 1) 300ms both;
+}
+
+.is-signed-out .auth-card-flow.is-shaking {
+  animation: lx-shake 340ms cubic-bezier(0.36, 0, 0.64, 1);
+}
+
+@keyframes lx-shake {
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+@keyframes lx-step-in {
+  from { opacity: 0; transform: translateX(16px); }
+}
+
+.is-signed-out .auth-card-flow .form-body:not(.hidden) {
+  animation: lx-step-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.is-signed-out .auth-card-flow .error-banner:not(.hidden),
+.is-signed-out .auth-card-flow .success-banner:not(.hidden) {
+  animation: lx-fade 200ms ease-out both;
+}
+
+.is-signed-out .auth-card-flow .field-input {
+  transition: border-color 150ms, box-shadow 150ms;
+}
+
+.is-signed-out .auth-card-flow .field-input:focus {
+  outline: none;
+  border-color: var(--nx-accent-text);
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.18);
+}
+
+.is-signed-out #totp-code {
+  font-size: 22px;
+  letter-spacing: 0.32em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.is-signed-out .auth-card-flow .btn-white {
+  border-radius: 999px;
+}
+
+/* waiting on the server: a thin sweep along the button's foot */
+.btn[aria-busy="true"] {
+  position: relative;
+  overflow: hidden;
+  cursor: progress;
+}
+
+.btn[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 40%;
+  height: 2px;
+  background: var(--nx-accent);
+  animation: lx-sweep 1000ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.is-signed-out .auth-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--nx-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-signed-out .console-main::before,
+  .auth-brand,
+  .auth-hero-title,
+  .auth-hero-sub,
+  .is-signed-out .auth-card-flow,
+  .is-signed-out .auth-card-flow.is-shaking,
+  .is-signed-out .auth-card-flow .form-body:not(.hidden),
+  .btn[aria-busy="true"]::after {
+    animation: none;
+  }
+  .auth-hero .lx-ring path {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  .btn[aria-busy="true"]::after {
+    width: 100%;
+    opacity: 0.6;
+  }
+}
 `;
 
 // Served only inside <noscript>: without the script the loader never runs, so show the page as-is.

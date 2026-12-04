@@ -19,7 +19,8 @@ import {
   signChallengeToken,
   verifyChallengeToken
 } from "../crypto/tokens.js";
-import { generateTotpSecret, verifyTotpCode } from "../crypto/totp.js";
+import { LoginGuard, TotpReplayGuard } from "../crypto/login-guard.js";
+import { generateTotpSecret, matchTotpStep } from "../crypto/totp.js";
 import { AppHttpError } from "../errors/http-error.js";
 import { requireScopes } from "../plugins/auth.js";
 import type { AuthRepository, UserRecord } from "../repositories/auth.repository.js";
@@ -27,6 +28,17 @@ import type { AuthRepository, UserRecord } from "../repositories/auth.repository
 const ACCESS_TTL_SECONDS = 900; // 15 minutes
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const CHALLENGE_TTL_SECONDS = 300; // 5 minutes
+
+function assertNotLocked(guard: LoginGuard, key: string): void {
+  const retryAfter = guard.retryAfterSeconds(key);
+  if (retryAfter > 0) {
+    throw new AppHttpError(
+      429,
+      "ACCOUNT_LOCKED",
+      `Too many failed attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`
+    );
+  }
+}
 
 const PlatformSchema = Type.Union([
   Type.Literal("windows_desktop"),
@@ -144,6 +156,11 @@ export function registerAuthRoutes(
   authRepo: AuthRepository
 ): void {
   const requireClient = requireScopes(config, authRepo, ["client:full"]);
+  const loginGuard = new LoginGuard();
+  const totpReplayGuard = new TotpReplayGuard();
+  let dummyHash: Promise<string> | null = null;
+  const dummyPasswordHash = (): Promise<string> =>
+    (dummyHash ??= hashPassword(generateOpaqueToken(24)));
 
   app.post(
     "/api/v1/auth/bootstrap",
@@ -220,10 +237,17 @@ export function registerAuthRoutes(
         deviceFingerprint?: string;
       };
 
+      const loginKey = "login:" + body.username.toLowerCase();
+      assertNotLocked(loginGuard, loginKey);
+
       const user = await authRepo.findUserByUsername(body.username.toLowerCase());
-      const passwordValid = user ? await verifyPassword(user.passwordHash, body.password) : false;
+      // Unknown usernames still pay for one Argon2 verify, so response time does not reveal which names exist.
+      const passwordValid = user
+        ? await verifyPassword(user.passwordHash, body.password)
+        : (await verifyPassword(await dummyPasswordHash(), body.password)) && false;
 
       if (!user || !passwordValid) {
+        loginGuard.recordFailure(loginKey);
         await authRepo.appendSecurityEvent({
           actorType: "system",
           actorId: user?.id ?? null,
@@ -233,6 +257,8 @@ export function registerAuthRoutes(
         });
         throw new AppHttpError(401, "INVALID_CREDENTIALS", "Invalid username or password.");
       }
+
+      loginGuard.reset(loginKey);
 
       if (user.totpEnabled) {
         const challengeToken = await signChallengeToken(
@@ -327,7 +353,8 @@ export function registerAuthRoutes(
       }
 
       const secretBase32 = decryptSecret(user.totpSecretEnc, config.NEXUS_ENCRYPTION_KEY);
-      if (!verifyTotpCode(secretBase32, body.code)) {
+      const step = matchTotpStep(secretBase32, body.code);
+      if (step === null || !totpReplayGuard.accept(user.id, step)) {
         throw new AppHttpError(401, "INVALID_TOTP_CODE", "Verification code is invalid.");
       }
 
@@ -369,13 +396,19 @@ export function registerAuthRoutes(
         throw new AppHttpError(401, "INVALID_CHALLENGE_TOKEN", "2FA challenge token is invalid or expired.");
       }
 
+      const twoFactorKey = "2fa:" + userId;
+      assertNotLocked(loginGuard, twoFactorKey);
+
       const user = await authRepo.findUserById(userId);
       if (!user || !user.totpEnabled) {
         throw new AppHttpError(401, "INVALID_CHALLENGE_TOKEN", "2FA is not active for this account.");
       }
 
       const secretBase32 = decryptSecret(user.totpSecretEnc, config.NEXUS_ENCRYPTION_KEY);
-      if (!verifyTotpCode(secretBase32, body.code)) {
+      const step = matchTotpStep(secretBase32, body.code);
+      // A code is accepted once: a replayed (already used) step fails like a wrong code.
+      if (step === null || !totpReplayGuard.accept(user.id, step)) {
+        loginGuard.recordFailure(twoFactorKey);
         await authRepo.appendSecurityEvent({
           actorType: "user",
           actorId: user.id,
@@ -384,6 +417,8 @@ export function registerAuthRoutes(
         });
         throw new AppHttpError(401, "INVALID_TOTP_CODE", "Invalid 2FA verification code.");
       }
+
+      loginGuard.reset(twoFactorKey);
 
       const tokens = await issueInteractiveSession({
         config,

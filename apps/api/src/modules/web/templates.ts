@@ -223,7 +223,7 @@ export function renderLoginPage(): string {
   <meta name="theme-color" content="#050608">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
-<body class="console-body">
+<body class="console-body is-signed-out">
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <div class="console-layout">
@@ -348,6 +348,11 @@ export function renderLoginPage(): string {
       </header>
 
       <main id="main" class="console-main">
+        <div class="auth-hero">
+          <a class="auth-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>Nexus</span></a>
+          <p class="auth-hero-title">Welcome <span class="lx-ringed">back<svg class="lx-ring" viewBox="0 0 200 110" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M170 22C140 6 70 4 34 20 6 33 2 64 26 84c30 24 112 26 150 2 26-17 22-52-6-66-20-10-48-12-70-11"/></svg></span>.</p>
+          <p class="auth-hero-sub">Private console. Argon2 passwords, authenticator codes that work once, and accounts that lock after repeated failures.</p>
+        </div>
         <div id="auth-card" class="auth-card-flow">
           <div class="tab-row" role="tablist" aria-label="Authentication mode">
             <button id="tab-signin" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="form-signin">Sign in</button>
@@ -418,6 +423,7 @@ export function renderLoginPage(): string {
             </div>
           </form>
         </div>
+        <a class="auth-back" href="/">Back to overview</a>
 
         <section id="session-panel" class="hidden" aria-live="polite" aria-labelledby="console-title">
           <div class="console-heading-row">

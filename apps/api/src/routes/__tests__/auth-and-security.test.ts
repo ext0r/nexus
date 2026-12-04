@@ -45,9 +45,9 @@ async function createTestApp() {
   return { app, authRepo };
 }
 
-function generateTotpFromUri(otpauthUri: string): string {
+function generateTotpFromUri(otpauthUri: string, stepOffset = 0): string {
   const parsed = OTPAuth.URI.parse(otpauthUri);
-  return parsed.generate();
+  return parsed.generate({ timestamp: Date.now() + stepOffset * 30_000 });
 }
 
 describe("Auth, TOTP 2FA, Session Rotation, Pairing, and Security Center", () => {
@@ -161,13 +161,29 @@ describe("Auth, TOTP 2FA, Session Rotation, Pairing, and Security Center", () =>
         url: "/api/v1/auth/2fa/verify",
         payload: {
           challengeToken: challengeBody.challengeToken,
-          code: generateTotpFromUri(bootBody.totp.otpauthUri),
+          code: generateTotpFromUri(bootBody.totp.otpauthUri, 1),
           deviceName: "iPhone 17 Pro Max",
           platform: "ios",
           deviceFingerprint: "ios-1"
         }
       });
       expect(good2fa.statusCode).toBe(200);
+
+      // the same code cannot be used twice (replay protection)
+      const challengeAgain = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { username: "xtor", password: "StrongNexusPassword!2026" }
+      });
+      expect(challengeAgain.statusCode).toBe(200);
+      const again = challengeAgain.json<{ requires2fa: boolean; challengeToken: string }>();
+      expect(again.requires2fa).toBe(true);
+      const replayed2fa = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/2fa/verify",
+        payload: { challengeToken: again.challengeToken, code: generateTotpFromUri(bootBody.totp.otpauthUri, 1) }
+      });
+      expect(replayed2fa.statusCode).toBe(401);
       const sessionTokens = good2fa.json<AuthTokensResponse>();
 
       // Rotate refresh token legitimately

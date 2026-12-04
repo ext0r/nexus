@@ -61,7 +61,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const realtimeHub = deps.realtimeHub ?? new RealtimeHub();
 
   const app = Fastify({
-    trustProxy: true,
+    // Only Caddy on the private Docker network is a trusted proxy; trusting any address would let clients spoof their IP via X-Forwarded-For.
+    trustProxy: ["loopback", "linklocal", "uniquelocal"],
     logger:
       config.NODE_ENV === "test"
         ? false

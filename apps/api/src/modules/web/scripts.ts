@@ -564,6 +564,11 @@ function showError(msg) {
   if (successBox) successBox.classList.add("hidden");
   if (errorText) errorText.textContent = msg;
   if (errorBox) errorBox.classList.remove("hidden");
+  if (authCard) {
+    authCard.classList.remove("is-shaking");
+    void authCard.offsetWidth;
+    authCard.classList.add("is-shaking");
+  }
 }
 
 function showSuccess(msg) {
@@ -700,6 +705,7 @@ function handleSessionExpired() {
   document.getElementById("bell-link")?.classList.add("hidden");
   sessionPanel?.classList.add("hidden");
   authCard?.classList.remove("hidden");
+  document.body.classList.add("is-signed-out");
   showError("Session expired. Please sign in again.");
 }
 
@@ -2043,6 +2049,7 @@ function setActiveView(viewName) {
 }
 
 async function renderAuthenticatedSession(session) {
+  document.body.classList.remove("is-signed-out");
   authCard?.classList.add("hidden");
   sessionPanel?.classList.remove("hidden");
   document.getElementById("rail-public-nav")?.classList.add("hidden");
@@ -2267,6 +2274,7 @@ formSignin?.addEventListener("submit", async (e) => {
 
   lastSigninMeta = { deviceName };
   submitBtn?.setAttribute("disabled", "true");
+  submitBtn?.setAttribute("aria-busy", "true");
   try {
     const result = await rawFetchJson("/api/v1/auth/login", {
       method: "POST",
@@ -2293,6 +2301,7 @@ formSignin?.addEventListener("submit", async (e) => {
     showError(err instanceof Error ? err.message : "Sign in failed.");
   } finally {
     submitBtn?.removeAttribute("disabled");
+    submitBtn?.removeAttribute("aria-busy");
   }
 });
 
@@ -2307,6 +2316,7 @@ formTotp?.addEventListener("submit", async (e) => {
 
   const submitBtn = document.getElementById("totp-submit");
   submitBtn?.setAttribute("disabled", "true");
+  submitBtn?.setAttribute("aria-busy", "true");
   try {
     const result = await rawFetchJson("/api/v1/auth/2fa/verify", {
       method: "POST",
@@ -2325,6 +2335,7 @@ formTotp?.addEventListener("submit", async (e) => {
     showError(err instanceof Error ? err.message : "2FA verification failed.");
   } finally {
     submitBtn?.removeAttribute("disabled");
+    submitBtn?.removeAttribute("aria-busy");
   }
 });
 
@@ -2346,6 +2357,7 @@ formBootstrap?.addEventListener("submit", async (e) => {
 
   const submitBtn = document.getElementById("boot-submit");
   submitBtn?.setAttribute("disabled", "true");
+  submitBtn?.setAttribute("aria-busy", "true");
   try {
     const created = await rawFetchJson("/api/v1/auth/bootstrap", {
       method: "POST",
@@ -2364,6 +2376,7 @@ formBootstrap?.addEventListener("submit", async (e) => {
     showError(err instanceof Error ? err.message : "Unable to initialize owner account.");
   } finally {
     submitBtn?.removeAttribute("disabled");
+    submitBtn?.removeAttribute("aria-busy");
   }
 });
 
@@ -2406,6 +2419,7 @@ document.getElementById("signout-btn")?.addEventListener("click", async () => {
   document.getElementById("bell-link")?.classList.add("hidden");
   sessionPanel?.classList.add("hidden");
   authCard?.classList.remove("hidden");
+  document.body.classList.add("is-signed-out");
   switchTab("signin");
   showSuccess("Signed out.");
 });

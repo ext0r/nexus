@@ -21,10 +21,11 @@ export function generateTotpSecret(username: string): {
   };
 }
 
-export function verifyTotpCode(secretBase32: string, code: string): boolean {
+/** Returns the absolute time step the code matched (for replay tracking), or null when invalid. */
+export function matchTotpStep(secretBase32: string, code: string, now = Date.now()): number | null {
   const sanitized = code.trim().replace(/\s+/g, "");
   if (!/^\d{6}$/.test(sanitized)) {
-    return false;
+    return null;
   }
 
   const totp = new OTPAuth.TOTP({
@@ -35,6 +36,10 @@ export function verifyTotpCode(secretBase32: string, code: string): boolean {
     secret: OTPAuth.Secret.fromBase32(secretBase32)
   });
 
-  const delta = totp.validate({ token: sanitized, window: 1 });
-  return delta !== null;
+  const delta = totp.validate({ token: sanitized, window: 1, timestamp: now });
+  return delta === null ? null : Math.floor(now / 1000 / 30) + delta;
+}
+
+export function verifyTotpCode(secretBase32: string, code: string): boolean {
+  return matchTotpStep(secretBase32, code) !== null;
 }
