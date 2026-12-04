@@ -246,11 +246,8 @@ button {
   animation: lx-draw 700ms var(--lx-draw) 380ms forwards;
 }
 
-.lx-loader .lx-tile path {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  opacity: 0;
-  animation: lx-draw 420ms var(--lx-ease) 120ms forwards;
+.lx-loader .lx-logo {
+  animation: lx-pop 600ms var(--lx-ease) 120ms both;
 }
 
 .lx-track {
@@ -282,36 +279,30 @@ button {
 @keyframes lx-reveal { to { visibility: visible; } }
 @keyframes lx-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes lx-draw { from { opacity: var(--lx-o, 1); } to { stroke-dashoffset: 0; opacity: var(--lx-o, 1); } }
-@keyframes lx-focus { from { opacity: 0; filter: blur(10px); transform: translateY(0.12em); } }
 @keyframes lx-rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes lx-rise-far { from { opacity: 0; transform: translateY(48px); } }
 @keyframes lx-fade { from { opacity: 0; } }
+@keyframes lx-pop { from { opacity: 0; transform: scale(0.82); } }
+/* slide up from behind the line's own edge; the clip stays put while the text moves, then drops so the ring can overflow */
+@keyframes lx-mask-up {
+  from { transform: translateY(100%); clip-path: inset(-100% -50% 100% -50%); }
+  to { transform: none; clip-path: inset(-30% -50% -30% -50%); }
+}
 
-/* ---- brand tile, header ---- */
-.lx-tile {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--nx-accent);
-  display: inline-grid;
-  place-items: center;
+/* ---- brand mark, header ---- */
+.lx-logo {
+  width: 30px;
+  height: 30px;
   flex: 0 0 auto;
 }
 
-.lx-tile svg {
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: #FFFFFF;
-  stroke-width: 6.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.lx-logo-big {
+  width: 48px;
+  height: 48px;
 }
 
-.lx-tile-big {
-  width: 44px;
-  height: 44px;
-  border-radius: 11px;
+.lx-dot {
+  color: var(--nx-accent-text);
 }
 
 .lx-top {
@@ -717,7 +708,7 @@ button {
 }
 
 /* ---- motion: runs only once the loader has gone (body.go) ---- */
-.go .lx-w { animation: lx-focus 800ms var(--lx-ease) both; }
+.go .lx-w { animation: lx-mask-up 900ms var(--lx-ease) backwards; }
 .go .lx-w:nth-child(2) { animation-delay: 140ms; }
 .go .lx-w:nth-child(3) { animation-delay: 280ms; }
 .go .lx-hero .lx-ring path,
@@ -831,7 +822,6 @@ button {
   .go .lx-close .lx-ring path,
   .go .lx-doodle path,
   .lx-loader path,
-  .lx-loader .lx-tile path,
   .lx-loader-ring path { stroke-dashoffset: 0; opacity: var(--lx-o, 1); }
   .lx-track span { width: 100%; opacity: 0.5; }
   .go .lx-steps::before { transition: none; transform: scaleX(1); }
@@ -1426,17 +1416,6 @@ button {
   text-decoration: none;
 }
 
-.rail-logo-tile {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--nx-accent);
-  color: #FFFFFF;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .rail-nav {
   display: flex;
   flex-direction: column;
@@ -2019,10 +1998,6 @@ button {
 .console-rail {
   background: #0A0A0A;
   border-right: 1px solid #1E1E1E;
-}
-
-.rail-logo-tile {
-  background: linear-gradient(135deg, #6366F1, #7C3AED);
 }
 
 .rail-section-label {
@@ -2637,7 +2612,7 @@ canvas.telemetry-canvas {
   margin: 0;
   font: 400 clamp(2.75rem, 6vw, 4.5rem)/1.02 "Libre Caslon Display", Georgia, serif;
   letter-spacing: -0.02em;
-  animation: lx-focus 800ms cubic-bezier(0.16, 1, 0.3, 1) 100ms both;
+  animation: lx-mask-up 900ms cubic-bezier(0.16, 1, 0.3, 1) 100ms backwards;
 }
 
 .auth-hero .lx-ring path {

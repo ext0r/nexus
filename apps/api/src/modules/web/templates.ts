@@ -17,7 +17,7 @@ export function renderLandingPage(): string {
   <div class="lx-loader" role="status" aria-live="polite">
     <div class="lx-loader-mark" aria-hidden="true">
       <svg class="lx-loader-ring" viewBox="0 0 92 92"><path pathLength="1" d="M70 14C55 4 30 5 17 18 3 32 4 58 19 73c16 15 42 16 57 2 15-14 15-40 1-55-8-8-20-12-31-12"/></svg>
-      <span class="lx-tile lx-tile-big" aria-hidden="true"><svg viewBox="0 0 64 64"><path pathLength="1" d="M21 43V21L43 43V21"/></svg></span>
+      <img class="lx-logo lx-logo-big" src="/favicon.svg" alt="" width="48" height="48">
     </div>
     <div class="lx-track" aria-hidden="true"><span></span></div>
     <span class="sr-only">Loading Nexus</span>
@@ -26,7 +26,7 @@ export function renderLandingPage(): string {
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <header class="lx-top" id="top">
-    <a class="lx-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 64 64"><path pathLength="1" d="M21 43V21L43 43V21"/></svg></span><span>Nexus</span></a>
+    <a class="lx-brand" href="/"><img class="lx-logo" src="/favicon.svg" alt="" width="30" height="30"><span>Nexus<span class="lx-dot">.</span></span></a>
     <nav class="lx-nav" aria-label="Primary">
       <a href="/" aria-current="page">Overview</a>
       <a href="/status">Status</a>
@@ -233,12 +233,8 @@ export function renderLoginPage(): string {
     <aside class="console-rail" aria-label="Workspace navigation">
       <div>
         <a class="rail-brand" href="/">
-          <span class="rail-logo-tile" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M3 12V4L13 12V4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </span>
-          <span>Nexus</span>
+          <img class="lx-logo" src="/favicon.svg" alt="" width="28" height="28">
+          <span>Nexus<span class="lx-dot">.</span></span>
         </a>
 
         <nav id="rail-public-nav" class="rail-nav" aria-label="Public navigation">
@@ -352,7 +348,7 @@ export function renderLoginPage(): string {
 
       <main id="main" class="console-main">
         <div class="auth-hero">
-          <a class="auth-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 64 64"><path pathLength="1" d="M21 43V21L43 43V21"/></svg></span><span>Nexus</span></a>
+          <a class="auth-brand" href="/"><img class="lx-logo" src="/favicon.svg" alt="" width="30" height="30"><span>Nexus<span class="lx-dot">.</span></span></a>
           <p class="auth-hero-title">Welcome <span class="lx-ringed">back<svg class="lx-ring" viewBox="0 0 200 110" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M170 22C140 6 70 4 34 20 6 33 2 64 26 84c30 24 112 26 150 2 26-17 22-52-6-66-20-10-48-12-70-11"/></svg></span>.</p>
           <p class="auth-hero-sub">Private console. Argon2 passwords, authenticator codes that work once, and accounts that lock after repeated failures.</p>
         </div>
