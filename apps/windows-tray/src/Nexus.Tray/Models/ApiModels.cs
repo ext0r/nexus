@@ -130,7 +130,26 @@ public sealed record ChatTurn(string Role, string Content);
 
 public sealed record AssistantAction(string Tool, string Summary);
 
-public sealed record AssistantReply(string Reply, IReadOnlyList<AssistantAction> Actions, string Model);
+public sealed record PendingControl(string Id, string Summary);
+
+public sealed record AssistantReply(
+    string Reply,
+    IReadOnlyList<AssistantAction> Actions,
+    string Model,
+    IReadOnlyList<PendingControl>? Pending,
+    IReadOnlyList<PendingControl>? Screenshots);
+
+public sealed record ScreenInfo(int Index, string Name, int Width, int Height, bool Primary);
+
+public sealed record ControlCommandWire(string Id, string Kind, System.Text.Json.JsonElement Screen, string? Name);
+
+public sealed record ControlPoll(IReadOnlyList<ControlCommandWire> Commands);
+
+public sealed record ControlDevice(string DeviceId, string Name, bool Online, string LastSeenAt, IReadOnlyList<ScreenInfo> Screens);
+
+public sealed record ControlDeviceList(IReadOnlyList<ControlDevice> Devices);
+
+public sealed record ControlCommandInfo(string Id, string DeviceName, string Kind, string Summary, string Status, string? Message, bool HasImage);
 
 public sealed record ApiErrorBody(string Code, string Message);
 

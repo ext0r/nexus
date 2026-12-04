@@ -147,3 +147,34 @@ public class ApiClientTests
         Assert.Equal(429, ex.Status);
     }
 }
+
+public class RemoteControlTests
+{
+    [Theory]
+    [InlineData("lsass")]
+    [InlineData("csrss.exe")]
+    [InlineData("Nexus.Tray")]
+    [InlineData("SVCHOST")]
+    public void Never_closes_windows_or_nexus_processes(string name)
+    {
+        var (ok, message) = RemoteControlAgent.CloseApp(name);
+        Assert.False(ok);
+        Assert.Contains("stays running", message);
+    }
+
+    [Fact]
+    public void Reports_an_app_that_is_not_running()
+    {
+        var (ok, message) = RemoteControlAgent.CloseApp("no-such-app-" + Guid.NewGuid().ToString("N"));
+        Assert.False(ok);
+        Assert.StartsWith("No running app", message);
+    }
+
+    [Fact]
+    public void Lists_at_least_one_screen()
+    {
+        var screens = RemoteControlAgent.ListScreens();
+        Assert.NotEmpty(screens);
+        Assert.Contains(screens, s => s.Primary);
+    }
+}

@@ -130,6 +130,46 @@ public sealed class NexusApiClient : IDisposable
         return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", new { messages = turns }, authorized: true, timeout.Token);
     }
 
+    // ---------- remote control ----------
+
+    public Task<ControlPoll> PollControlAsync(string deviceId, string name, IReadOnlyList<ScreenInfo> screens, CancellationToken ct = default) =>
+        SendAsync<ControlPoll>(HttpMethod.Post, "api/v1/control/poll", new { deviceId, name, screens }, authorized: true, ct);
+
+    public Task<JsonElement> ReportControlAsync(string id, string deviceId, bool ok, string message, string? imageJpegBase64, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"api/v1/control/commands/{Uri.EscapeDataString(id)}/result",
+            imageJpegBase64 is null ? new { deviceId, ok, message } : new { deviceId, ok, message, imageJpegBase64 }, authorized: true, ct);
+
+    public Task<ControlDeviceList> GetControlDevicesAsync(CancellationToken ct = default) =>
+        SendAsync<ControlDeviceList>(HttpMethod.Get, "api/v1/control/devices", null, authorized: true, ct);
+
+    /// <summary>A button press in this app; the press is the confirmation.</summary>
+    public Task<ControlCommandInfo> SendControlAsync(string deviceId, string kind, object? screen = null, string? name = null, CancellationToken ct = default) =>
+        SendAsync<ControlCommandInfo>(HttpMethod.Post, "api/v1/control/commands",
+            new Dictionary<string, object?> { ["deviceId"] = deviceId, ["kind"] = kind, ["screen"] = screen, ["name"] = name }
+                .Where(kv => kv.Value is not null).ToDictionary(), authorized: true, ct);
+
+    public Task<ControlCommandInfo> GetControlAsync(string id, CancellationToken ct = default) =>
+        SendAsync<ControlCommandInfo>(HttpMethod.Get, "api/v1/control/commands/" + Uri.EscapeDataString(id), null, authorized: true, ct);
+
+    public Task<ControlCommandInfo> DecideControlAsync(string id, bool confirm, CancellationToken ct = default) =>
+        SendAsync<ControlCommandInfo>(HttpMethod.Post, $"api/v1/control/commands/{Uri.EscapeDataString(id)}/{(confirm ? "confirm" : "cancel")}", null, authorized: true, ct);
+
+    public async Task<byte[]> GetControlImageAsync(string id, CancellationToken ct = default)
+    {
+        if (_accessToken is null) await RefreshAsync(ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"api/v1/control/commands/{Uri.EscapeDataString(id)}/image");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            using var response = await _http.SendAsync(request, timeout.Token);
+            if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) { await RefreshAsync(ct); continue; }
+            if (!response.IsSuccessStatusCode) throw new NexusApiException((int)response.StatusCode, "NO_IMAGE", "The screenshot is no longer available.");
+            return await response.Content.ReadAsByteArrayAsync(ct);
+        }
+    }
+
     public async Task SignOutAsync(CancellationToken ct = default)
     {
         try

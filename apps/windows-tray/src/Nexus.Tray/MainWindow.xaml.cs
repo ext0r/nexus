@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
     private readonly SessionStore _store = new(SessionStore.DefaultPath);
     private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(60) };
     private NexusApiClient? _api;
+    private RemoteControlAgent? _control;
     private string? _challengeToken;
     private string _displayName = "";
     private IReadOnlyList<PackageSummary> _packages = [];
@@ -93,6 +95,8 @@ public partial class MainWindow : Window
     private void ShowSignIn()
     {
         _poll.Stop();
+        _control?.Dispose();
+        _control = null;
         DashboardView.Visibility = Visibility.Collapsed;
         SignInView.Visibility = Visibility.Visible;
         PasswordStep.Visibility = Visibility.Visible;
@@ -229,6 +233,8 @@ public partial class MainWindow : Window
         DashboardView.Visibility = Visibility.Visible;
         Motion.RiseIn(DashboardView, 0, 24, 700);
         _poll.Start();
+        _control?.Dispose();
+        _control = new RemoteControlAgent(_api!, (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)));
         await RefreshNowAsync();
     }
 
@@ -304,6 +310,7 @@ public partial class MainWindow : Window
         else if (NavPc.IsChecked == true) RenderPc();
         else if (NavServers.IsChecked == true) RenderServers();
         else if (NavAsk.IsChecked == true) RenderAssistant();
+        else if (NavControl.IsChecked == true) RenderControl();
         else RenderOverview(unread);
     }
 
@@ -573,7 +580,8 @@ public partial class MainWindow : Window
     // ---------- assistant ----------
 
     private readonly List<ChatTurn> _chat = [];
-    private readonly List<(bool FromUser, string Text, IReadOnlyList<AssistantAction> Actions, bool Error)> _bubbles = [];
+    private readonly List<(bool FromUser, string Text, IReadOnlyList<AssistantAction> Actions, bool Error, IReadOnlyList<PendingControl> Pending, IReadOnlyList<PendingControl> Shots)> _bubbles = [];
+    private readonly Dictionary<string, string> _decided = [];
     private bool _thinking;
 
     private void RenderAssistant()
@@ -601,7 +609,7 @@ public partial class MainWindow : Window
             Rows.Children.Add(prompts);
         }
 
-        foreach (var (fromUser, text, actions, error) in _bubbles)
+        foreach (var (fromUser, text, actions, error, pending, shots) in _bubbles)
         {
             var stack = new StackPanel();
             stack.Children.Add(new TextBlock
@@ -613,6 +621,8 @@ public partial class MainWindow : Window
             });
             foreach (var a in actions)
                 stack.Children.Add(new TextBlock { Text = "✓ " + a.Summary, FontSize = 12, Margin = new Thickness(0, 6, 0, 0), Foreground = (Brush)FindResource("AccentText") });
+            foreach (var p in pending) stack.Children.Add(ConfirmBox(p));
+            foreach (var shot in shots) stack.Children.Add(Screenshot(shot.Id, shot.Summary));
             Rows.Children.Add(new Border
             {
                 Child = stack,
@@ -637,26 +647,196 @@ public partial class MainWindow : Window
         var content = text.Trim();
         if (content.Length == 0 || _thinking || _api is null) return;
         _chat.Add(new ChatTurn("user", content));
-        _bubbles.Add((true, content, [], false));
+        _bubbles.Add((true, content, [], false, [], []));
         _thinking = true;
         RenderView();
         try
         {
             var reply = await _api.ChatAsync(_chat.TakeLast(20).ToList());
             _chat.Add(new ChatTurn("assistant", reply.Reply));
-            _bubbles.Add((false, reply.Reply, reply.Actions, false));
+            _bubbles.Add((false, reply.Reply, reply.Actions, false, reply.Pending ?? [], reply.Screenshots ?? []));
             if (reply.Actions.Count > 0) _ = RefreshNowAsync();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
         {
             _chat.RemoveAt(_chat.Count - 1);
-            _bubbles.Add((false, ex is HttpRequestException ? "Could not reach the server." : ex.Message, [], true));
+            _bubbles.Add((false, ex is HttpRequestException ? "Could not reach the server." : ex.Message, [], true, [], []));
         }
         finally
         {
             _thinking = false;
             if (NavAsk.IsChecked == true) RenderView();
         }
+    }
+
+    // ---------- remote control ----------
+
+    private IReadOnlyList<ControlDevice> _devices = [];
+    private string _closeAppText = "";
+    private readonly List<PendingControl> _controlShots = [];
+    private readonly Dictionary<string, BitmapImage> _shotCache = [];
+
+    /// <summary>A command the assistant prepared: nothing happens on the machine until Confirm.</summary>
+    private UIElement ConfirmBox(PendingControl p)
+    {
+        var panel = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        if (_decided.TryGetValue(p.Id, out var outcome))
+        {
+            panel.Children.Add(new TextBlock { Text = outcome + ": " + p.Summary, FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap });
+            return panel;
+        }
+        async Task Decide(bool confirm)
+        {
+            try
+            {
+                var c = await _api!.DecideControlAsync(p.Id, confirm);
+                _decided[p.Id] = c.Status == "queued" ? "Sent" : c.Status == "cancelled" ? "Cancelled" : Cap(c.Status);
+            }
+            catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { _decided[p.Id] = "Failed: " + ex.Message; }
+            RenderView();
+        }
+        var no = Glass("Cancel", _ => Decide(false));
+        var yes = Glass("Confirm", _ => Decide(true), primary: true);
+        DockPanel.SetDock(no, Dock.Right);
+        DockPanel.SetDock(yes, Dock.Right);
+        panel.Children.Add(no);
+        panel.Children.Add(yes);
+        panel.Children.Add(new TextBlock { Text = p.Summary, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0) });
+        return panel;
+    }
+
+    /// <summary>The screenshot, fetched once; click opens it full size in the Windows photo viewer.</summary>
+    private UIElement Screenshot(string id, string summary)
+    {
+        var holder = new Border { Margin = new Thickness(0, 10, 0, 0), CornerRadius = new CornerRadius(10), ClipToBounds = true, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = summary + " (click to open)" };
+        var img = new Image { MaxHeight = 380, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+        holder.Child = img;
+        holder.MouseLeftButtonUp += (_, _) => OpenShot(id);
+        if (_shotCache.TryGetValue(id, out var cached)) img.Source = cached;
+        else
+        {
+            holder.Child = new TextBlock { Text = "Loading " + summary + "...", Foreground = (Brush)FindResource("Muted"), FontSize = 12 };
+            _ = LoadShotAsync(id, holder, img);
+        }
+        return holder;
+    }
+
+    private async Task LoadShotAsync(string id, Border holder, Image img)
+    {
+        try
+        {
+            var bytes = await _api!.GetControlImageAsync(id);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.StreamSource = new System.IO.MemoryStream(bytes);
+            bmp.EndInit();
+            bmp.Freeze();
+            _shotCache[id] = bmp;
+            img.Source = bmp;
+            holder.Child = img;
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or NotSupportedException)
+        {
+            holder.Child = new TextBlock { Text = "The screenshot is no longer available.", Foreground = (Brush)FindResource("Muted"), FontSize = 12 };
+        }
+    }
+
+    private void OpenShot(string id)
+    {
+        if (!_shotCache.TryGetValue(id, out var bmp)) return;
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"nexus-screenshot-{id[..8]}.jpg");
+        var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using (var f = System.IO.File.Create(path)) encoder.Save(f);
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
+    private void RenderControl()
+    {
+        SetHeader("Remote control", "Every machine signed in to this app. Shut down and restart give a 60-second warning you can cancel.");
+        _ = LoadDevicesAsync();
+
+        var startup = new CheckBox
+        {
+            Content = "Start Nexus with Windows (hidden in the tray), so this machine stays reachable after a restart",
+            IsChecked = Startup.IsEnabled,
+            Foreground = (Brush)FindResource("Text2"),
+            Margin = new Thickness(0, 0, 0, 16)
+        };
+        startup.Click += (_, _) => Startup.Set(startup.IsChecked == true);
+        Rows.Children.Add(startup);
+
+        if (_devices.Count == 0) { Rows.Children.Add(EmptyRow("Looking for machines...")); }
+        foreach (var d in _devices)
+        {
+            var self = d.DeviceId == RemoteControlAgent.DeviceId;
+            Rows.Children.Add(Section(d.Name + (self ? "  (this machine)" : "") + (d.Online ? "" : "  · offline")));
+            var card = Card();
+            var shots = new WrapPanel { Margin = new Thickness(16, 12, 16, 4) };
+            foreach (var s in d.Screens)
+                shots.Children.Add(Spaced(Glass($"Screenshot screen {s.Index + 1}{(s.Primary ? " (main)" : "")}", _ => RunControlAsync(d, "screenshot", s.Index))));
+            if (d.Screens.Count > 1) shots.Children.Add(Spaced(Glass("All screens", _ => RunControlAsync(d, "screenshot", "all"))));
+            card.Children.Add(shots);
+
+            var power = new WrapPanel { Margin = new Thickness(16, 4, 16, 4) };
+            power.Children.Add(Spaced(Glass("Lock", _ => RunControlAsync(d, "lock"))));
+            power.Children.Add(Spaced(Glass("Sleep", _ => RunControlAsync(d, "sleep", ask: $"Put {d.Name} to sleep?"))));
+            power.Children.Add(Spaced(Glass("Restart", _ => RunControlAsync(d, "restart", ask: $"Restart {d.Name} in 60 seconds?"))));
+            power.Children.Add(Spaced(Glass("Shut down", _ => RunControlAsync(d, "shutdown", ask: $"Shut down {d.Name} in 60 seconds?"))));
+            power.Children.Add(Spaced(Glass("Cancel shutdown", _ => RunControlAsync(d, "cancel_shutdown"))));
+            card.Children.Add(power);
+
+            var kill = new DockPanel { Margin = new Thickness(16, 4, 16, 14) };
+            var name = new TextBox { Text = _closeAppText, MinWidth = 200, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Process name, e.g. chrome or Discord" };
+            name.TextChanged += (_, _) => _closeAppText = name.Text;
+            var close = Glass("Close app", _ => RunControlAsync(d, "kill_app", name: name.Text.Trim(), ask: $"Force-close every \"{name.Text.Trim()}\" process on {d.Name}? Unsaved work is lost."));
+            DockPanel.SetDock(close, Dock.Right);
+            close.Margin = new Thickness(8, 0, 0, 0);
+            kill.Children.Add(close);
+            kill.Children.Add(name);
+            card.Children.Add(kill);
+            Rows.Children.Add((UIElement)card.Parent);
+        }
+
+        foreach (var shot in _controlShots.AsEnumerable().Reverse().Take(3)) Rows.Children.Add(Screenshot(shot.Id, shot.Summary));
+    }
+
+    private static UIElement Spaced(Button b) { b.Margin = new Thickness(0, 0, 8, 8); return b; }
+
+    private async Task LoadDevicesAsync()
+    {
+        try
+        {
+            var list = (await _api!.GetControlDevicesAsync()).Devices;
+            var changed = list.Count != _devices.Count || list.Zip(_devices).Any(x => x.First.DeviceId != x.Second.DeviceId || x.First.Online != x.Second.Online || x.First.Screens.Count != x.Second.Screens.Count);
+            _devices = list;
+            if (changed && NavControl.IsChecked == true) RenderView();
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Could not load machines."; }
+    }
+
+    private async Task RunControlAsync(ControlDevice d, string kind, object? screen = null, string? name = null, string? ask = null)
+    {
+        if (kind == "kill_app" && string.IsNullOrWhiteSpace(name)) { CheckedLine.Text = "Type the app's process name first."; return; }
+        if (ask is not null && MessageBox.Show(this, ask, "Nexus", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            var cmd = await _api!.SendControlAsync(d.DeviceId, kind, screen, name);
+            CheckedLine.Text = cmd.Summary + "...";
+            for (var i = 0; i < 40 && cmd.Status is "queued" or "sent"; i++)
+            {
+                await Task.Delay(500);
+                cmd = await _api.GetControlAsync(cmd.Id);
+            }
+            CheckedLine.Text = cmd.Message ?? (cmd.Status is "queued" or "sent" ? $"{d.Name} has not picked it up yet." : Cap(cmd.Status));
+            if (cmd.HasImage)
+            {
+                _controlShots.Add(new PendingControl(cmd.Id, cmd.Summary));
+                if (NavControl.IsChecked == true) RenderView();
+            }
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; }
     }
 
     // ---------- building blocks ----------

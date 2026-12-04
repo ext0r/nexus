@@ -92,6 +92,7 @@
                         <RadioButton x:Name="NavPackages" Style="{StaticResource NavItem}" Content="Packages" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavAsk" Style="{StaticResource NavItem}" Content="Ask Nexus" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavPc" Style="{StaticResource NavItem}" Content="This PC" Checked="Nav_Checked"/>
+                        <RadioButton x:Name="NavControl" Style="{StaticResource NavItem}" Content="Remote control" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavServers" Style="{StaticResource NavItem}" Content="Servers" Checked="Nav_Checked"/>
                     </StackPanel>
                 </DockPanel>
