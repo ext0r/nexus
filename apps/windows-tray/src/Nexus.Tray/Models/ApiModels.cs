@@ -122,6 +122,12 @@ public sealed record XccNodeSummary(
 
 public sealed record XccNodeList(IReadOnlyList<XccNodeSummary> Nodes);
 
+public sealed record ChatTurn(string Role, string Content);
+
+public sealed record AssistantAction(string Tool, string Summary);
+
+public sealed record AssistantReply(string Reply, IReadOnlyList<AssistantAction> Actions, string Model);
+
 public sealed record ApiErrorBody(string Code, string Message);
 
 public sealed record ApiErrorEnvelope(ApiErrorBody Error);

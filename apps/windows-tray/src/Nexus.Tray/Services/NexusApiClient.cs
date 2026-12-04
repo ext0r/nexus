@@ -35,7 +35,7 @@ public sealed class NexusApiClient : IDisposable
         ServerUrl = ValidateServerUrl(serverUrl);
         _http = handler is null ? new HttpClient() : new HttpClient(handler);
         _http.BaseAddress = ServerUrl;
-        _http.Timeout = TimeSpan.FromSeconds(20);
+        _http.Timeout = Timeout.InfiniteTimeSpan; // per call instead: 20 s normally, longer for the assistant
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("NexusTray/1.0");
     }
 
@@ -119,6 +119,14 @@ public sealed class NexusApiClient : IDisposable
             string.IsNullOrWhiteSpace(label) ? new { trackingNumber } : new { trackingNumber, customLabel = label.Trim() },
             authorized: true, ct);
 
+    /// <summary>The Nexus assistant; one answer can take several model round trips, so it gets its own long timeout.</summary>
+    public async Task<AssistantReply> ChatAsync(IReadOnlyList<ChatTurn> turns, CancellationToken ct = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", new { messages = turns }, authorized: true, timeout.Token);
+    }
+
     public async Task SignOutAsync(CancellationToken ct = default)
     {
         try
@@ -196,13 +204,22 @@ public sealed class NexusApiClient : IDisposable
         }
     }
 
-    private Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string path, object? body, bool authorized, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string path, object? body, bool authorized, CancellationToken ct)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (!path.StartsWith("api/v1/ai/", StringComparison.Ordinal)) deadline.CancelAfter(TimeSpan.FromSeconds(20));
         var request = new HttpRequestMessage(method, path);
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
         if (authorized && _accessToken is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
-        return _http.SendAsync(request, ct);
+        try
+        {
+            return await _http.SendAsync(request, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TaskCanceledException("The server took too long to answer.");
+        }
     }
 
     public void Dispose()

@@ -303,6 +303,7 @@ public partial class MainWindow : Window
         else if (NavPackages.IsChecked == true) RenderPackages();
         else if (NavPc.IsChecked == true) RenderPc();
         else if (NavServers.IsChecked == true) RenderServers();
+        else if (NavAsk.IsChecked == true) RenderAssistant();
         else RenderOverview(unread);
     }
 
@@ -508,6 +509,95 @@ public partial class MainWindow : Window
             if (s.Services.Count > 0 && down.Count == 0)
                 card.Children.Add(Row(Tone.Ok, $"{s.Services.Count} watched services", "All running", null));
             Rows.Children.Add((UIElement)card.Parent);
+        }
+    }
+
+    // ---------- assistant ----------
+
+    private readonly List<ChatTurn> _chat = [];
+    private readonly List<(bool FromUser, string Text, IReadOnlyList<AssistantAction> Actions, bool Error)> _bubbles = [];
+    private bool _thinking;
+
+    private void RenderAssistant()
+    {
+        SetHeader("Ask Nexus", "Reads your mail, packages, PC and servers. It can mark mail read, star, archive and track packages; it cannot send or delete.");
+
+        var input = new TextBox { Height = double.NaN, MinHeight = 44, AcceptsReturn = false, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center };
+        var send = Glass("Send", async _ => await SendChatAsync(input.Text), primary: true);
+        send.IsEnabled = !_thinking;
+        input.KeyDown += async (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) await SendChatAsync(input.Text); };
+        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+        DockPanel.SetDock(send, Dock.Right);
+        bar.Children.Add(send);
+        bar.Children.Add(input);
+
+        if (_bubbles.Count == 0)
+        {
+            var prompts = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+            foreach (var p in new[] { "Brief me: what needs my attention?", "Summarize my unread email", "Where are my packages?", "How is my PC doing?", "Are my servers OK?" })
+            {
+                var b = Glass(p, async _ => await SendChatAsync(p));
+                b.Margin = new Thickness(0, 0, 8, 8);
+                prompts.Children.Add(b);
+            }
+            Rows.Children.Add(prompts);
+        }
+
+        foreach (var (fromUser, text, actions, error) in _bubbles)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = text,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 14,
+                Foreground = (Brush)FindResource(error ? "CriticalText" : "Text")
+            });
+            foreach (var a in actions)
+                stack.Children.Add(new TextBlock { Text = "✓ " + a.Summary, FontSize = 12, Margin = new Thickness(0, 6, 0, 0), Foreground = (Brush)FindResource("AccentText") });
+            Rows.Children.Add(new Border
+            {
+                Child = stack,
+                Padding = new Thickness(14, 10, 14, 10),
+                Margin = new Thickness(fromUser ? 120 : 0, 0, fromUser ? 0 : 120, 10),
+                HorizontalAlignment = fromUser ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(14),
+                Background = fromUser ? new SolidColorBrush(Color.FromRgb(0x23, 0x1E, 0x2B)) : (Brush)FindResource("Surface"),
+                BorderBrush = fromUser ? new SolidColorBrush(Color.FromRgb(0x36, 0x2E, 0x45)) : (Brush)FindResource("Border"),
+                BorderThickness = new Thickness(1)
+            });
+        }
+        if (_thinking)
+            Rows.Children.Add(new TextBlock { Text = "Thinking...", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(2, 0, 0, 10) });
+
+        Rows.Children.Add(bar);
+        Dispatcher.BeginInvoke(() => { input.Focus(); (Rows.Parent as ScrollViewer)?.ScrollToEnd(); }, DispatcherPriority.Loaded);
+    }
+
+    private async Task SendChatAsync(string text)
+    {
+        var content = text.Trim();
+        if (content.Length == 0 || _thinking || _api is null) return;
+        _chat.Add(new ChatTurn("user", content));
+        _bubbles.Add((true, content, [], false));
+        _thinking = true;
+        RenderView();
+        try
+        {
+            var reply = await _api.ChatAsync(_chat.TakeLast(20).ToList());
+            _chat.Add(new ChatTurn("assistant", reply.Reply));
+            _bubbles.Add((false, reply.Reply, reply.Actions, false));
+            if (reply.Actions.Count > 0) _ = RefreshNowAsync();
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
+        {
+            _chat.RemoveAt(_chat.Count - 1);
+            _bubbles.Add((false, ex is HttpRequestException ? "Could not reach the server." : ex.Message, [], true));
+        }
+        finally
+        {
+            _thinking = false;
+            if (NavAsk.IsChecked == true) RenderView();
         }
     }
 
