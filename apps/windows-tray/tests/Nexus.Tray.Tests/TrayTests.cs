@@ -171,6 +171,14 @@ public class RemoteControlTests
     }
 
     [Fact]
+    public void Captures_the_main_screen_as_jpeg()
+    {
+        var bytes = RemoteControlAgent.Capture(0);
+        Assert.True(bytes.Length > 1000);
+        Assert.Equal(new byte[] { 0xFF, 0xD8 }, bytes[..2]);
+    }
+
+    [Fact]
     public void Lists_at_least_one_screen()
     {
         var screens = RemoteControlAgent.ListScreens();
