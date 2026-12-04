@@ -977,7 +977,7 @@ function drawTelemetryCanvas(canvasId, points, seriesList) {
   canvas.height = h * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  ctx.fillStyle = "#0B0C10";
+  ctx.fillStyle = "#0E0C0F";
   ctx.fillRect(0, 0, w, h);
 
   const padL = 40;
@@ -987,10 +987,10 @@ function drawTelemetryCanvas(canvasId, points, seriesList) {
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
-  ctx.strokeStyle = "#1D2028";
+  ctx.strokeStyle = "#241F26";
   ctx.lineWidth = 1;
   ctx.font = "11px Inter, Segoe UI, sans-serif";
-  ctx.fillStyle = "#7D8596";
+  ctx.fillStyle = "#8E8192";
 
   for (let pct = 0; pct <= 100; pct += 25) {
     const y = padT + plotH - (pct / 100) * plotH;
@@ -1002,7 +1002,7 @@ function drawTelemetryCanvas(canvasId, points, seriesList) {
   }
 
   if (!points || points.length === 0) {
-    ctx.fillStyle = "#9CA3AF";
+    ctx.fillStyle = "#A99FAC";
     ctx.fillText("No historical telemetry buckets available for this time range yet.", padL + 12, padT + plotH / 2);
     return;
   }
@@ -1044,7 +1044,7 @@ function drawTelemetryCanvas(canvasId, points, seriesList) {
     ctx.stroke();
   }
 
-  ctx.fillStyle = "#7D8596";
+  ctx.fillStyle = "#8E8192";
   const firstLabel = new Date(points[0].bucketAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const lastLabel = new Date(points[count - 1].bucketAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   ctx.fillText(firstLabel, padL, h - 6);
@@ -1545,7 +1545,7 @@ function renderPcView() {
     }
     drawTelemetryCanvas("pc-chart-canvas", state.pcAnalytics.points || [], [
       { color: "#22C55E", extract: (p) => p.cpuPctAvg },
-      { color: "#8B5CF6", extract: (p) => p.gpuPctAvg },
+      { color: "#8F7BFE", extract: (p) => p.gpuPctAvg },
       { color: "#60A5FA", extract: (p) => p.ramUsedMbAvg && p.ramTotalMbAvg ? (p.ramUsedMbAvg / p.ramTotalMbAvg) * 100 : null }
     ]);
   }

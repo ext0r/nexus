@@ -6,7 +6,7 @@ export function renderLandingPage(): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nexus | Personal Command Center</title>
   <meta name="description" content="Private self-hosted command center for accounts, deliveries, workstation telemetry, and XCC infrastructure.">
-  <meta name="theme-color" content="#05060A">
+  <meta name="theme-color" content="#09070B">
   <link rel="preload" href="/assets/fonts/libre-caslon-display-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -15,18 +15,27 @@ export function renderLandingPage(): string {
 </head>
 <body class="lx lx-loading">
   <div class="lx-loader" role="status" aria-live="polite">
-    <div class="lx-loader-mark" aria-hidden="true">
-      <svg class="lx-loader-ring" viewBox="0 0 92 92"><path pathLength="1" d="M70 14C55 4 30 5 17 18 3 32 4 58 19 73c16 15 42 16 57 2 15-14 15-40 1-55-8-8-20-12-31-12"/></svg>
-      <img class="lx-logo lx-logo-big" src="/favicon.svg" alt="" width="48" height="48">
-    </div>
+    <svg class="lx-n" viewBox="171 382 1706 1284" aria-hidden="true">
+      <defs>
+        <linearGradient id="lx-n-grad" gradientUnits="userSpaceOnUse" x1="254" y1="465" x2="1370" y2="1583"><stop offset="0" stop-color="#8F7BFE"/><stop offset="1" stop-color="#E8A9C4"/></linearGradient>
+        <clipPath id="lx-n-stems"><rect x="171" y="382" width="366" height="1284" rx="183"/><rect x="1087" y="382" width="366" height="1284" rx="183"/></clipPath>
+        <filter id="lx-n-blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="46"/></filter>
+      </defs>
+      <rect class="lx-n-stem lx-n-l" x="171" y="382" width="366" height="1284" rx="183"/>
+      <rect class="lx-n-stem lx-n-r" x="1087" y="382" width="366" height="1284" rx="183"/>
+      <g clip-path="url(#lx-n-stems)"><line class="lx-n-fold" x1="354" y1="565" x2="1270" y2="1483" stroke-width="366" stroke-linecap="round" filter="url(#lx-n-blur)"/></g>
+      <line class="lx-n-diag" pathLength="1" x1="354" y1="565" x2="1270" y2="1483" stroke="url(#lx-n-grad)" stroke-width="366" stroke-linecap="round"/>
+      <circle class="lx-n-dot" cx="1663" cy="1509" r="155"/>
+    </svg>
     <div class="lx-track" aria-hidden="true"><span></span></div>
     <span class="sr-only">Loading Nexus</span>
   </div>
 
+  <svg class="sr-only" aria-hidden="true" focusable="false"><defs><linearGradient id="nx-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8F7BFE"/><stop offset="1" stop-color="#E8A9C4"/></linearGradient></defs></svg>
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <header class="lx-top" id="top">
-    <a class="lx-brand" href="/"><img class="lx-logo" src="/favicon.svg" alt="" width="30" height="30"><span>Nexus<span class="lx-dot">.</span></span></a>
+    <a class="lx-brand" href="/"><img class="lx-word" src="/assets/brand/nexus-wordmark.png" alt="Nexus" width="111" height="28"></a>
     <nav class="lx-nav" aria-label="Primary">
       <a href="/" aria-current="page">Overview</a>
       <a href="/status">Status</a>
@@ -114,11 +123,12 @@ export function renderStatusPage(): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>System Status | Nexus</title>
   <meta name="description" content="Live verified service health and measured uptime for Nexus API, database, Redis, background workers, and modules.">
-  <meta name="theme-color" content="#07080A">
+  <meta name="theme-color" content="#09070B">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
 <body class="fleet-body">
+  <svg class="sr-only" aria-hidden="true" focusable="false"><defs><linearGradient id="nx-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8F7BFE"/><stop offset="1" stop-color="#E8A9C4"/></linearGradient></defs></svg>
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <div class="fleet-frame">
@@ -222,19 +232,19 @@ export function renderLoginPage(): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Console & Sign In | Nexus</title>
   <meta name="description" content="Sign in to the Nexus control plane console to view sessions, paired devices, and XCC server telemetry.">
-  <meta name="theme-color" content="#050608">
+  <meta name="theme-color" content="#09070B">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
 <body class="console-body is-signed-out">
+  <svg class="sr-only" aria-hidden="true" focusable="false"><defs><linearGradient id="nx-brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8F7BFE"/><stop offset="1" stop-color="#E8A9C4"/></linearGradient></defs></svg>
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <div class="console-layout">
     <aside class="console-rail" aria-label="Workspace navigation">
       <div>
         <a class="rail-brand" href="/">
-          <img class="lx-logo" src="/favicon.svg" alt="" width="28" height="28">
-          <span>Nexus<span class="lx-dot">.</span></span>
+          <img class="lx-word" src="/assets/brand/nexus-wordmark.png" alt="Nexus" width="111" height="28">
         </a>
 
         <nav id="rail-public-nav" class="rail-nav" aria-label="Public navigation">
@@ -348,7 +358,7 @@ export function renderLoginPage(): string {
 
       <main id="main" class="console-main">
         <div class="auth-hero">
-          <a class="auth-brand" href="/"><img class="lx-logo" src="/favicon.svg" alt="" width="30" height="30"><span>Nexus<span class="lx-dot">.</span></span></a>
+          <a class="auth-brand" href="/"><img class="lx-word" src="/assets/brand/nexus-wordmark.png" alt="Nexus" width="111" height="28"></a>
           <p class="auth-hero-title">Welcome <span class="lx-ringed">back<svg class="lx-ring" viewBox="0 0 200 110" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M170 22C140 6 70 4 34 20 6 33 2 64 26 84c30 24 112 26 150 2 26-17 22-52-6-66-20-10-48-12-70-11"/></svg></span>.</p>
           <p class="auth-hero-sub">Private console. Argon2 passwords, authenticator codes that work once, and accounts that lock after repeated failures.</p>
         </div>

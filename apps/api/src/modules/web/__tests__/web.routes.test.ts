@@ -81,11 +81,14 @@ describe("Nexus public web routes and design hygiene", () => {
       const faviconSvg = await app.inject({ method: "GET", url: "/favicon.svg" });
       expect(faviconSvg.statusCode).toBe(200);
       expect(faviconSvg.headers["content-type"]).toContain("image/svg+xml");
-      expect(faviconSvg.body).toContain("#7C3AED");
+      expect(faviconSvg.body).toContain("#8F7BFE");
       expect(faviconSvg.body).toContain("linearGradient");
       const faviconIco = await app.inject({ method: "GET", url: "/favicon.ico" });
       expect(faviconIco.statusCode).toBe(200);
       expect(faviconIco.rawPayload.subarray(0, 4).toString("hex")).toBe("00000100");
+      const wordmark = await app.inject({ method: "GET", url: "/assets/brand/nexus-wordmark.png" });
+      expect(wordmark.statusCode).toBe(200);
+      expect(wordmark.rawPayload.subarray(1, 4).toString()).toBe("PNG");
 
       const missingFont = await app.inject({ method: "GET", url: "/assets/fonts/__proto__" });
       expect(missingFont.statusCode).toBe(404);
