@@ -1,0 +1,54 @@
+name: Nexus iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios]
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ios-ipa.yml"
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: apps/ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release app bundle
+        run: |
+          xcodebuild \
+            -project apps/ios/Nexus.xcodeproj \
+            -scheme Nexus \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build \
+            SYMROOT="$PWD/build"
+
+      - name: Package Nexus.ipa for Sideloadly
+        run: |
+          mkdir -p ipa-staging/Payload
+          cp -R build/Release-iphoneos/Nexus.app ipa-staging/Payload/Nexus.app
+          cd ipa-staging
+          zip -r9 ../Nexus.ipa Payload
+
+      - name: Upload Nexus.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-iOS-IPA
+          path: Nexus.ipa
+          retention-days: 30

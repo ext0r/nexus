@@ -127,6 +127,7 @@ struct EmailMessageItem: Codable, Identifiable, Sendable {
     let ccAddrs: [String]
     let subject: String
     let bodyText: String
+    let bodyHtmlSanitized: String?
     let receivedAt: String
     let isRead: Bool
     let isStarred: Bool

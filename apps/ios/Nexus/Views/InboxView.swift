@@ -222,10 +222,7 @@ struct ThreadDetailView: View {
                                     .foregroundStyle(NexusColors.textMuted)
                             }
                             Divider().overlay(NexusColors.border)
-                            Text(msg.bodyText.isEmpty ? "(No plain-text preview)" : msg.bodyText)
-                                .font(.footnote)
-                                .foregroundStyle(NexusColors.textSecondary)
-                                .textSelection(.enabled)
+                            EmailBodyView(message: msg)
                         }
                         .padding(14)
                         .background(Color(hex: 0x0B0B0B))
