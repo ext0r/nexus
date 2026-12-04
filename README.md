@@ -6,6 +6,8 @@
 
 Nexus is a private, self-hosted personal management and monitoring platform that connects unified email inboxes, package tracking, Windows 11 desktop telemetry and analytics, XCC server monitoring, centralized notifications, and a Qwen AI assistant through one central VPS backend.
 
+> **Branches:** this `server` branch holds the API, infrastructure and XCC agent, and is what gets deployed to the VPS. Client apps (Windows tray, Electron desktop, Windows agent) live on [`main`](../../tree/main), the SwiftUI iPhone app on [`ios`](../../tree/ios).
+
 ---
 
 ## Core Architecture

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { LANDING_JS, LOGIN_JS, STATUS_JS } from "./scripts.js";
+import { NEXUS_ICO, NEXUS_MARK_SVG } from "./brand.js";
 import { FONT_FILES } from "./fonts.js";
 import { LANDING_NOSCRIPT_CSS, NEXUS_CSS } from "./styles.js";
 import { renderLandingPage, renderLoginPage, renderStatusPage } from "./templates.js";
@@ -37,6 +38,14 @@ export function registerWebRoutes(app: FastifyInstance): void {
       .header("Cache-Control", "public, max-age=300")
       .type("text/css; charset=utf-8")
       .send(NEXUS_CSS);
+  });
+
+  app.get("/favicon.svg", async (_request, reply) => {
+    return reply.header("Cache-Control", "public, max-age=86400").type("image/svg+xml").send(NEXUS_MARK_SVG);
+  });
+
+  app.get("/favicon.ico", async (_request, reply) => {
+    return reply.header("Cache-Control", "public, max-age=86400").type("image/x-icon").send(NEXUS_ICO);
   });
 
   app.get("/assets/landing-noscript.css", async (_request, reply) => {

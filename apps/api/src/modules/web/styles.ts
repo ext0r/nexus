@@ -291,7 +291,7 @@ button {
 .lx-tile {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--nx-accent);
   display: inline-grid;
   place-items: center;
@@ -299,11 +299,11 @@ button {
 }
 
 .lx-tile svg {
-  width: 16px;
-  height: 16px;
+  width: 100%;
+  height: 100%;
   fill: none;
   stroke: #FFFFFF;
-  stroke-width: 2.6;
+  stroke-width: 6.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -311,12 +311,7 @@ button {
 .lx-tile-big {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
-}
-
-.lx-tile-big svg {
-  width: 24px;
-  height: 24px;
+  border-radius: 11px;
 }
 
 .lx-top {

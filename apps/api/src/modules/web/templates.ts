@@ -9,6 +9,7 @@ export function renderLandingPage(): string {
   <meta name="theme-color" content="#05060A">
   <link rel="preload" href="/assets/fonts/libre-caslon-display-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/nexus.css">
   <noscript><link rel="stylesheet" href="/assets/landing-noscript.css"></noscript>
 </head>
@@ -16,7 +17,7 @@ export function renderLandingPage(): string {
   <div class="lx-loader" role="status" aria-live="polite">
     <div class="lx-loader-mark" aria-hidden="true">
       <svg class="lx-loader-ring" viewBox="0 0 92 92"><path pathLength="1" d="M70 14C55 4 30 5 17 18 3 32 4 58 19 73c16 15 42 16 57 2 15-14 15-40 1-55-8-8-20-12-31-12"/></svg>
-      <span class="lx-tile lx-tile-big" aria-hidden="true"><svg viewBox="0 0 24 24"><path pathLength="1" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      <span class="lx-tile lx-tile-big" aria-hidden="true"><svg viewBox="0 0 64 64"><path pathLength="1" d="M21 43V21L43 43V21"/></svg></span>
     </div>
     <div class="lx-track" aria-hidden="true"><span></span></div>
     <span class="sr-only">Loading Nexus</span>
@@ -25,7 +26,7 @@ export function renderLandingPage(): string {
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <header class="lx-top" id="top">
-    <a class="lx-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path pathLength="1" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>Nexus</span></a>
+    <a class="lx-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 64 64"><path pathLength="1" d="M21 43V21L43 43V21"/></svg></span><span>Nexus</span></a>
     <nav class="lx-nav" aria-label="Primary">
       <a href="/" aria-current="page">Overview</a>
       <a href="/status">Status</a>
@@ -114,6 +115,7 @@ export function renderStatusPage(): string {
   <title>System Status | Nexus</title>
   <meta name="description" content="Live verified service health and measured uptime for Nexus API, database, Redis, background workers, and modules.">
   <meta name="theme-color" content="#07080A">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
 <body class="fleet-body">
@@ -221,6 +223,7 @@ export function renderLoginPage(): string {
   <title>Console & Sign In | Nexus</title>
   <meta name="description" content="Sign in to the Nexus control plane console to view sessions, paired devices, and XCC server telemetry.">
   <meta name="theme-color" content="#050608">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
 <body class="console-body is-signed-out">
@@ -349,7 +352,7 @@ export function renderLoginPage(): string {
 
       <main id="main" class="console-main">
         <div class="auth-hero">
-          <a class="auth-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>Nexus</span></a>
+          <a class="auth-brand" href="/"><span class="lx-tile" aria-hidden="true"><svg viewBox="0 0 64 64"><path pathLength="1" d="M21 43V21L43 43V21"/></svg></span><span>Nexus</span></a>
           <p class="auth-hero-title">Welcome <span class="lx-ringed">back<svg class="lx-ring" viewBox="0 0 200 110" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M170 22C140 6 70 4 34 20 6 33 2 64 26 84c30 24 112 26 150 2 26-17 22-52-6-66-20-10-48-12-70-11"/></svg></span>.</p>
           <p class="auth-hero-sub">Private console. Argon2 passwords, authenticator codes that work once, and accounts that lock after repeated failures.</p>
         </div>
