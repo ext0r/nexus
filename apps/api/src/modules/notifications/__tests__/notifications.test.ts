@@ -76,10 +76,14 @@ describe("Notification transports and dispatcher", () => {
     expect(emitted.deliveredChannels).toEqual(["ntfy"]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://ntfy.example.com/nexus-xtor-alerts");
-    expect((init.headers as Record<string, string>).Priority).toBe("5");
-    expect((init.headers as Record<string, string>).Title).toBe("XCC Node Offline");
+    expect(url).toBe("https://ntfy.example.com");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tk_test_ntfy_token");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      topic: "nexus-xtor-alerts",
+      title: "XCC Node Offline",
+      message: "k2-ubuntu-01 missed heartbeat",
+      priority: 5
+    });
   });
 
   it("suppresses non-critical remote pushes during quiet hours while storing notification", async () => {

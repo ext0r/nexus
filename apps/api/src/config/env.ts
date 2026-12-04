@@ -33,6 +33,8 @@ const EnvSchema = Type.Object({
   WEB_PUSH_SUBJECT: Type.String(),
   APNS_ENABLED: Type.Boolean(),
   API_PUBLIC_URL: Type.String(),
+  OPENROUTER_API_KEY: Type.String(),
+  OPENROUTER_MODELS: Type.Array(Type.String()),
   GMAIL_CLIENT_ID: Type.String(),
   GMAIL_CLIENT_SECRET: Type.String(),
   MSGRAPH_CLIENT_ID: Type.String(),
@@ -100,6 +102,12 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     WEB_PUSH_SUBJECT: envSource.WEB_PUSH_SUBJECT ?? "",
     APNS_ENABLED: parseBoolean(envSource.APNS_ENABLED, false),
     API_PUBLIC_URL: envSource.API_PUBLIC_URL ?? "http://127.0.0.1:3001",
+    OPENROUTER_API_KEY: envSource.OPENROUTER_API_KEY ?? "",
+    // first is preferred; OpenRouter falls through the rest if it fails (for example no credit left)
+    OPENROUTER_MODELS: (envSource.OPENROUTER_MODELS ?? envSource.OPENROUTER_DEFAULT_MODEL ?? "qwen/qwen4-35b-a3b,nvidia/nemotron-3-ultra-550b-a55b:free")
+      .split(",")
+      .map((m) => m.trim())
+      .filter(Boolean),
     GMAIL_CLIENT_ID: envSource.GMAIL_CLIENT_ID ?? "",
     GMAIL_CLIENT_SECRET: envSource.GMAIL_CLIENT_SECRET ?? "",
     MSGRAPH_CLIENT_ID: envSource.MSGRAPH_CLIENT_ID ?? "",

@@ -9,11 +9,11 @@ export interface NotificationTransport {
   send(notification: NotificationRecord): Promise<boolean>;
 }
 
-const NTFY_PRIORITY_MAP: Record<NotificationPriority, string> = {
-  low: "2",
-  normal: "3",
-  high: "4",
-  critical: "5"
+const NTFY_PRIORITY: Record<NotificationPriority, number> = {
+  low: 2,
+  normal: 3,
+  high: 4,
+  critical: 5
 };
 
 export class NtfyTransport implements NotificationTransport {
@@ -22,7 +22,7 @@ export class NtfyTransport implements NotificationTransport {
   constructor(
     private readonly config: Pick<
       AppConfig,
-      "NTFY_ENABLED" | "NTFY_BASE_URL" | "NTFY_TOPIC" | "NTFY_TOKEN"
+      "NTFY_ENABLED" | "NTFY_BASE_URL" | "NTFY_TOPIC" | "NTFY_TOKEN" | "API_PUBLIC_URL"
     >,
     private readonly fetchImpl: typeof fetch = fetch
   ) {}
@@ -40,26 +40,24 @@ export class NtfyTransport implements NotificationTransport {
       return false;
     }
 
-    const baseUrl = this.config.NTFY_BASE_URL.replace(/\/+$/, "");
-    const topic = encodeURIComponent(this.config.NTFY_TOPIC.trim());
-    const headers: Record<string, string> = {
-      "Content-Type": "text/plain; charset=utf-8",
-      Title: notification.title,
-      Priority: NTFY_PRIORITY_MAP[notification.priority],
-      Tags: notification.category
-    };
-
-    if (notification.deepLink) {
-      headers.Click = notification.deepLink;
-    }
+    // JSON publishing: titles are email subjects, and non-ASCII text cannot travel in HTTP headers
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.config.NTFY_TOKEN.trim().length > 0) {
       headers.Authorization = `Bearer ${this.config.NTFY_TOKEN.trim()}`;
     }
+    const clickUrl = notification.deepLink?.startsWith("https://") ? notification.deepLink : this.config.API_PUBLIC_URL;
 
-    const response = await this.fetchImpl(`${baseUrl}/${topic}`, {
+    const response = await this.fetchImpl(this.config.NTFY_BASE_URL.replace(/\/+$/, ""), {
       method: "POST",
       headers,
-      body: notification.body
+      body: JSON.stringify({
+        topic: this.config.NTFY_TOPIC.trim(),
+        title: notification.title,
+        message: notification.body,
+        priority: NTFY_PRIORITY[notification.priority],
+        tags: [notification.category],
+        ...(clickUrl.startsWith("https://") ? { click: clickUrl } : {})
+      })
     });
     return response.ok;
   }

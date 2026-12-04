@@ -10,6 +10,8 @@ import type { AppConfig } from "./config/env.js";
 import { AppHttpError } from "./errors/http-error.js";
 import type { MailRepository } from "./modules/mail/mail.repository.js";
 import type { MailOAuthExchanger } from "./modules/mail/providers/oauth.js";
+import { Assistant } from "./modules/assistant/assistant.js";
+import { registerAssistantRoutes } from "./modules/assistant/routes.js";
 import { registerMailRoutes } from "./modules/mail/routes.js";
 import type { MailSyncService } from "./modules/mail/sync.service.js";
 import type { NotificationRepository } from "./modules/notifications/notification.repository.js";
@@ -53,6 +55,7 @@ export interface AppDependencies {
   xccRepo?: XccRepository;
   xccService?: XccMonitoringService;
   healthChecker: HealthChecker;
+  assistant?: Assistant;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
@@ -213,6 +216,21 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       xccService: deps.xccService
     });
   }
+
+  registerAssistantRoutes(app, {
+    config,
+    authRepo,
+    assistant:
+      deps.assistant ??
+      new Assistant({
+        config,
+        ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}),
+        ...(deps.packageRepo ? { packageRepo: deps.packageRepo } : {}),
+        ...(deps.packageTrackingService ? { trackingService: deps.packageTrackingService } : {}),
+        ...(deps.pcRepo ? { pcRepo: deps.pcRepo } : {}),
+        ...(deps.xccRepo ? { xccRepo: deps.xccRepo } : {})
+      })
+  });
 
   if (deps.registerExtraRoutes) {
     await deps.registerExtraRoutes(app, deps);
