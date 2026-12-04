@@ -89,6 +89,14 @@ describe("Nexus public web routes and design hygiene", () => {
       const wordmark = await app.inject({ method: "GET", url: "/assets/brand/nexus-wordmark.png" });
       expect(wordmark.statusCode).toBe(200);
       expect(wordmark.rawPayload.subarray(1, 4).toString()).toBe("PNG");
+      for (const url of ["/assets/brand/app-icon-192.png", "/assets/brand/app-icon-512.png", "/apple-touch-icon.png"]) {
+        const icon = await app.inject({ method: "GET", url });
+        expect(icon.statusCode).toBe(200);
+        expect(icon.rawPayload.subarray(1, 4).toString()).toBe("PNG");
+      }
+      expect((await app.inject({ method: "GET", url: "/assets/brand/__proto__" })).statusCode).toBe(404);
+      const manifest = await app.inject({ method: "GET", url: "/manifest.webmanifest" });
+      expect(manifest.json<{ start_url: string; display: string }>()).toMatchObject({ start_url: "/dashboard", display: "standalone" });
 
       const missingFont = await app.inject({ method: "GET", url: "/assets/fonts/__proto__" });
       expect(missingFont.statusCode).toBe(404);

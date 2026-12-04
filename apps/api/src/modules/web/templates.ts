@@ -10,6 +10,12 @@ export function renderLandingPage(): string {
   <link rel="preload" href="/assets/fonts/libre-caslon-display-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Nexus">
   <link rel="stylesheet" href="/assets/nexus.css">
   <noscript><link rel="stylesheet" href="/assets/landing-noscript.css"></noscript>
 </head>
@@ -125,6 +131,12 @@ export function renderStatusPage(): string {
   <meta name="description" content="Live verified service health and measured uptime for Nexus API, database, Redis, background workers, and modules.">
   <meta name="theme-color" content="#09070B">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Nexus">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
 <body class="fleet-body">
@@ -234,6 +246,12 @@ export function renderLoginPage(): string {
   <meta name="description" content="Sign in to the Nexus control plane console to view sessions, paired devices, and XCC server telemetry.">
   <meta name="theme-color" content="#09070B">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Nexus">
   <link rel="stylesheet" href="/assets/nexus.css">
 </head>
 <body class="console-body is-signed-out">
@@ -524,9 +542,13 @@ export function renderLoginPage(): string {
               <div class="chart-header">
                 <div>
                   <h2 class="flow-table-title">Connected Accounts</h2>
-                  <p id="inbox-accounts-sub" class="field-help">Connect an IMAP mailbox or configure OAuth on the VPS to sync email threads.</p>
+                  <p id="inbox-accounts-sub" class="field-help">Add as many Gmail, Outlook and IMAP accounts as you like. They sync into one inbox.</p>
                 </div>
-                <button id="toggle-imap-form-btn" class="btn btn-sm" type="button">+ Connect IMAP</button>
+                <div class="mail-connect-actions">
+                  <button class="btn btn-white btn-sm" type="button" data-oauth="gmail">Connect Gmail</button>
+                  <button class="btn btn-white btn-sm" type="button" data-oauth="outlook">Connect Outlook</button>
+                  <button id="toggle-imap-form-btn" class="btn btn-sm" type="button">Connect IMAP</button>
+                </div>
               </div>
               <div id="inbox-accounts-row" class="chip-filter-row"></div>
               <form id="form-connect-imap" class="inline-form-grid hidden" novalidate>

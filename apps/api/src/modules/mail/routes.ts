@@ -84,9 +84,15 @@ const UpdateThreadFlagsBodySchema = Type.Object({
 });
 
 const OAuthCallbackQuerySchema = Type.Object({
-  code: Type.String({ minLength: 1 }),
-  state: Type.String({ minLength: 10 })
+  code: Type.Optional(Type.String({ minLength: 1 })),
+  state: Type.Optional(Type.String()),
+  error: Type.Optional(Type.String())
 });
+
+// the provider sends the browser here, so every outcome lands back on the console, never on raw JSON
+function consoleRedirect(params: Record<string, string>): string {
+  return "/dashboard?" + new URLSearchParams({ view: "inbox", ...params }).toString();
+}
 
 function toAccountSummary(account: EmailAccountRecord): EmailAccountSummary {
   return {
@@ -158,10 +164,10 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
     async (request): Promise<OAuthStartResponse> => {
       const { provider } = request.params as { provider: MailOAuthProvider };
       if (provider === "gmail" && (!config.GMAIL_CLIENT_ID || !config.GMAIL_CLIENT_SECRET)) {
-        throw new AppHttpError(400, "OAUTH_NOT_CONFIGURED", "Gmail OAuth credentials are not configured on VPS.");
+        throw new AppHttpError(400, "OAUTH_NOT_CONFIGURED", "Gmail sign-in is not set up yet: GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET are missing from the VPS .env.");
       }
       if (provider === "outlook" && (!config.MSGRAPH_CLIENT_ID || !config.MSGRAPH_CLIENT_SECRET)) {
-        throw new AppHttpError(400, "OAUTH_NOT_CONFIGURED", "Microsoft Graph OAuth credentials are not configured on VPS.");
+        throw new AppHttpError(400, "OAUTH_NOT_CONFIGURED", "Outlook sign-in is not set up yet: MSGRAPH_CLIENT_ID and MSGRAPH_CLIENT_SECRET are missing from the VPS .env.");
       }
 
       const state = await signOAuthState(
@@ -186,21 +192,31 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
         querystring: OAuthCallbackQuerySchema
       }
     },
-    async (request): Promise<{ account: EmailAccountSummary }> => {
+    async (request, reply) => {
       const { provider } = request.params as { provider: MailOAuthProvider };
-      const { code, state } = request.query as { code: string; state: string };
+      const { code, state, error } = request.query as { code?: string; state?: string; error?: string };
+
+      if (error || !code || !state) {
+        return reply.redirect(consoleRedirect({ mail: "error", provider, reason: error === "access_denied" ? "cancelled" : "provider" }));
+      }
 
       let userId: string;
       try {
         userId = await verifyOAuthState(state, provider, config.JWT_ACCESS_SECRET);
       } catch {
-        throw new AppHttpError(401, "INVALID_OAUTH_STATE", "OAuth state token is invalid or expired.");
+        return reply.redirect(consoleRedirect({ mail: "error", provider, reason: "expired" }));
       }
 
-      const exchanged =
-        provider === "gmail"
-          ? await oauthExchanger.exchangeGmailCode(config, code)
-          : await oauthExchanger.exchangeOutlookCode(config, code);
+      let exchanged: Awaited<ReturnType<typeof oauthExchanger.exchangeGmailCode>>;
+      try {
+        exchanged =
+          provider === "gmail"
+            ? await oauthExchanger.exchangeGmailCode(config, code)
+            : await oauthExchanger.exchangeOutlookCode(config, code);
+      } catch (err) {
+        request.log.warn({ err, provider }, "mail OAuth code exchange failed");
+        return reply.redirect(consoleRedirect({ mail: "error", provider, reason: "exchange" }));
+      }
 
       const credentialsEnc = encryptSecret(
         JSON.stringify(exchanged.credentials),
@@ -225,7 +241,9 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
         metadata: { provider, accountId: saved.id }
       });
 
-      return { account: toAccountSummary(saved) };
+      return reply.redirect(
+        consoleRedirect({ mail: "connected", provider, account: saved.id, email: saved.emailAddress })
+      );
     }
   );
 

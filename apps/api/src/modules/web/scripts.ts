@@ -2074,7 +2074,9 @@ async function renderAuthenticatedSession(session) {
   }
 
   void connectWebSocket();
-  setActiveView(activeView);
+  const requestedView = new URLSearchParams(window.location.search).get("view");
+  setActiveView(requestedView && document.getElementById("view-" + requestedView) ? requestedView : activeView);
+  consumeMailOAuthResult();
 }
 
 for (const btn of document.querySelectorAll("#rail-app-nav button[data-view]")) {
@@ -2086,6 +2088,45 @@ for (const btn of document.querySelectorAll("#rail-app-nav button[data-view]")) 
 
 document.getElementById("overview-open-notifs")?.addEventListener("click", () => setActiveView("notifications"));
 document.getElementById("bell-link")?.addEventListener("click", () => setActiveView("notifications"));
+
+for (const btn of document.querySelectorAll("button[data-oauth]")) {
+  btn.addEventListener("click", async () => {
+    const provider = btn.getAttribute("data-oauth");
+    clearAlerts();
+    btn.setAttribute("aria-busy", "true");
+    btn.disabled = true;
+    try {
+      const res = await apiJson("/api/v1/mail/accounts/oauth/" + provider + "/start", { method: "POST" });
+      window.location.assign(res.authorizationUrl);
+    } catch (err) {
+      btn.removeAttribute("aria-busy");
+      btn.disabled = false;
+      showError(err instanceof Error ? err.message : "Could not start the sign-in.");
+    }
+  });
+}
+
+// back from Google or Microsoft: say what happened, open the inbox, and tidy the address bar
+function consumeMailOAuthResult() {
+  const params = new URLSearchParams(window.location.search);
+  const outcome = params.get("mail");
+  if (!outcome) return;
+  const name = params.get("provider") === "outlook" ? "Outlook" : "Gmail";
+  if (outcome === "connected") {
+    showSuccess(name + " connected" + (params.get("email") ? ": " + params.get("email") : "") + ". The first sync is running.");
+    const id = params.get("account");
+    if (id) void apiJson("/api/v1/mail/accounts/" + id + "/sync", { method: "POST" }).then(() => loadInboxData()).catch(() => {});
+  } else {
+    const reasons = {
+      cancelled: "Sign-in was cancelled, so nothing changed.",
+      expired: "That sign-in link expired. Press Connect " + name + " again.",
+      exchange: name + " refused the sign-in. Check the client ID and secret on the VPS, then try again.",
+      provider: name + " returned an error. Try Connect " + name + " again."
+    };
+    showError(reasons[params.get("reason")] || reasons.provider);
+  }
+  history.replaceState(null, "", window.location.pathname);
+}
 
 document.getElementById("toggle-imap-form-btn")?.addEventListener("click", () => {
   document.getElementById("form-connect-imap")?.classList.toggle("hidden");

@@ -19,6 +19,12 @@ import { MsGraphAdapter } from "../providers/msgraph.adapter.js";
 import type { MailOAuthExchanger } from "../providers/oauth.js";
 import { MailSyncService } from "../sync.service.js";
 
+function accountFromRedirect(location: unknown): string {
+  const params = new URL(String(location), "http://x").searchParams;
+  expect(params.get("mail")).toBe("connected");
+  return params.get("account") ?? "";
+}
+
 function createTestConfig(overrides: Record<string, string> = {}) {
   return loadConfig({
     NODE_ENV: "test",
@@ -310,8 +316,12 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
         method: "GET",
         url: `/api/v1/mail/accounts/oauth/gmail/callback?code=auth-code-g&state=${encodeURIComponent(gStart.state)}`
       });
-      expect(gmailCb.statusCode).toBe(200);
-      const gmailAccount = gmailCb.json<{ account: EmailAccountSummary }>().account;
+      expect(gmailCb.statusCode).toBe(302);
+      const denied = await app.inject({ method: "GET", url: "/api/v1/mail/accounts/oauth/gmail/callback?error=access_denied" });
+      expect(denied.headers.location).toBe("/dashboard?view=inbox&mail=error&provider=gmail&reason=cancelled");
+      const forged = await app.inject({ method: "GET", url: "/api/v1/mail/accounts/oauth/gmail/callback?code=x&state=not-a-real-state-token" });
+      expect(forged.headers.location).toContain("reason=expired");
+      const gmailAccount = { id: accountFromRedirect(gmailCb.headers.location) };
 
       const outlookStart = await app.inject({
         method: "POST",
@@ -324,8 +334,8 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
         method: "GET",
         url: `/api/v1/mail/accounts/oauth/outlook/callback?code=auth-code-o&state=${encodeURIComponent(oStart.state)}`
       });
-      expect(outlookCb.statusCode).toBe(200);
-      const outlookAccount = outlookCb.json<{ account: EmailAccountSummary }>().account;
+      expect(outlookCb.statusCode).toBe(302);
+      const outlookAccount = { id: accountFromRedirect(outlookCb.headers.location) };
 
       // 3. Sync both Gmail and Outlook accounts
       const gSync = await app.inject({
@@ -525,7 +535,7 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
         method: "GET",
         url: `/api/v1/mail/accounts/oauth/gmail/callback?code=c&state=${encodeURIComponent(start.json<OAuthStartResponse>().state)}`
       });
-      const accountId = cb.json<{ account: EmailAccountSummary }>().account.id;
+      const accountId = accountFromRedirect(cb.headers.location);
 
       const syncRes = await app.inject({
         method: "POST",

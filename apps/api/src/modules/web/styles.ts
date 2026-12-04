@@ -840,6 +840,12 @@ button {
   .lx-panel::before { display: none; }
 }
 
+.mail-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ---- launcher chips (login console) ---- */
 .launcher-chips {
   display: flex;
