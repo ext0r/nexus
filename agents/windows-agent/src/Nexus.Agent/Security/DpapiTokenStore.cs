@@ -17,9 +17,9 @@ public sealed class DpapiTokenStore
     public DpapiTokenStore(string filePath, DataProtectionScope? scope = null)
     {
         _filePath = filePath;
-        _scope = scope ?? (Environment.UserInteractive
-            ? DataProtectionScope.CurrentUser
-            : DataProtectionScope.LocalMachine);
+        // machine scope: pairing runs in an admin shell, the service runs as SYSTEM, and both must read the token;
+        // the folder ACL (install-service.ps1) limits the file to SYSTEM and Administrators
+        _scope = scope ?? DataProtectionScope.LocalMachine;
     }
 
     public bool Exists => File.Exists(_filePath);

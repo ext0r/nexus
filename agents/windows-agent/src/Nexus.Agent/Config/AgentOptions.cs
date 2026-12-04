@@ -13,9 +13,8 @@ public sealed class AgentOptions
 
     public static string ResolveDefaultDataDirectory()
     {
-        var baseDir = OperatingSystem.IsWindows() && Environment.UserInteractive
-            ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
-            : Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        // one location for the pairing shell and the service (C:\ProgramData\NexusAgent)
+        var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         if (string.IsNullOrWhiteSpace(baseDir))
         {
             baseDir = AppContext.BaseDirectory;
