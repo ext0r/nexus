@@ -1384,6 +1384,93 @@ function renderEmailHtml(html) {
   return frame;
 }
 
+// ---------- assistant ----------
+const chatTurns = [];
+
+function appendChat(role, text, extra) {
+  const log = document.getElementById("chat-log");
+  if (!log) return null;
+  const suggest = document.getElementById("chat-suggest");
+  if (suggest) suggest.classList.add("hidden");
+  const el = document.createElement("div");
+  el.className = "chat-msg " + (role === "user" ? "from-user" : "from-nexus") + (extra && extra.error ? " is-error" : "");
+  el.textContent = text;
+  if (extra && extra.actions && extra.actions.length) {
+    const row = document.createElement("div");
+    row.className = "chat-actions";
+    for (const a of extra.actions) {
+      const chip = document.createElement("span");
+      chip.className = "chat-action";
+      chip.textContent = a.summary;
+      row.appendChild(chip);
+    }
+    el.appendChild(row);
+  }
+  if (extra && extra.model) {
+    const meta = document.createElement("div");
+    meta.className = "chat-meta";
+    meta.textContent = extra.model;
+    el.appendChild(meta);
+  }
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+async function sendChat(text) {
+  const input = document.getElementById("chat-input");
+  const sendBtn = document.getElementById("chat-send-btn");
+  const content = (text || "").trim();
+  if (!content || (sendBtn && sendBtn.getAttribute("aria-busy") === "true")) return;
+  chatTurns.push({ role: "user", content: content });
+  appendChat("user", content);
+  if (input) input.value = "";
+  if (sendBtn) { sendBtn.setAttribute("aria-busy", "true"); sendBtn.disabled = true; }
+  const thinking = appendChat("nexus", "Thinking...");
+  try {
+    const res = await apiJson("/api/v1/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: chatTurns.slice(-20) })
+    });
+    if (thinking) thinking.remove();
+    chatTurns.push({ role: "assistant", content: res.reply });
+    appendChat("nexus", res.reply, { actions: res.actions, model: res.model });
+    if (res.actions && res.actions.length) {
+      // the assistant changed mail or packages: refresh what the other views show
+      try { await loadInboxData(); } catch {}
+    }
+  } catch (err) {
+    if (thinking) thinking.remove();
+    chatTurns.pop();
+    appendChat("nexus", err instanceof Error ? err.message : "The assistant did not answer.", { error: true });
+  } finally {
+    if (sendBtn) { sendBtn.removeAttribute("aria-busy"); sendBtn.disabled = false; }
+    if (input) input.focus();
+  }
+}
+
+(function wireAssistant() {
+  const form = document.getElementById("chat-form");
+  const input = document.getElementById("chat-input");
+  if (!form || !input) return;
+  form.addEventListener("submit", (e) => { e.preventDefault(); sendChat(input.value); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(input.value); }
+  });
+  for (const chip of document.querySelectorAll("#chat-suggest [data-prompt]")) {
+    chip.addEventListener("click", () => sendChat(chip.getAttribute("data-prompt")));
+  }
+  const clear = document.getElementById("chat-clear-btn");
+  if (clear) clear.addEventListener("click", () => {
+    chatTurns.length = 0;
+    const log = document.getElementById("chat-log");
+    const suggest = document.getElementById("chat-suggest");
+    if (log) for (const m of [...log.querySelectorAll(".chat-msg")]) m.remove();
+    if (suggest) suggest.classList.remove("hidden");
+  });
+})();
+
 function renderPackagesView() {
   const tbody = document.getElementById("packages-tbody");
   const countLabel = document.getElementById("pkg-count-label");

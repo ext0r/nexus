@@ -311,6 +311,11 @@ export function renderLoginPage(): string {
             <span>Packages</span>
           </button>
 
+          <button class="rail-item" type="button" data-view="assistant">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4A1.5 1.5 0 0 1 4 2.5H12A1.5 1.5 0 0 1 13.5 4V9.5A1.5 1.5 0 0 1 12 11H7L4 13.5V11H4A1.5 1.5 0 0 1 2.5 9.5V4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            <span>Assistant</span>
+          </button>
+
           <p class="rail-section-label">Infrastructure</p>
           <button class="rail-item" type="button" data-view="pc">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3" width="12" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 13.5H10.5M8 11.5V13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -818,6 +823,32 @@ export function renderLoginPage(): string {
           </div>
 
           <!-- 6. NOTIFICATIONS -->
+          <div id="view-assistant" class="console-view hidden">
+            <section class="flow-table-card chat-card" aria-labelledby="assistant-title">
+              <div class="flow-table-header">
+                <div>
+                  <h2 id="assistant-title" class="flow-table-title">Assistant</h2>
+                  <span class="field-help">Ask about your mail, packages, PC or servers. It can mark mail read, star, archive and track packages. It cannot send or delete anything.</span>
+                </div>
+                <button id="chat-clear-btn" class="btn btn-sm" type="button">New chat</button>
+              </div>
+              <div id="chat-log" class="chat-log" role="log" aria-live="polite">
+                <div class="chat-suggest" id="chat-suggest">
+                  <button class="chip-filter-btn" type="button" data-prompt="Brief me: what needs my attention right now?">Brief me</button>
+                  <button class="chip-filter-btn" type="button" data-prompt="Summarize my unread email, most important first.">Summarize unread mail</button>
+                  <button class="chip-filter-btn" type="button" data-prompt="Where are my packages and when do they arrive?">Where are my packages?</button>
+                  <button class="chip-filter-btn" type="button" data-prompt="How is my PC doing? Anything using too much CPU or running hot?">How is my PC?</button>
+                  <button class="chip-filter-btn" type="button" data-prompt="Are all my servers healthy?">Are my servers OK?</button>
+                </div>
+              </div>
+              <form id="chat-form" class="chat-form">
+                <label for="chat-input" class="sr-only">Message</label>
+                <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ask Nexus, e.g. archive every promotion from this week" required></textarea>
+                <button id="chat-send-btn" class="btn btn-white" type="submit">Send</button>
+              </form>
+            </section>
+          </div>
+
           <div id="view-notifications" class="console-view hidden">
             <section id="notifications" class="flow-table-card" aria-labelledby="notifications-title">
               <div class="flow-table-header">
