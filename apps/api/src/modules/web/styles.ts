@@ -809,10 +809,18 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* reduced motion keeps the same timing but trades every movement for a fade */
 @media (prefers-reduced-motion: reduce) {
-  .lx *,
-  .lx *::before,
-  .lx *::after { animation: none !important; }
+  @keyframes lx-sweep { from { opacity: 0; } to { opacity: 0; } }
+  @keyframes lx-draw { from { opacity: 0; stroke-dashoffset: 0; } to { opacity: var(--lx-o, 1); stroke-dashoffset: 0; } }
+  @keyframes lx-rise { from { opacity: 0; } }
+  @keyframes lx-rise-far { from { opacity: 0; } }
+  @keyframes lx-stem { from { opacity: 0; } }
+  @keyframes lx-drop { from { opacity: 0; } }
+  @keyframes lx-fill { from { opacity: 0; } }
+  @keyframes lx-mask-up { from { opacity: 0; } }
+  @keyframes lx-beam { from { opacity: 0; } }
+  @keyframes lx-scan { from { opacity: 0; } to { opacity: 0; } }
   .lx-loading .lx-top,
   .lx-loading .lx-main,
   .lx-loading .lx-foot { animation: lx-reveal 0s 4s forwards !important; }
@@ -823,8 +831,7 @@ button {
   .go .lx-close .lx-ring path,
   .go .lx-doodle path,
   .lx-loader path,
-  .lx-n-diag { stroke-dashoffset: 0; }
-  .lx-track span { width: 100%; opacity: 0.5; }
+  .lx-n-diag { stroke-dashoffset: 0; opacity: var(--lx-o, 1); }
   .go .lx-steps::before { transition: none; transform: scaleX(1); }
   .go .lx-steps.seen li:nth-child(n) { transition-delay: 0ms; }
   .lx-panel::before { display: none; }

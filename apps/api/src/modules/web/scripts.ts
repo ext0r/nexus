@@ -7,7 +7,8 @@ function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-// Loader: holds for 3s (owner preference) while fonts load, never longer than 4s.
+// Loader: holds for 3s (owner preference) while fonts load, never longer than 4s, reduced motion included
+// (that setting swaps movement for fades in the CSS; it does not skip the hold).
 // The page entrance starts only after the loader has faded, so nothing plays behind it.
 var markPageStarted;
 var pageStarted = new Promise(function (resolve) { markPageStarted = resolve; });
@@ -21,8 +22,8 @@ function startPage() {
   observeMoments();
 }
 
-Promise.race([Promise.all([document.fonts.ready, sleep(reduced ? 0 : 3000)]), sleep(4000)]).then(function () {
-  if (!loader || reduced) { startPage(); return; }
+Promise.race([Promise.all([document.fonts.ready, sleep(3000)]), sleep(4000)]).then(function () {
+  if (!loader) { startPage(); return; }
   var started = false;
   function finish() { if (!started) { started = true; startPage(); } }
   loader.addEventListener("transitionend", finish, { once: true });
