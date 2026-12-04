@@ -18,5 +18,5 @@ The GitHub Actions workflow `.github/workflows/ios-ipa.yml` builds an unsigned `
 2. Connect your iPhone 17 Pro Max to your Windows PC over USB (unlock iPhone and tap **Trust**).
 3. Open **Sideloadly**, drag `Nexus.ipa` into the IPA slot, enter your Apple ID, and click **Start**.
 4. Once installed, open **Settings -> General -> VPN & Device Management** on your iPhone and trust your Apple ID developer profile.
-5. Open **Nexus**, verify the server URL (`https://nexus.3-141-103-132.sslip.io`), and sign in (or initialize owner account on **First-Time Setup**).
+5. Open **Nexus**, verify the server URL (`https://api.n3xusapp.dev`), and sign in (or initialize owner account on **First-Time Setup**).
 6. Note: Apps signed with a free Apple ID expire every 7 days and are refreshed via Sideloadly (or AltStore/SideStore) without losing Keychain data if re-signed with the same Apple ID.

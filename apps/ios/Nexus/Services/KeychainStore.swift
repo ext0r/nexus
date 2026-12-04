@@ -7,7 +7,7 @@ enum KeychainKeys {
     static let refreshToken = "refresh_token"
     static let userProfile = "user_profile"
     static let serverURL = "server_url"
-    static let defaultServerURL = "https://nexus.3-141-103-132.sslip.io"
+    static let defaultServerURL = "https://api.n3xusapp.dev"
 }
 
 struct KeychainStore {

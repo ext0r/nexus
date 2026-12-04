@@ -93,7 +93,7 @@ struct AuthView: View {
                         }
 
                         labeledField("Server URL") {
-                            TextField("https://nexus.3-141-103-132.sslip.io", text: $serverInput)
+                            TextField("https://api.n3xusapp.dev", text: $serverInput)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
