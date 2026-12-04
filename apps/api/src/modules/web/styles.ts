@@ -2750,6 +2750,89 @@ canvas.telemetry-canvas {
     opacity: 0.6;
   }
 }
+
+/* ---- liquid glass controls: a clear lens over the stage, lit along its top edge ---- */
+.btn,
+.lx-pill {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03));
+  color: var(--nx-text-primary);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 10px 24px -14px rgba(0, 0, 0, 0.85);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+/* the specular sheen on the upper half */
+.btn::before,
+.lx-pill::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 48% 0;
+  z-index: -1;
+  border-radius: 999px 999px 40% 40% / 999px 999px 100% 100%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.btn:hover,
+.lx-pill:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
+  color: var(--nx-text-primary);
+  text-decoration: none;
+}
+
+.btn:active,
+.lx-pill:active {
+  transform: scale(0.97);
+}
+
+/* primary actions: the same glass, tinted with the logo's ribbon */
+.btn-white,
+.lx-pill {
+  border-color: rgba(214, 204, 255, 0.34);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.03)),
+    linear-gradient(120deg, rgba(143, 123, 254, 0.46), rgba(232, 169, 196, 0.34));
+  color: #FFFFFF;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 28px -14px rgba(143, 123, 254, 0.6);
+}
+
+.btn-white:hover,
+.lx-pill:hover {
+  border-color: rgba(226, 218, 255, 0.5);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06)),
+    linear-gradient(120deg, rgba(143, 123, 254, 0.56), rgba(232, 169, 196, 0.42));
+  color: #FFFFFF;
+}
+
+.btn-danger,
+.btn-danger:hover {
+  border-color: rgba(248, 113, 113, 0.32);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02)),
+    rgba(239, 68, 68, 0.16);
+  color: #FCA5A5;
+}
+
+.btn:focus-visible,
+.lx-pill:focus-visible {
+  outline: 2px solid var(--nx-accent-text);
+  outline-offset: 3px;
+}
 `;
 
 // Served only inside <noscript>: without the script the loader never runs, so show the page as-is.
