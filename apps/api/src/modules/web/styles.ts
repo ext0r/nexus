@@ -293,11 +293,8 @@ button {
 @keyframes lx-stem { from { opacity: 0; transform: translateY(34%); } }
 @keyframes lx-drop { from { opacity: 0; transform: translateY(-140%) scale(0.6); } }
 @keyframes lx-fill { from { transform: scaleX(0); } }
-/* slide up from behind the line's own edge; the clip stays put while the text moves, then drops so the ring can overflow */
-@keyframes lx-mask-up {
-  from { transform: translateY(100%); clip-path: inset(-100% -50% 100% -50%); }
-  to { transform: none; clip-path: inset(-30% -50% -30% -50%); }
-}
+/* headline words rise into place: transform and opacity only, so the compositor runs it without repainting */
+@keyframes lx-mask-up { from { opacity: 0; transform: translateY(0.38em); } }
 
 /* ---- wordmark, header ---- */
 .lx-word {
@@ -709,6 +706,12 @@ button {
 }
 
 /* ---- motion: runs only once the loader has gone (body.go) ---- */
+/* own layers for what animates and for the costly striped backdrop, so one never repaints the other */
+.lx-n,
+.lx-w,
+.lx-ring,
+.lx-doodle,
+.lx-hero::after { will-change: transform; }
 .go .lx-w { animation: lx-mask-up 900ms var(--lx-ease) backwards; }
 .go .lx-w:nth-child(2) { animation-delay: 140ms; }
 .go .lx-w:nth-child(3) { animation-delay: 280ms; }
