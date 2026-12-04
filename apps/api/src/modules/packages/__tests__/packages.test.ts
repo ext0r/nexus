@@ -59,6 +59,35 @@ describe("Carrier auto-detection and email extraction", () => {
     expect(extracted[0]?.trackingNumber).toBe("TBA314159265358");
     expect(extracted[0]?.status).toBe("out_for_delivery");
   });
+
+  it("turns a USPS scan email into a real tracking step with place and expected date", () => {
+    const [scan] = extractPackagesFromEmail({
+      from: "USPS <auto-reply@usps.com>",
+      subject: "USPS® Expected Delivery on Saturday, December 6, 2026 arriving by 9:00pm 9505512285216335799483",
+      bodyText: `Tracking Number: 9505512285216335799483
+        Expected Delivery on Saturday, December 6, 2026 arriving by 9:00pm
+        Latest Update
+        Your item arrived at our USPS facility in MIAMI FL DISTRIBUTION CENTER on December 4, 2026 at 3:12 am.
+        The item is currently in transit to the destination.`,
+      receivedAt: new Date("2026-12-04T08:20:00.000Z")
+    });
+
+    expect(scan?.carrierCode).toBe("usps");
+    expect(scan?.status).toBe("in_transit");
+    expect(scan?.eventDescription).toBe(
+      "Your item arrived at our USPS facility in MIAMI FL DISTRIBUTION CENTER on December 4, 2026 at 3:12 am."
+    );
+    expect(scan?.eventLocation).toBe("MIAMI FL DISTRIBUTION CENTER");
+    expect(scan?.estimatedDeliveryAt?.toISOString()).toBe("2026-12-06T12:00:00.000Z");
+
+    const [accepted] = extractPackagesFromEmail({
+      from: "auto-reply@usps.com",
+      subject: "USPS® Tracking Update",
+      bodyText: "Tracking Number: 9505512285216335799483. USPS is now in possession of your item as of 4:05 pm on December 2, 2026 in ORLANDO, FL 32801.",
+      receivedAt: new Date("2026-12-02T21:10:00.000Z")
+    });
+    expect(accepted?.status).toBe("in_transit");
+  });
 });
 
 describe("Free-first direct carrier adapters", () => {

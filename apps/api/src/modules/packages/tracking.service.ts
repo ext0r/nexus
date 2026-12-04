@@ -101,7 +101,7 @@ export class PackageTrackingService {
           occurredAt: ctx.message.receivedAt,
           status: item.status,
           description: item.eventDescription,
-          location: null
+          location: item.eventLocation
         }
       ]);
 

@@ -15,6 +15,8 @@ export interface ExtractedEmailPackage {
   estimatedDeliveryAt: Date | null;
   suggestedLabel: string;
   eventDescription: string;
+  /** where the scan happened, when the email says (USPS: "in MIAMI FL DISTRIBUTION CENTER") */
+  eventLocation: string | null;
 }
 
 const CARRIER_DISPLAY_NAMES: Record<CarrierCode, string> = {
@@ -109,10 +111,10 @@ export function inferStatusFromEmailText(text: string): PackageStatus {
   if (/\b(delayed|delivery exception|action required|unable to deliver|rescheduled)\b/.test(lower)) {
     return "exception";
   }
-  if (/\b(in transit|shipped|on the way|departed facility|arrived at facility)\b/.test(lower)) {
+  if (/\b(in transit|shipped|on the way|departed|arrived at|in possession|accepted at|processed through|picked up)\b/.test(lower)) {
     return "in_transit";
   }
-  if (/\b(label created|shipping label|ready for shipment|order shipped)\b/.test(lower)) {
+  if (/\b(label created|shipping label|ready for shipment|order shipped|pre-shipment|expects your package)\b/.test(lower)) {
     return "info_received";
   }
   return "pending";
@@ -141,6 +143,35 @@ function extractTrackingCandidates(haystack: string): string[] {
   return Array.from(found);
 }
 
+export interface ScanDetails {
+  description: string | null;
+  location: string | null;
+  estimatedDeliveryAt: Date | null;
+}
+
+const MONTHS = "(January|February|March|April|May|June|July|August|September|October|November|December) (\\d{1,2}),? (\\d{4})";
+const ETA_PATTERN = new RegExp(`expected delivery(?: date)?(?: on| by|:)?\\s*(?:[A-Za-z]+day,?\\s*)?${MONTHS}`, "i");
+
+/**
+ * Carrier update emails (USPS "Text & Email Updates", Informed Delivery, UPS/FedEx notices) state the scan as a
+ * sentence: "Your item arrived at our USPS facility in MIAMI FL DISTRIBUTION CENTER on December 4, 2026 at 3:12 am."
+ * That sentence becomes the tracking step, its place the location, and an "Expected Delivery" date the ETA.
+ */
+export function parseScanDetails(text: string): ScanDetails {
+  const flat = text.replace(/\s+/g, " ");
+  const sentence = flat.match(/\b(?:your|the) (?:item|package|shipment|parcel)\b[^.!]{8,260}[.!]/i)?.[0]?.trim() ?? null;
+  const location =
+    sentence?.match(/\b(?:in|at) ([A-Z][A-Z0-9 ,.'&-]{2,80}?) on [A-Z][a-z]+ \d/)?.[1]?.replace(/[ ,]+$/, "") ?? null;
+  const eta = flat.match(ETA_PATTERN);
+  // a date without a time: noon UTC stays on the same calendar day in every US time zone
+  const etaDate = eta ? new Date(`${eta[1]} ${eta[2]}, ${eta[3]} 12:00:00 UTC`) : null;
+  return {
+    description: sentence ? sentence.slice(0, 300) : null,
+    location,
+    estimatedDeliveryAt: etaDate && !Number.isNaN(etaDate.getTime()) ? etaDate : null
+  };
+}
+
 export function extractPackagesFromEmail(input: {
   from: string;
   subject: string;
@@ -153,7 +184,10 @@ export function extractPackagesFromEmail(input: {
     return [];
   }
 
-  const status = inferStatusFromEmailText(`${input.subject}\n${input.bodyText}`);
+  const scan = parseScanDetails(`${input.subject}\n${input.bodyText}`);
+  // the scan sentence is the most precise signal; the whole email is the fallback
+  const fromScan = scan.description ? inferStatusFromEmailText(scan.description) : "pending";
+  const status = fromScan !== "pending" ? fromScan : inferStatusFromEmailText(`${input.subject}\n${input.bodyText}`);
   const cleanLabel = input.subject.replace(/^(re|fwd):\s*/i, "").trim().slice(0, 80) || "Tracked Package";
 
   return candidates.map((trackingNumber) => {
@@ -164,9 +198,10 @@ export function extractPackagesFromEmail(input: {
       carrierName: carrier.carrierName,
       trackingUrl: carrier.trackingUrl,
       status,
-      estimatedDeliveryAt: null,
+      estimatedDeliveryAt: scan.estimatedDeliveryAt,
       suggestedLabel: cleanLabel,
-      eventDescription: `Email update (${carrier.carrierName}): ${input.subject}`
+      eventDescription: scan.description ?? `Email update (${carrier.carrierName}): ${input.subject}`,
+      eventLocation: scan.location
     };
   });
 }
