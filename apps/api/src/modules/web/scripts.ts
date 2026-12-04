@@ -7,7 +7,7 @@ function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-// Loader: wait for fonts and let the mark finish drawing, never longer than 3s.
+// Loader: holds for 3s (owner preference) while fonts load, never longer than 4s.
 // The page entrance starts only after the loader has faded, so nothing plays behind it.
 var markPageStarted;
 var pageStarted = new Promise(function (resolve) { markPageStarted = resolve; });
@@ -21,7 +21,7 @@ function startPage() {
   observeMoments();
 }
 
-Promise.race([Promise.all([document.fonts.ready, sleep(reduced ? 0 : 1150)]), sleep(3000)]).then(function () {
+Promise.race([Promise.all([document.fonts.ready, sleep(reduced ? 0 : 3000)]), sleep(4000)]).then(function () {
   if (!loader || reduced) { startPage(); return; }
   var started = false;
   function finish() { if (!started) { started = true; startPage(); } }
