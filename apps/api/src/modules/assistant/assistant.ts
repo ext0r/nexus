@@ -96,6 +96,8 @@ export const ASSISTANT_TOOLS = [
   tool("server_status", "The Linux servers: status, CPU, memory, disk, load and any stopped services.")
 ];
 
+const WRITE_TOOLS = new Set(["update_email", "track_package"]);
+
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
@@ -108,7 +110,9 @@ export class Assistant {
     return this.deps.config.OPENROUTER_API_KEY.length > 0 && this.deps.config.OPENROUTER_MODELS.length > 0;
   }
 
-  async run(userId: string, turns: ChatTurn[]): Promise<AssistantReply> {
+  /** readOnly hides the tools that change things (used for the unattended morning briefing). */
+  async run(userId: string, turns: ChatTurn[], opts: { readOnly?: boolean } = {}): Promise<AssistantReply> {
+    const tools = opts.readOnly ? ASSISTANT_TOOLS.filter((t) => !WRITE_TOOLS.has(t.function.name)) : ASSISTANT_TOOLS;
     const now = this.deps.now?.() ?? new Date();
     const messages: WireMessage[] = [
       { role: "system", content: `${SYSTEM_PROMPT}\nNow: ${now.toISOString()}.` },
@@ -119,7 +123,7 @@ export class Assistant {
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
       // last round: no tools, so the model has to answer with what it has
-      const res = await this.complete(messages, round < MAX_ROUNDS - 1);
+      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null);
       model = res.model ?? model;
       const msg = res.message;
       const calls = msg.tool_calls ?? [];
@@ -134,7 +138,11 @@ export class Assistant {
         } catch {
           // malformed arguments: the tool reports the problem back to the model
         }
-        const result = await this.runTool(userId, call.function.name, args, actions).catch((err: unknown) => ({
+        const allowed = tools.some((t) => t.function.name === call.function.name);
+        const result = await (allowed
+          ? this.runTool(userId, call.function.name, args, actions)
+          : Promise.resolve({ error: "That tool is not available here." })
+        ).catch((err: unknown) => ({
           error: err instanceof Error ? err.message : "Tool failed."
         }));
         messages.push({
@@ -149,7 +157,7 @@ export class Assistant {
 
   private async complete(
     messages: WireMessage[],
-    withTools: boolean
+    tools: typeof ASSISTANT_TOOLS | null
   ): Promise<{ model?: string; message: { content?: string | null; tool_calls?: ToolCall[] } }> {
     const { config } = this.deps;
     const fetchImpl = this.deps.fetchImpl ?? fetch;
@@ -163,7 +171,7 @@ export class Assistant {
       body: JSON.stringify({
         models: config.OPENROUTER_MODELS,
         messages,
-        ...(withTools ? { tools: ASSISTANT_TOOLS, tool_choice: "auto" } : {}),
+        ...(tools ? { tools, tool_choice: "auto" } : {}),
         max_tokens: 1200,
         temperature: 0.3
       }),

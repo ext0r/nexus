@@ -35,6 +35,8 @@ const EnvSchema = Type.Object({
   API_PUBLIC_URL: Type.String(),
   OPENROUTER_API_KEY: Type.String(),
   OPENROUTER_MODELS: Type.Array(Type.String()),
+  BRIEFING_HOUR: Type.Number({ minimum: -1, maximum: 23 }),
+  BRIEFING_TZ: Type.String(),
   GMAIL_CLIENT_ID: Type.String(),
   GMAIL_CLIENT_SECRET: Type.String(),
   MSGRAPH_CLIENT_ID: Type.String(),
@@ -108,6 +110,9 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .split(",")
       .map((m) => m.trim())
       .filter(Boolean),
+    // daily assistant summary pushed to the owner; -1 turns it off
+    BRIEFING_HOUR: parseNumber(envSource.BRIEFING_HOUR, 8, "BRIEFING_HOUR"),
+    BRIEFING_TZ: envSource.BRIEFING_TZ ?? "UTC",
     GMAIL_CLIENT_ID: envSource.GMAIL_CLIENT_ID ?? "",
     GMAIL_CLIENT_SECRET: envSource.GMAIL_CLIENT_SECRET ?? "",
     MSGRAPH_CLIENT_ID: envSource.MSGRAPH_CLIENT_ID ?? "",

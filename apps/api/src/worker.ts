@@ -25,6 +25,8 @@ import { PackageTrackingService } from "./modules/packages/tracking.service.js";
 import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
 import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
+import { Assistant } from "./modules/assistant/assistant.js";
+import { sendMorningBriefings } from "./modules/assistant/briefing.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
@@ -203,9 +205,15 @@ async function main(): Promise<void> {
     { connection: workerConnection, concurrency: 1 }
   );
 
+  const assistant = new Assistant({ config, mailRepo, packageRepo, trackingService: packageTrackingService, pcRepo, xccRepo });
+
   const maintenanceWorker = new Worker<Record<string, never>>(
     QUEUE_MAINTENANCE,
-    async () => {
+    async (job) => {
+      if (job.name === "morning-briefing") {
+        await sendMorningBriefings({ assistant, mailRepo, dispatcher, consoleUrl: config.API_PUBLIC_URL });
+        return;
+      }
       const now = new Date();
       await authRepo.deleteExpiredPairingCodes(now);
       await authRepo.deleteExpiredSessions(now);
@@ -219,6 +227,16 @@ async function main(): Promise<void> {
     { every: 60 * 60 * 1000 },
     { name: "cleanup-expired-auth", data: {} }
   );
+
+  if (config.BRIEFING_HOUR >= 0 && assistant.configured) {
+    await registry.maintenanceQueue.upsertJobScheduler(
+      "morning-briefing",
+      { pattern: `0 ${config.BRIEFING_HOUR} * * *`, tz: config.BRIEFING_TZ },
+      { name: "morning-briefing", data: {} }
+    );
+  } else {
+    await registry.maintenanceQueue.removeJobScheduler("morning-briefing");
+  }
 
   await registry.mailSyncQueue.upsertJobScheduler(
     "sync-active-mail-accounts",
