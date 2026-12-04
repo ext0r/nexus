@@ -2348,6 +2348,19 @@ canvas.telemetry-canvas {
   margin-top: 10px;
 }
 
+.chat-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--nx-border);
+  border-radius: 10px;
+}
+.chat-confirm span { flex: 1 1 180px; }
+.chat-shot { display: block; margin-top: 10px; }
+.chat-shot img { display: block; max-width: 100%; border-radius: 10px; border: 1px solid var(--nx-border); }
 .chat-action {
   font-size: 12px;
   padding: 3px 10px;

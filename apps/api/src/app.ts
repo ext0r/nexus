@@ -12,6 +12,8 @@ import type { MailRepository } from "./modules/mail/mail.repository.js";
 import type { MailOAuthExchanger } from "./modules/mail/providers/oauth.js";
 import { Assistant } from "./modules/assistant/assistant.js";
 import { registerAssistantRoutes } from "./modules/assistant/routes.js";
+import { RemoteControl } from "./modules/control/remote-control.js";
+import { registerControlRoutes } from "./modules/control/routes.js";
 import { registerMailRoutes } from "./modules/mail/routes.js";
 import type { MailSyncService } from "./modules/mail/sync.service.js";
 import type { NotificationRepository } from "./modules/notifications/notification.repository.js";
@@ -56,6 +58,7 @@ export interface AppDependencies {
   xccService?: XccMonitoringService;
   healthChecker: HealthChecker;
   assistant?: Assistant;
+  control?: RemoteControl;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
@@ -217,6 +220,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     });
   }
 
+  const control = deps.control ?? new RemoteControl();
+  registerControlRoutes(app, { config, authRepo, control });
+
   registerAssistantRoutes(app, {
     config,
     authRepo,
@@ -228,7 +234,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         ...(deps.packageRepo ? { packageRepo: deps.packageRepo } : {}),
         ...(deps.packageTrackingService ? { trackingService: deps.packageTrackingService } : {}),
         ...(deps.pcRepo ? { pcRepo: deps.pcRepo } : {}),
-        ...(deps.xccRepo ? { xccRepo: deps.xccRepo } : {})
+        ...(deps.xccRepo ? { xccRepo: deps.xccRepo } : {}),
+        control
       })
   });
 

@@ -1406,6 +1406,12 @@ function appendChat(role, text, extra) {
     }
     el.appendChild(row);
   }
+  if (extra && extra.pending) {
+    for (const p of extra.pending) el.appendChild(controlConfirm(p));
+  }
+  if (extra && extra.screenshots) {
+    for (const s of extra.screenshots) el.appendChild(controlScreenshot(s));
+  }
   if (extra && extra.model) {
     const meta = document.createElement("div");
     meta.className = "chat-meta";
@@ -1415,6 +1421,61 @@ function appendChat(role, text, extra) {
   log.appendChild(el);
   log.scrollTop = log.scrollHeight;
   return el;
+}
+
+// a PC command waits here until the owner presses Confirm
+function controlConfirm(p) {
+  const box = document.createElement("div");
+  box.className = "chat-confirm";
+  const label = document.createElement("span");
+  label.textContent = p.summary;
+  const yes = document.createElement("button");
+  yes.type = "button";
+  yes.className = "btn btn-danger";
+  yes.textContent = "Confirm";
+  const no = document.createElement("button");
+  no.type = "button";
+  no.className = "btn";
+  no.textContent = "Cancel";
+  const decide = async (verb) => {
+    yes.disabled = true; no.disabled = true;
+    try {
+      await apiJson("/api/v1/control/commands/" + encodeURIComponent(p.id) + "/" + verb, { method: "POST" });
+      label.textContent = (verb === "confirm" ? "Sent: " : "Cancelled: ") + p.summary;
+      yes.remove(); no.remove();
+    } catch (err) {
+      label.textContent = (err instanceof Error ? err.message : "Failed") + ": " + p.summary;
+      yes.disabled = false; no.disabled = false;
+    }
+  };
+  yes.addEventListener("click", () => decide("confirm"));
+  no.addEventListener("click", () => decide("cancel"));
+  box.append(label, yes, no);
+  return box;
+}
+
+// screenshots need the bearer token, so they come in as a blob rather than a plain img src
+function controlScreenshot(s) {
+  const link = document.createElement("a");
+  link.className = "chat-shot";
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "Loading " + s.summary + "...";
+  (async () => {
+    const send = (token) => fetch("/api/v1/control/commands/" + encodeURIComponent(s.id) + "/image", { headers: { Authorization: "Bearer " + token } });
+    let session = getStoredSession();
+    let res = await send(session ? session.accessToken : "");
+    if (res.status === 401 && session && session.refreshToken) res = await send((await refreshStoredSession()).accessToken);
+    if (!res.ok) throw new Error("gone");
+    const url = URL.createObjectURL(await res.blob());
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = s.summary;
+    link.textContent = "";
+    link.href = url;
+    link.appendChild(img);
+  })().catch(() => { link.textContent = "The screenshot is no longer available."; });
+  return link;
 }
 
 async function sendChat(text) {
@@ -1435,7 +1496,7 @@ async function sendChat(text) {
     });
     if (thinking) thinking.remove();
     chatTurns.push({ role: "assistant", content: res.reply });
-    appendChat("nexus", res.reply, { actions: res.actions, model: res.model });
+    appendChat("nexus", res.reply, { actions: res.actions, model: res.model, pending: res.pending, screenshots: res.screenshots });
     if (res.actions && res.actions.length) {
       // the assistant changed mail or packages: refresh what the other views show
       try { await loadInboxData(); } catch {}

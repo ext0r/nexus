@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../../config/env.js";
 import { InMemoryMailRepository } from "../../../test/in-memory-mail-repository.js";
 import { Assistant } from "../assistant.js";
+import { RemoteControl } from "../../control/remote-control.js";
 
 const config = loadConfig({
   NODE_ENV: "test",
@@ -107,5 +108,51 @@ describe("morning briefing", () => {
     expect(offered).not.toContain("track_package");
     expect((await mailRepo.getThreadDetail(threadId, "u1"))?.thread.isArchived).toBe(false);
     expect(emitted[0]).toMatchObject({ title: "Your morning briefing", body: "One unread email.", category: "ai_summary" });
+  });
+});
+
+describe("PC control", () => {
+  const call = (name: string, args: unknown) => ({
+    choices: [{ message: { content: null, tool_calls: [{ id: "c", type: "function", function: { name, arguments: JSON.stringify(args) } }] } }]
+  });
+  const say = (content: string) => ({ choices: [{ message: { content } }] });
+  const screens = [
+    { index: 0, name: "DISPLAY1", width: 2560, height: 1440, primary: true },
+    { index: 1, name: "DISPLAY2", width: 1920, height: 1080, primary: false }
+  ];
+
+  it("closing an app waits for Confirm and only then reaches the PC", async () => {
+    const control = new RemoteControl();
+    control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
+    const { fetchImpl } = scriptedModel([call("close_app", { app: "chrome.exe" }), say("Press Confirm to close Chrome.")]);
+    const out = await new Assistant({ config, control, fetchImpl }).run("u1", [{ role: "user", content: "kill chrome" }]);
+
+    expect(out.pending).toEqual([{ id: expect.any(String), summary: 'Close every "chrome" process on DESKTOP' }]);
+    expect(control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens })).toEqual([]);
+    control.confirm("u1", out.pending[0]!.id);
+    const [sent] = control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
+    expect(sent).toMatchObject({ kind: "kill_app", args: { name: "chrome" } });
+    expect(control.confirm("intruder", out.pending[0]!.id)).toBeNull();
+  });
+
+  it("asks which screen when there are two, then returns the screenshot", async () => {
+    const control = new RemoteControl();
+    control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
+    const ask = scriptedModel([call("screenshot", { screen: "" }), say("Which screen?")]);
+    const first = await new Assistant({ config, control, fetchImpl: ask.fetchImpl }).run("u1", [{ role: "user", content: "screenshot" }]);
+    expect(ask.sent[1]!.messages.at(-1)!.content).toContain("Ask the owner which screen");
+    expect(first.screenshots).toEqual([]);
+
+    // the desktop app answers while the tool waits
+    const pc = setInterval(() => {
+      for (const c of control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens }))
+        control.complete("u1", c.id, "pc-0000001", true, "ok", Buffer.from([0xff, 0xd8, 0xff]));
+    }, 50);
+    const shot = scriptedModel([call("screenshot", { screen: "2" }), say("Here it is.")]);
+    const second = await new Assistant({ config, control, fetchImpl: shot.fetchImpl })
+      .run("u1", [{ role: "user", content: "screenshot of screen 2" }])
+      .finally(() => clearInterval(pc));
+    expect(second.screenshots[0]!.summary).toBe("Screenshot of screen 2 on DESKTOP");
+    expect(control.get("u1", second.screenshots[0]!.id)?.image?.length).toBe(3);
   });
 });

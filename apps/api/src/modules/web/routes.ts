@@ -28,7 +28,7 @@ import { LANDING_NOSCRIPT_CSS, NEXUS_CSS } from "./styles.js";
 import { renderLandingPage, renderLoginPage, renderStatusPage } from "./templates.js";
 
 const WEB_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss: ws:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' wss: ws:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 const MAIL_FRAME_CSP =
   "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' https:; img-src https: data: cid:; font-src https: data:; frame-ancestors 'self'; form-action 'none'";
