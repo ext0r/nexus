@@ -609,7 +609,7 @@ public partial class MainWindow : Window
 
     private void RenderAssistant()
     {
-        SetHeader("Ask Nexus", "Reads your mail, packages, PC and servers. It can mark mail read, star, archive and track packages; it cannot send or delete.");
+        SetHeader("Ask Nexus", "Reads your mail, packages, PC and servers. It can mark mail read, star, archive and track packages; it cannot send or delete. Press the mic to ask by voice.");
 
         var input = new TextBox { Height = double.NaN, MinHeight = 44, AcceptsReturn = false, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center };
         var send = Glass("Send", async _ => await SendChatAsync(input.Text), primary: true);
@@ -618,6 +618,9 @@ public partial class MainWindow : Window
         var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
         DockPanel.SetDock(send, Dock.Right);
         bar.Children.Add(send);
+        var voice = VoiceButtons();
+        DockPanel.SetDock(voice, Dock.Right);
+        bar.Children.Add(voice);
         bar.Children.Add(input);
 
         if (_bubbles.Count == 0)
@@ -678,6 +681,7 @@ public partial class MainWindow : Window
             var reply = await _api.ChatAsync(_chat.TakeLast(20).ToList());
             _chat.Add(new ChatTurn("assistant", reply.Reply));
             _bubbles.Add((false, reply.Reply, reply.Actions, false, reply.Pending ?? [], reply.Screenshots ?? []));
+            MaybeSpeak(reply.Reply);
             if (reply.Actions.Count > 0) _ = RefreshNowAsync();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)

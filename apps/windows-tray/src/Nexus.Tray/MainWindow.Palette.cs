@@ -94,6 +94,7 @@ public partial class MainWindow
             new("Actions", "sparkles", "Summarize now", "Write a fresh briefing", () => { NavOverview.IsChecked = true; return SummarizeNowAsync(); }),
             new("Actions", "refresh-cw", "Refresh", "Check mail, packages and machines now", RefreshNowAsync),
             new("Actions", "timer", _focusPhase is null ? "Start focus" : "Stop focus", $"{FocusMinutes}-minute Pomodoro; pop-ups wait", () => { NavTasks.IsChecked = true; if (_focusPhase is null) StartFocus("focus", FocusMinutes); else StopFocus(); return Task.CompletedTask; }),
+            new("Actions", "mic", "Ask by voice", "Speak a question to Nexus", () => { NavAsk.IsChecked = true; return ToggleListeningAsync(); }),
             new("Actions", "notebook-pen", "Scratchpad", "Ctrl+Shift+N, from anywhere", () => { ToggleScratchpad(); return Task.CompletedTask; }),
             new("Actions", "palette", "Change accent colour", "Settings", () => Go(NavSettings)),
         };

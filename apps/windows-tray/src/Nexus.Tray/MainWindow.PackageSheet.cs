@@ -47,7 +47,14 @@ public partial class MainWindow
     /// <summary>Fetches the scans for the open package (also called after every refresh).</summary>
     private async Task ReloadSheetAsync()
     {
-        if (_sheetService is not null) { if (!_serviceBusy) DrawServiceSheet(); return; } // fresh service state after a refresh
+        if (_sheetService is not null)
+        {
+            // fresh service state after a refresh; if the agent became ready since the sheet opened, load the log now
+            if (_serviceBusy) return;
+            if (SheetNode is { ActionsReady: true } && _serviceLog.Length == 0 && _serviceNote.Length == 0) await RunServiceActionAsync("logs");
+            else DrawServiceSheet();
+            return;
+        }
         if (_sheetPackage is not { } id || _api is null) return;
         try { _packageDetail = await _api.GetPackageAsync(id); }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }

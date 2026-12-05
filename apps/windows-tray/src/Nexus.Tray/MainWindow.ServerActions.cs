@@ -115,7 +115,7 @@ public partial class MainWindow
             var log = new TextBox
             {
                 Text = _serviceLog, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 11, FontWeight = FontWeights.Normal,
-                TextWrapping = TextWrapping.NoWrap, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                TextWrapping = TextWrapping.Wrap, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Height = double.NaN, MinHeight = 160, MaxHeight = 560, Padding = new Thickness(10), VerticalContentAlignment = VerticalAlignment.Top
             };
             System.Windows.Automation.AutomationProperties.SetName(log, target.Unit + " log");

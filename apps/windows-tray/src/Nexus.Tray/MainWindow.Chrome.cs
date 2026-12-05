@@ -19,6 +19,8 @@ public partial class MainWindow
 
         // Ctrl+Shift+N from any app; if another app already owns it, the shortcut still works inside Nexus
         _scratchHotkey = RegisterHotKey(new WindowInteropHelper(this).Handle, ScratchHotkeyId, 0x0002 | 0x0004 | 0x4000 /* CTRL | SHIFT | NOREPEAT */, 0x4E /* N */);
+        // Ctrl+Shift+Space: ask Nexus by voice from any app
+        RegisterHotKey(new WindowInteropHelper(this).Handle, VoiceHotkeyId, 0x0002 | 0x0004 | 0x4000, 0x20 /* SPACE */);
 
         // status messages fade back to nothing after a few seconds
         _statusClear = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
@@ -56,6 +58,15 @@ public partial class MainWindow
             handled = true;
             return IntPtr.Zero;
         }
+        if (msg == WM_HOTKEY && wParam.ToInt32() == VoiceHotkeyId)
+        {
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            if (DashboardView.Visibility == Visibility.Visible) { NavAsk.IsChecked = true; _ = ToggleListeningAsync(); }
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg != WM_GETMINMAXINFO) return IntPtr.Zero;
         var monitor = MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -75,6 +86,7 @@ public partial class MainWindow
     [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
 
     private const int ScratchHotkeyId = 0x4E58;
+    private const int VoiceHotkeyId = 0x4E59;
     private bool _scratchHotkey;
     private ScratchpadWindow? _scratchpad;
 

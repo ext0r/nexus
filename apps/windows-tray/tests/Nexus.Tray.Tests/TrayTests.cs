@@ -352,4 +352,11 @@ public class RemoteControlTests
         Assert.Equal(choices.OrderBy(c => c.At).Select(c => c.Label), choices.Select(c => c.Label));
         Assert.Equal(DayOfWeek.Monday, choices[^1].At.DayOfWeek);
     }
+
+    [Fact]
+    public void SpeakableTextDropsMarkdownAndLinks()
+    {
+        Assert.Equal("Your package from Amazon arrives today. Track it at a link",
+            MainWindow.SpeakableText("**Your package** from [Amazon](https://amazon.com) arrives _today_.\n- Track it at https://example.com/t?x=1"));
+    }
 }
