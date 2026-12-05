@@ -415,3 +415,8 @@ struct SecurityAuditEvent: Codable, Identifiable, Sendable {
 struct SecurityAuditResponse: Codable, Sendable {
     let events: [SecurityAuditEvent]
 }
+
+struct BriefingResponse: Codable, Sendable {
+    let summary: String
+    let createdAt: String
+}

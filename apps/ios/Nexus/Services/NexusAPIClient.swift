@@ -145,6 +145,12 @@ actor NexusAPIClient {
         return try await request(path: "/api/v1/ai/chat", method: "POST", body: Body(messages: turns), authenticated: true, timeout: 120)
     }
 
+    /// Read-only AI briefing: the server runs the assistant with write tools removed.
+    func briefing() async throws -> BriefingResponse {
+        struct Empty: Encodable {}
+        return try await request(path: "/api/v1/ai/briefing", method: "POST", body: Empty(), authenticated: true, timeout: 120)
+    }
+
     /// Confirm or cancel a PC command the assistant prepared.
     func decideControl(id: String, confirm: Bool) async throws -> ControlCommandInfo {
         struct Empty: Encodable {}

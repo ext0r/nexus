@@ -199,8 +199,8 @@ struct OverviewView: View {
         isAskingSummary = true
         Task {
             do {
-                let reply = try await session.api.chat([ChatTurn(role: "user", content: "Summarize what needs my attention today.")])
-                askedSummary = reply.reply
+                // read-only endpoint: the chat path has write tools an injected email could trigger
+                askedSummary = try await session.api.briefing().summary
             } catch {
                 briefingError = error.localizedDescription
             }
@@ -240,7 +240,7 @@ struct OverviewView: View {
                         .font(.subheadline)
                         .foregroundStyle(NexusColors.textSecondary)
                     Button { askForSummary() } label: {
-                        Label(isAskingSummary ? "Asking Nexus..." : "Ask Nexus for today's summary", systemImage: "sparkles")
+                        Label(isAskingSummary ? "Summarizing..." : "Summarize now", systemImage: "sparkles")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(NexusColors.textPrimary)
                             .padding(.horizontal, 12)
