@@ -7,6 +7,10 @@ struct InboxView: View {
     @State private var searchText = ""
     @State private var showingImapSheet = false
     @State private var oauthError: String?
+    @State private var showingCompose = false
+    @State private var didSend = false
+    @State private var showingSent = false
+    @State private var pendingDelete: EmailThreadSummary?
     @Environment(\.openURL) private var openURL
 
     private let categories = [
@@ -14,8 +18,13 @@ struct InboxView: View {
         ("primary", "Primary"),
         ("delivery", "Delivery"),
         ("finance", "Finance"),
-        ("infrastructure", "Infra")
+        ("infrastructure", "Infra"),
+        ("newsletters", "Newsletters")
     ]
+
+    private func refresh() async {
+        await session.refreshInbox(category: selectedCategory, query: searchText)
+    }
 
     var body: some View {
         NavigationStack {
@@ -71,12 +80,14 @@ struct InboxView: View {
                     } else {
                         ForEach(session.threads) { thread in
                             NavigationLink {
-                                ThreadDetailView(threadId: thread.id)
+                                ThreadDetailView(threadId: thread.id) { await refresh() }
                             } label: {
                                 threadRow(thread)
                             }
                             .listRowBackground(Color(hex: 0x0B0B0B))
                             .swipeActions(edge: .trailing) {
+                                Button("Delete") { pendingDelete = thread }
+                                    .tint(NexusColors.criticalDot)
                                 Button("Archive") {
                                     Task {
                                         _ = try? await session.api.updateThreadFlags(threadId: thread.id, isArchived: true)
@@ -96,9 +107,36 @@ struct InboxView: View {
                                     }
                                 }
                                 .tint(NexusColors.infoText)
+                                Button(thread.isStarred ? "Unstar" : "Star") {
+                                    Task {
+                                        _ = try? await session.api.updateThreadFlags(threadId: thread.id, isStarred: !thread.isStarred)
+                                        await refresh()
+                                    }
+                                }
+                                .tint(NexusColors.warningDot)
                             }
                         }
                     }
+                }
+                .confirmationDialog(
+                    "Delete this conversation?",
+                    isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                    titleVisibility: .visible,
+                    presenting: pendingDelete
+                ) { thread in
+                    Button("Move to Trash", role: .destructive) {
+                        Task {
+                            do {
+                                try await session.api.deleteThread(threadId: thread.id)
+                                await refresh()
+                            } catch {
+                                session.inboxError = error.localizedDescription
+                            }
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("It moves to the Gmail or Outlook trash.")
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -114,6 +152,13 @@ struct InboxView: View {
             .background(Color(hex: 0x090909))
             .navigationTitle("Inbox")
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingCompose = true } label: {
+                        Image(systemName: "square.and.pencil")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("New email")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Connect Gmail") { connect("gmail") }
@@ -135,6 +180,15 @@ struct InboxView: View {
                 ConnectImapSheet {
                     await session.refreshInbox(category: selectedCategory, query: searchText)
                 }
+            }
+            // the alert waits for the sheet to close; presenting both at once drops the alert
+            .sheet(isPresented: $showingCompose, onDismiss: {
+                if didSend { didSend = false; showingSent = true }
+            }) {
+                ComposeMailSheet { didSend = true }
+            }
+            .alert("Email sent", isPresented: $showingSent) {
+                Button("OK", role: .cancel) {}
             }
         }
     }
@@ -195,14 +249,25 @@ struct InboxView: View {
 
 struct ThreadDetailView: View {
     @EnvironmentObject private var session: AppSessionStore
+    @Environment(\.dismiss) private var dismiss
     let threadId: String
+    /// Refreshes the inbox list with its current filter after a flag change or delete.
+    var onChanged: () async -> Void = {}
 
     @State private var detail: EmailThreadDetailResponse?
     @State private var errorMsg: String?
+    @State private var actionError: String?
+    @State private var showingReply = false
+    @State private var confirmingDelete = false
+    @State private var didSend = false
+    @State private var showingSent = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let actionError {
+                    NexusErrorBanner(message: actionError)
+                }
                 if let errorMsg {
                     NexusErrorBanner(message: errorMsg)
                 } else if let detail {
@@ -241,12 +306,240 @@ struct ThreadDetailView: View {
         }
         .background(Color(hex: 0x090909))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if detail != nil {
+                    Button { showingReply = true } label: {
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Reply")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let thread = detail?.thread {
+                    Menu {
+                        Button { flag(isStarred: !thread.isStarred) } label: {
+                            Label(thread.isStarred ? "Unstar" : "Star", systemImage: thread.isStarred ? "star.slash" : "star")
+                        }
+                        Button { flag(isRead: false) } label: {
+                            Label("Mark Unread", systemImage: "envelope.badge")
+                        }
+                        Button { flag(isArchived: true) } label: {
+                            Label("Archive", systemImage: "archivebox")
+                        }
+                        Button(role: .destructive) { confirmingDelete = true } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Thread actions")
+                }
+            }
+        }
+        .confirmationDialog("Delete this conversation?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Move to Trash", role: .destructive) { deleteThread() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It moves to the Gmail or Outlook trash.")
+        }
+        .sheet(isPresented: $showingReply, onDismiss: {
+            if didSend { didSend = false; showingSent = true }
+        }) {
+            if let detail {
+                ComposeMailSheet(
+                    replyToThreadId: threadId,
+                    to: MailAddress.bare(detail.messages.last?.fromAddr ?? ""),
+                    subject: MailAddress.replySubject(detail.thread.subject)
+                ) { didSend = true }
+            }
+        }
+        .alert("Reply sent", isPresented: $showingSent) {
+            Button("OK", role: .cancel) {}
+        }
         .task {
             do {
                 detail = try await session.api.fetchThreadDetail(threadId: threadId)
             } catch {
                 errorMsg = error.localizedDescription
             }
+        }
+    }
+
+    private func flag(isRead: Bool? = nil, isStarred: Bool? = nil, isArchived: Bool? = nil) {
+        actionError = nil
+        Task {
+            do {
+                let thread = try await session.api.updateThreadFlags(
+                    threadId: threadId, isRead: isRead, isStarred: isStarred, isArchived: isArchived)
+                if let current = detail {
+                    detail = EmailThreadDetailResponse(thread: thread, messages: current.messages)
+                }
+                await onChanged()
+                // archived or marked unread: done with this thread, back to the list
+                if isArchived == true || isRead == false { dismiss() }
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func deleteThread() {
+        actionError = nil
+        Task {
+            do {
+                try await session.api.deleteThread(threadId: threadId)
+                await onChanged()
+                dismiss()
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+}
+
+enum MailAddress {
+    /// "Ann <ann@x.com>" -> "ann@x.com"; the send endpoint only takes bare addresses.
+    static func bare(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let open = trimmed.lastIndex(of: "<"), let close = trimmed.lastIndex(of: ">"), open < close {
+            return String(trimmed[trimmed.index(after: open)..<close]).trimmingCharacters(in: .whitespaces)
+        }
+        return trimmed
+    }
+
+    /// Comma or semicolon separated field -> bare addresses, blanks dropped.
+    static func list(_ raw: String) -> [String] {
+        raw.split(whereSeparator: { $0 == "," || $0 == ";" }).map { bare(String($0)) }.filter { !$0.isEmpty }
+    }
+
+    static func replySubject(_ subject: String) -> String {
+        subject.lowercased().hasPrefix("re:") ? subject : "Re: \(subject)"
+    }
+}
+
+/// New email or reply. Nothing is sent until the user taps Send.
+struct ComposeMailSheet: View {
+    @EnvironmentObject private var session: AppSessionStore
+    @Environment(\.dismiss) private var dismiss
+
+    let replyToThreadId: String?
+    let onSent: () async -> Void
+
+    @State private var accountId = ""
+    @State private var to: String
+    @State private var cc = ""
+    @State private var subject: String
+    @State private var bodyText = ""
+    @State private var isSending = false
+    @State private var errorMsg: String?
+
+    init(replyToThreadId: String? = nil, to: String = "", subject: String = "", onSent: @escaping () async -> Void) {
+        self.replyToThreadId = replyToThreadId
+        self.onSent = onSent
+        _to = State(initialValue: to)
+        _subject = State(initialValue: subject)
+    }
+
+    /// IMAP accounts are read-only; only Gmail and Outlook can send.
+    private var sendableAccounts: [EmailAccountSummary] {
+        session.emailAccounts.filter { $0.provider == "gmail" || $0.provider == "outlook" }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let errorMsg {
+                    Section {
+                        NexusErrorBanner(message: errorMsg)
+                    }
+                }
+
+                if replyToThreadId == nil {
+                    Section("From") {
+                        if sendableAccounts.isEmpty {
+                            Text("Connect a Gmail or Outlook account to send email.")
+                                .font(.subheadline)
+                                .foregroundStyle(NexusColors.textSecondary)
+                        } else {
+                            Picker("From", selection: $accountId) {
+                                ForEach(sendableAccounts) { account in
+                                    Text(account.emailAddress).tag(account.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Recipients") {
+                    TextField("To (comma separated)", text: $to)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                    TextField("Cc (optional)", text: $cc)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                }
+
+                Section("Subject") {
+                    TextField("Subject", text: $subject)
+                }
+
+                Section("Message") {
+                    TextEditor(text: $bodyText)
+                        .frame(minHeight: 200)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(hex: 0x090909))
+            .navigationTitle(replyToThreadId == nil ? "New Email" : "Reply")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSending ? "Sending..." : "Send") {
+                        Task { await send() }
+                    }
+                    .disabled(isSending)
+                }
+            }
+            .onAppear {
+                if accountId.isEmpty { accountId = sendableAccounts.first?.id ?? "" }
+            }
+        }
+    }
+
+    private func send() async {
+        errorMsg = nil
+        let toList = MailAddress.list(to)
+        guard !toList.isEmpty else {
+            errorMsg = "Add at least one recipient."
+            return
+        }
+        if replyToThreadId == nil && accountId.isEmpty {
+            errorMsg = "Choose a Gmail or Outlook account to send from."
+            return
+        }
+        isSending = true
+        defer { isSending = false }
+        do {
+            try await session.api.sendMail(
+                accountId: replyToThreadId == nil ? accountId : nil,
+                replyToThreadId: replyToThreadId,
+                to: toList,
+                cc: MailAddress.list(cc),
+                subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
+                body: bodyText
+            )
+            await onSent()
+            dismiss()
+        } catch {
+            errorMsg = error.localizedDescription
         }
     }
 }

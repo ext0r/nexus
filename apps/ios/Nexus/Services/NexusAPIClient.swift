@@ -218,7 +218,7 @@ actor NexusAPIClient {
 
     func listThreads(category: String? = nil, query: String? = nil) async throws -> [EmailThreadSummary] {
         var components = URLComponents(string: "\(baseURL)/api/v1/mail/threads")
-        var items: [URLQueryItem] = [URLQueryItem(name: "limit", value: "50")]
+        var items: [URLQueryItem] = [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "archived", value: "false")]
         if let category, category != "all" {
             items.append(URLQueryItem(name: "category", value: category))
         }
@@ -249,6 +249,33 @@ actor NexusAPIClient {
             authenticated: true
         )
         return res.thread
+    }
+
+    /// Moves the thread to the Gmail/Outlook trash. Callers confirm with the user first.
+    func deleteThread(threadId: String) async throws {
+        struct OkResp: Decodable { let ok: Bool }
+        _ = try await request(path: "/api/v1/mail/threads/\(threadId)", method: "DELETE", body: nil as String?, authenticated: true) as OkResp
+    }
+
+    /// Only the user's Send button calls this; the assistant has no send tool.
+    /// Reply: pass replyToThreadId (the server picks the account). New mail: pass accountId.
+    func sendMail(accountId: String?, replyToThreadId: String?, to: [String], cc: [String], subject: String, body: String) async throws {
+        struct Body: Encodable {
+            let accountId: String?
+            let replyToThreadId: String?
+            let to: [String]
+            let cc: [String]?
+            let subject: String
+            let body: String
+        }
+        struct OkResp: Decodable { let ok: Bool }
+        _ = try await request(
+            path: "/api/v1/mail/send",
+            method: "POST",
+            body: Body(accountId: accountId, replyToThreadId: replyToThreadId, to: to, cc: cc.isEmpty ? nil : cc, subject: subject, body: body),
+            authenticated: true,
+            timeout: 30
+        ) as OkResp
     }
 
     func listPackages() async throws -> [PackageSummary] {
@@ -300,6 +327,17 @@ actor NexusAPIClient {
     func listNotifications() async throws -> [NotificationItem] {
         let res: NotificationsListResponse = try await request(path: "/api/v1/notifications?limit=50", method: "GET", body: nil as String?, authenticated: true)
         return res.notifications
+    }
+
+    /// The latest AI morning briefing, if one has been sent yet.
+    func latestBriefing() async throws -> NotificationItem? {
+        let res: NotificationsListResponse = try await request(path: "/api/v1/notifications?category=ai_summary&limit=1", method: "GET", body: nil as String?, authenticated: true)
+        return res.notifications.first
+    }
+
+    func listSecurityAudit(limit: Int) async throws -> [SecurityAuditEvent] {
+        let res: SecurityAuditResponse = try await request(path: "/api/v1/security/audit?limit=\(limit)", method: "GET", body: nil as String?, authenticated: true)
+        return res.events
     }
 
     func markAllNotificationsRead() async throws {

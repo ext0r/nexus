@@ -4,6 +4,14 @@ struct OverviewView: View {
     @EnvironmentObject private var session: AppSessionStore
     @Binding var selectedTab: Int
 
+    @State private var auditEvents: [SecurityAuditEvent] = []
+    @State private var auditError: String?
+    @State private var briefing: NotificationItem?
+    @State private var briefingLoaded = false
+    @State private var briefingError: String?
+    @State private var askedSummary: String?
+    @State private var isAskingSummary = false
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -17,7 +25,7 @@ struct OverviewView: View {
                                 .foregroundStyle(NexusColors.textMuted)
                                 .padding(.bottom, 4)
 
-                            Text("\(greetingText) \(session.currentUser?.displayName ?? "XTor")")
+                            Text(greetingLine)
                                 .font(.title3.weight(.light))
                                 .foregroundStyle(Color(hex: 0x9EA1AB))
 
@@ -56,7 +64,7 @@ struct OverviewView: View {
                                 summaryTile(
                                     title: "PACKAGES",
                                     value: "\(session.activePackageCount)",
-                                    caption: "\(session.packages.count) total tracked",
+                                    caption: nextEtaCaption,
                                     systemImage: "shippingbox.fill",
                                     style: .violet
                                 )
@@ -89,6 +97,10 @@ struct OverviewView: View {
                             }
                             .buttonStyle(.plain)
                         }
+
+                        todaySummarySection
+
+                        securitySection
 
                         if let status = session.publicStatus {
                             VStack(alignment: .leading, spacing: 10) {
@@ -141,15 +153,194 @@ struct OverviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 await session.refreshAll()
+                await loadHomeExtras()
+            }
+            .task {
+                await loadHomeExtras()
             }
         }
     }
 
-    private var greetingText: String {
+    private var greetingLine: String {
         let hour = Calendar.current.component(.hour, from: Date())
-        if hour < 12 { return "Good morning," }
-        if hour < 18 { return "Good afternoon," }
-        return "Good evening,"
+        let greeting = hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")
+        guard let name = session.currentUser?.displayName, !name.isEmpty else { return greeting }
+        return "\(greeting), \(name)"
+    }
+
+    /// Earliest carrier ETA among packages still on the way.
+    private var nextEtaCaption: String {
+        let etas = session.packages
+            .filter { $0.status != "delivered" && !$0.isArchived }
+            .compactMap { NexusDateFormat.parse($0.estimatedDeliveryAt) }
+        guard let next = etas.min() else {
+            return session.activePackageCount == 0 ? "\(session.packages.count) total tracked" : "No ETA yet"
+        }
+        return "Next: \(next.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    private func loadHomeExtras() async {
+        do {
+            auditEvents = try await session.api.listSecurityAudit(limit: 5)
+            auditError = nil
+        } catch {
+            auditError = error.localizedDescription
+        }
+        do {
+            briefing = try await session.api.latestBriefing()
+            briefingError = nil
+        } catch {
+            briefingError = error.localizedDescription
+        }
+        briefingLoaded = true
+    }
+
+    private func askForSummary() {
+        isAskingSummary = true
+        Task {
+            do {
+                let reply = try await session.api.chat([ChatTurn(role: "user", content: "Summarize what needs my attention today.")])
+                askedSummary = reply.reply
+            } catch {
+                briefingError = error.localizedDescription
+            }
+            isAskingSummary = false
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(1.6)
+            .foregroundStyle(NexusColors.textMuted)
+    }
+
+    private var todaySummarySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("TODAY'S SUMMARY")
+
+            VStack(alignment: .leading, spacing: 10) {
+                if let briefing {
+                    Text(briefing.body)
+                        .font(.subheadline)
+                        .foregroundStyle(NexusColors.textPrimary)
+                        .textSelection(.enabled)
+                    Text(NexusDateFormat.shortTime(briefing.createdAt))
+                        .font(.caption)
+                        .foregroundStyle(NexusColors.textMuted)
+                } else if let askedSummary {
+                    Text(askedSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(NexusColors.textPrimary)
+                        .textSelection(.enabled)
+                } else if !briefingLoaded {
+                    ProgressView()
+                } else {
+                    Text("Your first briefing arrives at 8:00.")
+                        .font(.subheadline)
+                        .foregroundStyle(NexusColors.textSecondary)
+                    Button { askForSummary() } label: {
+                        Label(isAskingSummary ? "Asking Nexus..." : "Ask Nexus for today's summary", systemImage: "sparkles")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(NexusColors.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .nexusGlass()
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .disabled(isAskingSummary)
+                }
+                if let briefingError {
+                    Text(briefingError)
+                        .font(.caption)
+                        .foregroundStyle(NexusColors.criticalText)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(NexusColors.liliTile)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(NexusColors.liliTileBorder, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private var securitySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("RECENT SECURITY EVENTS")
+
+            if let auditError {
+                Text(auditError)
+                    .font(.caption)
+                    .foregroundStyle(NexusColors.criticalText)
+            } else if auditEvents.isEmpty {
+                Text("No security events yet.")
+                    .font(.caption)
+                    .foregroundStyle(NexusColors.textMuted)
+            }
+
+            ForEach(auditEvents) { event in
+                Button {
+                    selectedTab = 4
+                } label: {
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(securityTone(event.eventType).dot)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(securityLabel(event.eventType))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NexusColors.textPrimary)
+                            Text([NexusDateFormat.shortTime(event.createdAt), event.ipAddress].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(NexusColors.textMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if securityTone(event.eventType) != .neutral {
+                            StatusPill(label: "Warning", tone: securityTone(event.eventType))
+                        }
+                    }
+                    .padding(12)
+                    .background(NexusColors.liliTile)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(NexusColors.liliTileBorder, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func securityLabel(_ type: String) -> String {
+        switch type {
+        case "login_failed": return "Failed sign-in"
+        case "login_succeeded": return "Signed in"
+        case "login_succeeded_2fa": return "Signed in with 2FA"
+        case "login_2fa_failed": return "Failed 2FA code"
+        case "mail_account_connected": return "Mail account connected"
+        case "device_paired": return "Device paired"
+        case "refresh_token_reuse_detected": return "Token reuse detected"
+        case "session_revoked": return "Session revoked"
+        case "device_revoked": return "Device revoked"
+        default: return type.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    private func securityTone(_ type: String) -> NexusTone {
+        switch type {
+        case "login_failed", "login_2fa_failed": return .warning
+        case "refresh_token_reuse_detected": return .critical
+        default: return .neutral
+        }
     }
 
     private var liliLauncherCard: some View {

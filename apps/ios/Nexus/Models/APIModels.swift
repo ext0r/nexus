@@ -401,3 +401,17 @@ struct WsTicketResponse: Codable, Sendable {
     let ticket: String
     let expiresInSeconds: Int
 }
+
+/// metadata is free-form JSON on the server; not decoded (unknown keys are ignored).
+struct SecurityAuditEvent: Codable, Identifiable, Sendable {
+    let id: Int
+    let actorType: String
+    let actorId: String?
+    let eventType: String
+    let ipAddress: String?
+    let createdAt: String
+}
+
+struct SecurityAuditResponse: Codable, Sendable {
+    let events: [SecurityAuditEvent]
+}
