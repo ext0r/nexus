@@ -12,6 +12,7 @@ import type { AppConfig } from "../../config/env.js";
 import { decryptSecret, encryptSecret } from "../../crypto/encryption.js";
 import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
+import { SenderAvatarCache } from "./sender-avatars.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { EmailAccountRecord, MailRepository, ThreadListRow } from "./mail.repository.js";
 import {
@@ -143,16 +144,32 @@ export interface MailRoutesDeps {
   config: AppConfig;
   authRepo: AuthRepository;
   mailRepo: MailRepository;
+  senderAvatars?: SenderAvatarCache;
   syncService: MailSyncService;
   oauthExchanger?: MailOAuthExchanger;
   enqueueAccountSync?: (accountId: string) => Promise<void>;
   summarizeThread?: ThreadSummarizer;
 }
 
+const SenderAvatarQuerySchema = Type.Object({
+  emails: Type.String({ minLength: 3, maxLength: 4000 })
+});
+
 export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): void {
   const { config, authRepo, mailRepo, syncService } = deps;
   const oauthExchanger = deps.oauthExchanger ?? defaultMailOAuthExchanger;
   const requireClient = requireScopes(config, authRepo, ["client:full"]);
+  const senderAvatars = deps.senderAvatars ?? new SenderAvatarCache();
+
+  // pictures for senders who have one; emails is a comma-separated list (up to 50)
+  app.get(
+    "/api/v1/mail/sender-avatars",
+    { preHandler: requireClient, schema: { querystring: SenderAvatarQuerySchema } },
+    async (request) => {
+      const emails = (request.query as { emails: string }).emails.split(",").slice(0, 50);
+      return { avatars: await senderAvatars.lookup(emails) };
+    }
+  );
 
   const triggerAccountSync = async (accountId: string): Promise<void> => {
     if (deps.enqueueAccountSync) {
