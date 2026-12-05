@@ -236,7 +236,8 @@ final class AppSessionStore: ObservableObject {
             publicStatus = try await api.fetchPublicStatus()
         } catch {
             overviewError = error.localizedDescription
-        }        await syncProfile()
+        }
+        await syncProfile()
     }
 
     /// Picks up a name or picture changed on another device; the picture is fetched only when its version moves.
