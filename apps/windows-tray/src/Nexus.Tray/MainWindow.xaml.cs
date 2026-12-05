@@ -234,8 +234,7 @@ public partial class MainWindow : Window
     private async Task EnterDashboardAsync(string displayName)
     {
         _displayName = displayName;
-        UserLine.Text = displayName;
-        AvatarText.Text = displayName.Length > 0 ? char.ToUpperInvariant(displayName[0]).ToString() : "N";
+        ShowIdentity();
         ServerLine.Text = _api!.ServerUrl.Host;
         UserSub.Text = "Owner";
         SignInView.Visibility = Visibility.Collapsed;
@@ -287,6 +286,7 @@ public partial class MainWindow : Window
             _security = (await Soft(_api.GetSecurityEventsAsync()))?.Events ?? _security;
             _pcHistory = _hosts.Count == 0 ? [] : (await Soft(_api.GetPcAnalyticsAsync()))?.Points ?? _pcHistory;
             UserSub.Text = _accounts.FirstOrDefault()?.EmailAddress ?? "Owner";
+            await SyncProfileAsync();
             _mailDirty = true;
 
             foreach (var p in Tracking.PackageChanges(_lastPackageStatus, _packages))
@@ -343,6 +343,7 @@ public partial class MainWindow : Window
         else if (NavServers.IsChecked == true) RenderServers();
         else if (NavAsk.IsChecked == true) RenderAssistant();
         else if (NavControl.IsChecked == true) RenderControl();
+        else if (NavSettings.IsChecked == true) RenderSettings();
         else RenderHome(unread);
     }
 

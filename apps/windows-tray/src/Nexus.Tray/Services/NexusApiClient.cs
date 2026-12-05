@@ -174,6 +174,21 @@ public sealed class NexusApiClient : IDisposable
             authorized: true, ct);
 
     /// <summary>The Nexus assistant; one answer can take several model round trips, so it gets its own long timeout.</summary>
+    public Task<ProfileInfo> GetProfileAsync(CancellationToken ct = default) =>
+        SendAsync<ProfileInfo>(HttpMethod.Get, "api/v1/profile", null, authorized: true, ct);
+
+    public Task<JsonElement> SetDisplayNameAsync(string displayName, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Patch, "api/v1/profile", new { displayName }, authorized: true, ct);
+
+    public Task<AvatarPicture> GetAvatarAsync(CancellationToken ct = default) =>
+        SendAsync<AvatarPicture>(HttpMethod.Get, "api/v1/profile/avatar", null, authorized: true, ct);
+
+    public Task<JsonElement> SetAvatarAsync(byte[] image, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Put, "api/v1/profile/avatar", new { data = Convert.ToBase64String(image) }, authorized: true, ct);
+
+    public Task<JsonElement> RemoveAvatarAsync(CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Delete, "api/v1/profile/avatar", null, authorized: true, ct);
+
     public async Task<AssistantReply> ChatAsync(IReadOnlyList<ChatTurn> turns, CancellationToken ct = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -282,4 +282,17 @@ public class RemoteControlTests
         Assert.NotEmpty(screens);
         Assert.Contains(screens, s => s.Primary);
     }
+
+    [Fact]
+    public void Profile_picture_is_cropped_to_a_256_px_centre_square_png()
+    {
+        var pixels = new byte[800 * 400 * 4];
+        var wide = System.Windows.Media.Imaging.BitmapSource.Create(800, 400, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, 800 * 4);
+        var bytes = MainWindow.CropToSquare(wide);
+        Assert.True(bytes.Length < 512 * 1024);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, bytes[..4]);
+        var back = System.Windows.Media.Imaging.BitmapDecoder.Create(new System.IO.MemoryStream(bytes), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames[0];
+        Assert.Equal(256, back.PixelWidth);
+        Assert.Equal(256, back.PixelHeight);
+    }
 }

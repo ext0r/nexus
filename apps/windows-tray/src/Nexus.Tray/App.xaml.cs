@@ -17,6 +17,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         Motion.InstallCardHover((Style)FindResource("Card"));
+        Accents.LoadSaved();
         // a bug in one view must not close the app: remote control and alerts live in this process
         DispatcherUnhandledException += (_, args) =>
         {

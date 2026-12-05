@@ -62,7 +62,7 @@
                 </Border>
 
                 <ProgressBar x:Name="Busy" IsIndeterminate="True" Height="2" Margin="40,10,40,0" Visibility="Hidden"
-                             Foreground="{StaticResource Accent}" Background="Transparent" BorderThickness="0"/>
+                             Foreground="{DynamicResource Accent}" Background="Transparent" BorderThickness="0"/>
                 <TextBlock x:Name="SignInError" Foreground="{StaticResource CriticalText}" FontSize="13"
                            TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,0"/>
             </StackPanel>
@@ -111,8 +111,8 @@
                     <!-- who is signed in -->
                     <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Border}" BorderThickness="0,1,0,0" Padding="4,14,0,0">
                         <DockPanel>
-                            <Grid Width="40" Height="40" Margin="0,0,12,0">
-                                <Ellipse Fill="{StaticResource RibbonDiagonal}"/>
+                            <Grid Width="40" Height="40" Margin="0,0,12,0" Cursor="Hand" ToolTip="Profile settings" MouseLeftButtonUp="OpenSettings_Click">
+                                <Ellipse x:Name="AvatarCircle" Fill="{StaticResource RibbonDiagonal}"/>
                                 <TextBlock x:Name="AvatarText" FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
@@ -121,6 +121,9 @@
                                     AutomationProperties.Name="Account menu">
                                 <Button.ContextMenu>
                                     <ContextMenu Placement="Top" HorizontalOffset="-150">
+                                        <MenuItem Header="Profile settings" Click="OpenSettings_Click">
+                                            <MenuItem.Icon><local:LucideIcon Icon="user-round-cog" Size="16"/></MenuItem.Icon>
+                                        </MenuItem>
                                         <MenuItem Header="Open web console" Click="OpenWeb_Click">
                                             <MenuItem.Icon><local:LucideIcon Icon="globe" Size="16"/></MenuItem.Icon>
                                         </MenuItem>
@@ -131,7 +134,7 @@
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
-                            <StackPanel VerticalAlignment="Center">
+                            <StackPanel VerticalAlignment="Center" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="OpenSettings_Click">
                                 <TextBlock x:Name="UserLine" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock x:Name="UserSub" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
@@ -144,7 +147,7 @@
                             <RadioButton x:Name="NavOverview" Style="{StaticResource NavItem}" Tag="house" Content="Home" IsChecked="True" Checked="Nav_Checked"/>
                             <RadioButton x:Name="NavInbox" Style="{StaticResource NavItem}" Tag="mail" Checked="Nav_Checked">
                                 <DockPanel>
-                                    <Border x:Name="InboxBadge" DockPanel.Dock="Right" Background="{StaticResource AccentSoft}" CornerRadius="8"
+                                    <Border x:Name="InboxBadge" DockPanel.Dock="Right" Background="{DynamicResource AccentSoft}" CornerRadius="8"
                                             Padding="7,1" Margin="8,0,0,0" Visibility="Collapsed">
                                         <TextBlock x:Name="InboxBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
                                     </Border>
@@ -158,6 +161,8 @@
                             <RadioButton x:Name="NavPc" Style="{StaticResource NavItem}" Tag="monitor" Content="This PC" Checked="Nav_Checked"/>
                             <RadioButton x:Name="NavControl" Style="{StaticResource NavItem}" Tag="screen-share" Content="Remote control" Checked="Nav_Checked"/>
                             <RadioButton x:Name="NavServers" Style="{StaticResource NavItem}" Tag="cloud" Content="Servers" Checked="Nav_Checked"/>
+                            <!-- opened from the profile menu, avatar or name; not a sidebar row of its own -->
+                            <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" Tag="settings" Content="Settings" Checked="Nav_Checked" Visibility="Collapsed"/>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>

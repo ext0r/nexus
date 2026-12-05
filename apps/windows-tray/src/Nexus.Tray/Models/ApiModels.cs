@@ -187,3 +187,6 @@ public sealed record ControlCommandInfo(string Id, string DeviceName, string Kin
 public sealed record ApiErrorBody(string Code, string Message);
 
 public sealed record ApiErrorEnvelope(ApiErrorBody Error);
+
+public sealed record ProfileInfo(string Username, string DisplayName, string? AvatarUpdatedAt);
+public sealed record AvatarPicture(string Mime, string Data, string UpdatedAt);

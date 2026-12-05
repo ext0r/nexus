@@ -36,6 +36,9 @@
     <SolidColorBrush x:Key="Accent" Color="#8F7BFE"/>
     <SolidColorBrush x:Key="AccentText" Color="#A99BFF"/>
     <SolidColorBrush x:Key="AccentSoft" Color="#268F7BFE"/>
+    <!-- the solid behind white text (badges); Accents.cs swaps these five keys for the chosen preset -->
+    <SolidColorBrush x:Key="AccentStrong" Color="#7A5CE6"/>
+    <Color x:Key="GlowColor">#A855F7</Color>
     <SolidColorBrush x:Key="Pink" Color="#E8A9C4"/>
     <SolidColorBrush x:Key="Healthy" Color="#22C55E"/>
     <SolidColorBrush x:Key="Warning" Color="#EAB308"/>
@@ -141,7 +144,7 @@
         </Border>
         <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentText}"/>
             </Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
@@ -150,7 +153,7 @@
         <Setter Property="Template" Value="{StaticResource FieldTemplate}"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
-        <Setter Property="SelectionBrush" Value="{StaticResource AccentText}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource AccentText}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="Height" Value="42"/>
@@ -160,7 +163,7 @@
     <Style x:Key="BareBox" TargetType="TextBox">
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
-        <Setter Property="SelectionBrush" Value="{StaticResource AccentText}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource AccentText}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="Background" Value="Transparent"/>
@@ -193,7 +196,7 @@
         <Setter Property="Template" Value="{StaticResource FieldTemplate}"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
-        <Setter Property="SelectionBrush" Value="{StaticResource AccentText}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource AccentText}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="Height" Value="42"/>
     </Style>
@@ -203,7 +206,7 @@
         <Setter Property="Control.Template">
             <Setter.Value>
                 <ControlTemplate>
-                    <Border CornerRadius="12" BorderThickness="1.5" BorderBrush="{StaticResource AccentText}" Margin="-2" SnapsToDevicePixels="True"/>
+                    <Border CornerRadius="12" BorderThickness="1.5" BorderBrush="{DynamicResource AccentText}" Margin="-2" SnapsToDevicePixels="True"/>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -271,9 +274,9 @@
                 <ControlTemplate TargetType="Button">
                     <Grid x:Name="Root" RenderTransformOrigin="0.5,0.5">
                         <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
-                        <Border x:Name="Body" CornerRadius="20" Background="{StaticResource PrimaryFill}" SnapsToDevicePixels="True">
+                        <Border x:Name="Body" CornerRadius="20" Background="{DynamicResource PrimaryFill}" SnapsToDevicePixels="True">
                             <Border.Effect>
-                                <DropShadowEffect x:Name="Glow" Color="#A855F7" BlurRadius="18" ShadowDepth="0" Opacity="0"/>
+                                <DropShadowEffect x:Name="Glow" Color="{DynamicResource GlowColor}" BlurRadius="18" ShadowDepth="0" Opacity="0"/>
                             </Border.Effect>
                         </Border>
                         <!-- inner top highlight: light catching the upper edge -->
@@ -410,7 +413,7 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                            <Setter TargetName="Row" Property="Background" Value="{StaticResource AccentSoft}"/>
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource AccentSoft}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45"/>
@@ -653,7 +656,7 @@
                     </StackPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Box" Property="Background" Value="{StaticResource PrimaryFill}"/>
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource PrimaryFill}"/>
                             <Setter TargetName="Box" Property="BorderBrush" Value="Transparent"/>
                             <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
                         </Trigger>

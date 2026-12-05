@@ -130,7 +130,7 @@ public partial class MainWindow
     private static Border CountBadge(int n, bool violet, Thickness margin) => new()
     {
         // white 12 px text needs 4.5:1: #7A5CE6 measures 4.67, #B5249E 5.66
-        Background = new SolidColorBrush(violet ? Color.FromRgb(0x7A, 0x5C, 0xE6) : Color.FromRgb(0xB5, 0x24, 0x9E)),
+        Background = violet ? (Brush)Application.Current.FindResource("AccentStrong") : new SolidColorBrush(Color.FromRgb(0xB5, 0x24, 0x9E)),
         CornerRadius = new CornerRadius(6),
         MinWidth = 22, Height = 22,
         Padding = new Thickness(5, 0, 5, 0),
