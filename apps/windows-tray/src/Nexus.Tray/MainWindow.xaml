@@ -168,7 +168,7 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1" Margin="28,30,22,8">
+            <Grid Grid.Column="1" Margin="28,44,22,8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>

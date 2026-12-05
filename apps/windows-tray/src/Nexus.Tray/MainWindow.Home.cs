@@ -74,6 +74,7 @@ public partial class MainWindow
             top.Children.Add(bars);
         }
         Rows.Children.Add(top);
+        Rows.Children.Add(BriefingSection());
 
         var bottom = new Grid();
         if (wide)
@@ -122,9 +123,25 @@ public partial class MainWindow
         DockPanel.SetDock(head, Dock.Top);
         dock.Children.Add(head);
         dock.Children.Add(body);
-        var card = new Border { Style = (Style)FindResource("Card"), Child = dock, Padding = new Thickness(22, 20, 22, 20), Margin = margin ?? new Thickness(0, 0, 16, 0) };
+        // soft light on both sides, in the accent's glow colour; it fades out before the rounded corners
+        var lit = new Grid();
+        var glow = (Color)Application.Current.FindResource("GlowColor");
+        lit.Children.Add(SideGlow(glow, left: true));
+        lit.Children.Add(SideGlow(glow, left: false));
+        lit.Children.Add(dock);
+        var card = new Border { Style = (Style)FindResource("Card"), Child = lit, Padding = new Thickness(22, 20, 22, 20), Margin = margin ?? new Thickness(0, 0, 16, 0) };
         if (height is { } h) card.Height = h;
         return card;
+    }
+
+    private static Border SideGlow(Color c, bool left)
+    {
+        var brush = new RadialGradientBrush { Center = new Point(left ? 0 : 1, left ? 0.6 : 0.4), GradientOrigin = new Point(left ? 0 : 1, left ? 0.6 : 0.4), RadiusX = 0.32, RadiusY = 0.48 };
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x1A, c.R, c.G, c.B), 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x08, c.R, c.G, c.B), 0.55));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 1));
+        brush.Freeze();
+        return new Border { Background = brush, Margin = new Thickness(-22, -20, -22, -20), IsHitTestVisible = false };
     }
 
     private static Border CountBadge(int n, bool violet, Thickness margin) => new()
@@ -238,15 +255,18 @@ public partial class MainWindow
     {
         var host = _hosts.FirstOrDefault();
         var m = host?.LatestMetric;
+        // a full hour always fills the card: missing buckets at the start become empty slots, not a shorter chart
+        const int hourBuckets = 60;
         if (host is null || m is null)
             return HomeCard("This PC", Note(host is null ? "No PC agent paired yet. Pair one from the web console to see live load here." : $"{host.Hostname} has not reported yet."),
                 ExpandButton("Open This PC", () => NavPc.IsChecked = true), height: 330);
 
         var points = _pcHistory.Count > 0 ? _pcHistory : [];
+        var pad = Math.Max(0, hourBuckets - points.Count);
         var wave = new WaveChart
         {
-            Bars = points.Select(p => p.IsOfflineGap ? null : p.CpuPctAvg).ToList(),
-            Line = points.Select(p => p.IsOfflineGap ? null : p.GpuPctAvg).ToList(),
+            Bars = Enumerable.Repeat<double?>(null, pad).Concat(points.Select(p => p.IsOfflineGap ? null : p.CpuPctAvg)).ToList(),
+            Line = Enumerable.Repeat<double?>(null, pad).Concat(points.Select(p => p.IsOfflineGap ? null : p.GpuPctAvg)).ToList(),
             Margin = new Thickness(0, 64, 0, 62)
         };
         System.Windows.Automation.AutomationProperties.SetName(wave, "CPU load over the last hour, with GPU load as a line");
@@ -272,7 +292,7 @@ public partial class MainWindow
         var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         status.Children.Add(Dot(host.Status == "online" ? Tone.Ok : Tone.Off));
         status.Margin = new Thickness(12, 0, 0, 0);
-        status.Children.Add(new TextBlock { Text = host.Hostname, Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), MaxWidth = 96, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = host.Hostname });
+        status.Children.Add(new TextBlock { Text = host.Hostname, Foreground = (Brush)FindResource("Muted"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MaxWidth = 116, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = host.Hostname });
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         if (showHost) right.Children.Add(status);
         right.Children.Add(ExpandButton("Open This PC", () => NavPc.IsChecked = true));
@@ -319,29 +339,19 @@ public partial class MainWindow
         tools.Children.Add(new Border
         {
             BorderBrush = (Brush)FindResource("BorderStrong"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(14, 0, 16, 0), Height = 44, Margin = new Thickness(0, 0, 10, 0), Child = date
+            Padding = new Thickness(14, 0, 16, 0), Height = 44, Child = date
         });
-        var ask = new Button { Style = (Style)FindResource("PillButton"), Height = 44, Padding = new Thickness(16, 0, 20, 0), IsEnabled = !_summarizing };
-        var askContent = new StackPanel { Orientation = Orientation.Horizontal };
-        askContent.Children.Add(new LucideIcon { Icon = "refresh-cw", Size = 15, Foreground = Brushes.White, Margin = new Thickness(0, 0, 10, 0) });
-        askContent.Children.Add(new TextBlock { Text = _summarizing ? "Writing..." : "Summarize now", FontSize = 14, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
-        ask.Content = askContent;
-        System.Windows.Automation.AutomationProperties.SetName(ask, "Summarize now");
-        ask.Click += async (_, _) => await SummarizeNowAsync();
-        tools.Children.Add(ask);
 
         var board = new Grid();
-        for (var i = 0; i < 3; i++) board.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < 2; i++) board.ColumnDefinitions.Add(new ColumnDefinition());
         board.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         board.RowDefinitions.Add(new RowDefinition());
 
-        var summaryAt = _askedSummary is not null ? _askedAt : DateTime.TryParse(_summary?.CreatedAt, out var at) ? at.ToLocalTime() : (DateTime?)null;
-        AddColumn(board, 0, "Briefing", summaryAt is { } s ? "written " + s.ToString("t", CultureInfo.CurrentCulture) : "not written yet", null, [BriefingCard()]);
-        AddColumn(board, 1, "Deliveries", moving.Count == 1 ? "1 on the way" : $"{moving.Count} on the way", moving.Count,
+        AddColumn(board, 0, "Deliveries", moving.Count == 1 ? "1 on the way" : $"{moving.Count} on the way", moving.Count,
             moving.Count == 0 ? [EmptyTask("Nothing in transit. Shipping emails add packages on their own.")] : moving.Take(3).Select(PackageTask).ToList());
         var servers = _servers.Take(2).Select(ServerTask).ToList<UIElement>();
         servers.Add(SecurityTask());
-        AddColumn(board, 2, "Servers", needLook == 0 ? "all healthy" : needLook == 1 ? "1 needs a look" : $"{needLook} need a look", needLook > 0 ? needLook : null, servers, pink: true);
+        AddColumn(board, 1, "Servers", needLook == 0 ? "all healthy" : needLook == 1 ? "1 needs a look" : $"{needLook} need a look", needLook > 0 ? needLook : null, servers, pink: true);
 
         var card = HomeCard("Today", board, tools);
         // the one featured container gets ambient light along its top edge
@@ -356,7 +366,8 @@ public partial class MainWindow
 
     private void AddColumn(Grid board, int col, string title, string sub, int? count, IReadOnlyList<UIElement> cards, bool pink = false)
     {
-        var head = new DockPanel { Margin = new Thickness(col == 0 ? 0 : 8, 0, col == 2 ? 0 : 8, 0) };
+        var last = col == board.ColumnDefinitions.Count - 1;
+        var head = new DockPanel { Margin = new Thickness(col == 0 ? 0 : 8, 0, last ? 0 : 8, 0) };
         if (count is > 0) { var b = CountBadge(count.Value, violet: !pink, new Thickness(0)); DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); }
         var text = new StackPanel();
         text.Children.Add(new TextBlock { Text = title, FontSize = 16 });
@@ -366,7 +377,7 @@ public partial class MainWindow
         Grid.SetColumn(headBox, col);
         board.Children.Add(headBox);
 
-        var stack = new StackPanel { Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0) };
+        var stack = new StackPanel { Margin = new Thickness(col == 0 ? 0 : 6, 0, last ? 0 : 6, 0) };
         foreach (var c in cards) stack.Children.Add(c);
         Grid.SetColumn(stack, col);
         Grid.SetRow(stack, 1);
@@ -430,15 +441,41 @@ public partial class MainWindow
         return row;
     }
 
-    private UIElement BriefingCard()
+    /// <summary>The AI briefing as its own full-width section: what it says, when it was written, and the button to write a new one.</summary>
+    private UIElement BriefingSection()
     {
         var text = _askedSummary ?? _summary?.Body;
         var unread = _threads.Count(t => t.UnreadCount > 0);
         var moving = _packages.Count(p => p.Status != "delivered" && !p.IsArchived);
-        return TaskCard("Nexus briefing", "Topic: what needs you today",
-            BodyText(text?.Trim() ?? "The 8:00 briefing has not arrived yet. Press Summarize now for one."),
-            FooterCounts(("mail", unread.ToString(CultureInfo.CurrentCulture), "Unread emails"), ("package", moving.ToString(CultureInfo.CurrentCulture), "Packages on the way")),
-            badgeGlyph: "message-square");
+        var summaryAt = _askedSummary is not null ? _askedAt : DateTime.TryParse(_summary?.CreatedAt, out var at) ? at.ToLocalTime() : (DateTime?)null;
+
+        var tools = new StackPanel { Orientation = Orientation.Horizontal };
+        tools.Children.Add(new TextBlock
+        {
+            Text = summaryAt is { } w ? "Written " + w.ToString("t", CultureInfo.CurrentCulture) : "Not written yet",
+            FontSize = 13, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0)
+        });
+        var ask = new Button { Style = (Style)FindResource("PillButton"), Height = 44, Padding = new Thickness(16, 0, 20, 0), IsEnabled = !_summarizing };
+        var askContent = new StackPanel { Orientation = Orientation.Horizontal };
+        askContent.Children.Add(new LucideIcon { Icon = "refresh-cw", Size = 15, Foreground = Brushes.White, Margin = new Thickness(0, 0, 10, 0) });
+        askContent.Children.Add(new TextBlock { Text = _summarizing ? "Writing..." : "Summarize now", FontSize = 14, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
+        ask.Content = askContent;
+        System.Windows.Automation.AutomationProperties.SetName(ask, "Summarize now");
+        ask.Click += async (_, _) => await SummarizeNowAsync();
+        tools.Children.Add(ask);
+
+        var body = new DockPanel();
+        var counts = FooterCounts(("mail", unread.ToString(CultureInfo.CurrentCulture), "Unread emails"), ("package", moving.ToString(CultureInfo.CurrentCulture), "Packages on the way"));
+        if (counts is FrameworkElement cf) { cf.VerticalAlignment = VerticalAlignment.Bottom; cf.Margin = new Thickness(24, 0, 0, 0); }
+        DockPanel.SetDock(counts, Dock.Right);
+        body.Children.Add(counts);
+        var words = BodyText(text?.Trim() ?? "The 8:00 briefing has not arrived yet. Press Summarize now for one.");
+        words.FontSize = 14;
+        words.LineHeight = 21;
+        words.MaxWidth = 820; // a readable line length on a wide window
+        words.HorizontalAlignment = HorizontalAlignment.Left;
+        body.Children.Add(words);
+        return HomeCard("Briefing", body, tools, margin: new Thickness(0, 0, 0, 16));
     }
 
     internal static int DeliveryProgress(string status) => status switch

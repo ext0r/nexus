@@ -117,9 +117,16 @@ internal sealed class WaveChart : FrameworkElement
         fade.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xB9, 0x8C, 0xFA), 0.58));
         fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 0xA8, 0x55, 0xF7), 1));
         var pen = new Pen(fade, Math.Clamp(step * 0.32, 1, 2)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        // slots with no sample (PC offline or not yet reporting) get a faint stub, so the hour always spans the card
+        var stub = new Pen(new SolidColorBrush(Color.FromArgb(0x24, 0xF4, 0xF4, 0xF6)), pen.Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         for (var i = 0; i < Bars.Count; i++)
         {
-            if (Bars[i] is not { } v) continue;
+            if (Bars[i] is not { } v)
+            {
+                var x0 = step * (i + 0.5);
+                dc.DrawLine(stub, new Point(x0, mid - 3), new Point(x0, mid + 3));
+                continue;
+            }
             var h = ActualHeight * (0.22 + 0.78 * Math.Clamp(v, 0, 100) / 100) / 2;
             var x = step * (i + 0.5);
             dc.DrawLine(pen, new Point(x, mid - h), new Point(x, mid + h));
