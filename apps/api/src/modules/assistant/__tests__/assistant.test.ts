@@ -109,6 +109,11 @@ describe("morning briefing", () => {
     expect((await mailRepo.getThreadDetail(threadId, "u1"))?.thread.isArchived).toBe(false);
     expect(emitted[0]).toMatchObject({ title: "Your morning briefing", body: "One unread email.", category: "ai_summary" });
   });
+
+  it("strips markdown the model slips in", async () => {
+    const { tidyBriefing } = await import("../briefing.js");
+    expect(tidyBriefing("## Today\n\n- **Stripe** wants a reply.\n* USPS arrives today.")).toBe("Today\nStripe wants a reply.\nUSPS arrives today.");
+  });
 });
 
 describe("PC control", () => {
