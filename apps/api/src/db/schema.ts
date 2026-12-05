@@ -36,6 +36,8 @@ import type {
   PcStatus,
   StatusComponentKey,
   XccAlertThresholds,
+  PcAlertLevel,
+  PcAlertThresholds,
   XccNodeStatus
 } from "@nexus/shared-types";
 
@@ -352,6 +354,11 @@ export const pcHosts = pgTable(
     lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
     bootTimeAt: timestamp("boot_time_at", { withTimezone: true }),
     staticInventory: jsonb("static_inventory").$type<PcStaticInventory | null>(),
+    // null means the defaults (DEFAULT_PC_THRESHOLDS)
+    alertThresholds: jsonb("alert_thresholds").$type<PcAlertThresholds | null>(),
+    alertLevel: text("alert_level").$type<PcAlertLevel>().notNull().default("ok"),
+    alertReasons: jsonb("alert_reasons").$type<string[]>().notNull().default([]),
+    alertAt: timestamp("alert_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [index("pc_hosts_user_idx").on(table.userId)]

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import type {
+  PcAlertThresholds,
   PcAnalyticsRange,
   PcAnalyticsResponse,
   PcHeartbeatRequest,
@@ -14,6 +15,7 @@ import type {
 } from "@nexus/shared-types";
 import type { AppConfig } from "../../config/env.js";
 import { AppHttpError } from "../../errors/http-error.js";
+import { DEFAULT_PC_THRESHOLDS, validThresholds } from "./alerts.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { PcRepository } from "./pc.repository.js";
@@ -156,6 +158,21 @@ const ProcessHistoryQuerySchema = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 }))
 });
 
+const PcHostParamsSchema = Type.Object({ id: Type.String({ pattern: UuidRegex }) });
+
+const Pct = Type.Number({ minimum: 1, maximum: 100 });
+const Temp = Type.Number({ minimum: 30, maximum: 120 });
+const PcThresholdsBodySchema = Type.Object(
+  {
+    cpuPctWarn: Pct, cpuPctCrit: Pct,
+    ramPctWarn: Pct, ramPctCrit: Pct,
+    diskPctWarn: Pct, diskPctCrit: Pct,
+    cpuTempWarn: Temp, cpuTempCrit: Temp,
+    gpuTempWarn: Temp, gpuTempCrit: Temp
+  },
+  { additionalProperties: false }
+);
+
 export function registerPcRoutes(
   app: FastifyInstance,
   deps: {
@@ -230,10 +247,30 @@ export function registerPcRoutes(
           status: host.status,
           lastHeartbeatAt: host.lastHeartbeatAt ? host.lastHeartbeatAt.toISOString() : null,
           bootTimeAt: host.bootTimeAt ? host.bootTimeAt.toISOString() : null,
-          latestMetric: await pcRepo.getLatestMetric(host.id)
+          latestMetric: await pcRepo.getLatestMetric(host.id),
+          alertLevel: host.alertLevel,
+          alertReasons: host.alertReasons,
+          alertThresholds: host.alertThresholds ?? DEFAULT_PC_THRESHOLDS
         }))
       );
       return { hosts };
+    }
+  );
+
+  // warning and critical lines for one PC; alerts push through the notification channels (ntfy included)
+  app.patch(
+    "/api/v1/pc/hosts/:id/thresholds",
+    { preHandler: requireClient, schema: { params: PcHostParamsSchema, body: PcThresholdsBodySchema } },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      const thresholds = request.body as PcAlertThresholds;
+      if (!validThresholds(thresholds)) {
+        throw new AppHttpError(400, "INVALID_THRESHOLDS", "Warning thresholds must be less than or equal to critical thresholds.");
+      }
+      if (!(await pcRepo.updateThresholds(id, request.auth!.userId, thresholds))) {
+        throw new AppHttpError(404, "PC_HOST_NOT_FOUND", "PC not found.");
+      }
+      return { hostId: id, alertThresholds: thresholds };
     }
   );
 

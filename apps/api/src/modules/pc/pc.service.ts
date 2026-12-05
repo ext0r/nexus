@@ -8,6 +8,7 @@ import { AppHttpError } from "../../errors/http-error.js";
 import type { NotificationDispatcher } from "../notifications/dispatcher.js";
 import type { RealtimeHub } from "../realtime/hub.js";
 import type { PcHostRecord, PcRepository } from "./pc.repository.js";
+import { DEFAULT_PC_THRESHOLDS, evaluatePcAlerts, shouldNotify } from "./alerts.js";
 
 const DEFAULT_OFFLINE_TIMEOUT_MS = 45_000;
 
@@ -77,32 +78,27 @@ export class PcMonitoringService {
         metric: latest
       });
 
-      if (latest.diskUsedPct >= 92) {
-        await this.deps.notificationDispatcher.emit({
-          userId: auth.userId,
-          category: "pc_storage",
-          priority: "high",
-          title: `Low Disk Space: ${host.hostname}`,
-          body: `Disk usage reached ${latest.diskUsedPct.toFixed(1)}%.`,
-          deepLink: "nexus://pc",
-          sourceRef: { hostId: host.id }
-        });
-      }
+    }
 
-      if (
-        (latest.cpuTempC !== null && latest.cpuTempC >= 95) ||
-        (latest.gpuTempC !== null && latest.gpuTempC >= 90)
-      ) {
-        await this.deps.notificationDispatcher.emit({
-          userId: auth.userId,
-          category: "pc_resource",
-          priority: "high",
-          title: `High Temperature: ${host.hostname}`,
-          body: `CPU ${latest.cpuTempC ?? "N/A"}C, GPU ${latest.gpuTempC ?? "N/A"}C.`,
-          deepLink: "nexus://pc",
-          sourceRef: { hostId: host.id }
-        });
-      }
+    // configurable warning/critical lines; pushes only when the level rises (see alerts.ts)
+    const thresholds = host.alertThresholds ?? DEFAULT_PC_THRESHOLDS;
+    const { level, reasons } = evaluatePcAlerts(body.samples, thresholds);
+    const now = new Date();
+    const notify = shouldNotify(host.alertLevel, level, host.alertAt, now);
+    if (level !== host.alertLevel || notify || reasons.join() !== host.alertReasons.join()) {
+      await this.deps.pcRepo.updateAlertState(host.id, { level, reasons, alertAt: notify ? now : null });
+      this.deps.realtimeHub.publishToUser(auth.userId, "pc.alert", { hostId: host.id, hostname: host.hostname, level, reasons });
+    }
+    if (notify) {
+      await this.deps.notificationDispatcher.emit({
+        userId: auth.userId,
+        category: "pc_resource",
+        priority: level === "crit" ? "high" : "normal",
+        title: `${level === "crit" ? "Critical" : "Warning"}: ${host.hostname}`,
+        body: reasons.join("; "),
+        deepLink: "nexus://pc",
+        sourceRef: { hostId: host.id }
+      });
     }
 
     return { insertedCount };

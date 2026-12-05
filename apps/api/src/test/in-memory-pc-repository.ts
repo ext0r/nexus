@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
+  PcAlertLevel,
+  PcAlertThresholds,
   PcAnalyticsRange,
   PcAnalyticsResponse,
   PcDiskHealthInfo,
@@ -56,6 +58,10 @@ export class InMemoryPcRepository implements PcRepository {
         lastHeartbeatAt: input.seenAt,
         bootTimeAt: input.bootTimeAt,
         staticInventory: null,
+        alertThresholds: null,
+        alertLevel: "ok",
+        alertReasons: [],
+        alertAt: null,
         createdAt: new Date()
       };
       this.hosts.push(created);
@@ -73,6 +79,21 @@ export class InMemoryPcRepository implements PcRepository {
     existing.lastHeartbeatAt = input.seenAt;
     existing.bootTimeAt = input.bootTimeAt;
     return { host: existing, previousStatus };
+  }
+
+  async updateAlertState(hostId: string, state: { level: PcAlertLevel; reasons: string[]; alertAt: Date | null }): Promise<void> {
+    const host = this.hosts.find((h) => h.id === hostId);
+    if (!host) return;
+    host.alertLevel = state.level;
+    host.alertReasons = state.reasons;
+    if (state.alertAt) host.alertAt = state.alertAt;
+  }
+
+  async updateThresholds(hostId: string, userId: string, thresholds: PcAlertThresholds): Promise<boolean> {
+    const host = this.hosts.find((h) => h.id === hostId && h.userId === userId);
+    if (!host) return false;
+    host.alertThresholds = thresholds;
+    return true;
   }
 
   async findHostByDeviceId(deviceId: string): Promise<PcHostRecord | null> {

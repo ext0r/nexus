@@ -42,6 +42,22 @@ export type NodeStatus = "online" | "degraded" | "critical" | "offline";
 
 export type PcStatus = "online" | "offline";
 
+/** "ok" below every warning line, "warn" past one, "crit" past a critical line. */
+export type PcAlertLevel = "ok" | "warn" | "crit";
+
+export interface PcAlertThresholds {
+  cpuPctWarn: number;
+  cpuPctCrit: number;
+  ramPctWarn: number;
+  ramPctCrit: number;
+  diskPctWarn: number;
+  diskPctCrit: number;
+  cpuTempWarn: number;
+  cpuTempCrit: number;
+  gpuTempWarn: number;
+  gpuTempCrit: number;
+}
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;
@@ -456,6 +472,9 @@ export interface PcHostSummary {
   lastHeartbeatAt: string | null;
   bootTimeAt: string | null;
   latestMetric: PcMetricPoint | null;
+  alertLevel: PcAlertLevel;
+  alertReasons: string[];
+  alertThresholds: PcAlertThresholds;
 }
 
 export interface PcLiveSnapshotResponse {

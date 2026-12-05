@@ -1,5 +1,7 @@
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type {
+  PcAlertLevel,
+  PcAlertThresholds,
   PcAnalyticsRange,
   PcAnalyticsResponse,
   PcDiskHealthInfo,
@@ -33,6 +35,10 @@ export interface PcHostRecord {
   lastHeartbeatAt: Date | null;
   bootTimeAt: Date | null;
   staticInventory: PcStaticInventory | null;
+  alertThresholds: PcAlertThresholds | null;
+  alertLevel: PcAlertLevel;
+  alertReasons: string[];
+  alertAt: Date | null;
   createdAt: Date;
 }
 
@@ -58,6 +64,8 @@ export interface PcRepository {
     seenAt: Date;
   }): Promise<{ host: PcHostRecord; previousStatus: PcStatus | null }>;
   findHostByDeviceId(deviceId: string): Promise<PcHostRecord | null>;
+  updateAlertState(hostId: string, state: { level: PcAlertLevel; reasons: string[]; alertAt: Date | null }): Promise<void>;
+  updateThresholds(hostId: string, userId: string, thresholds: PcAlertThresholds): Promise<boolean>;
   findHostById(hostId: string, userId: string): Promise<PcHostRecord | null>;
   listHostsByUser(userId: string): Promise<PcHostRecord[]>;
   insertMetricsBatch(hostId: string, samples: PcMetricPoint[]): Promise<number>;
@@ -145,6 +153,22 @@ export class DrizzlePcRepository implements PcRepository {
       .where(eq(pcHosts.deviceId, deviceId))
       .limit(1);
     return row ?? null;
+  }
+
+  async updateAlertState(hostId: string, state: { level: PcAlertLevel; reasons: string[]; alertAt: Date | null }): Promise<void> {
+    await this.db
+      .update(pcHosts)
+      .set({ alertLevel: state.level, alertReasons: state.reasons, ...(state.alertAt ? { alertAt: state.alertAt } : {}) })
+      .where(eq(pcHosts.id, hostId));
+  }
+
+  async updateThresholds(hostId: string, userId: string, thresholds: PcAlertThresholds): Promise<boolean> {
+    const rows = await this.db
+      .update(pcHosts)
+      .set({ alertThresholds: thresholds })
+      .where(and(eq(pcHosts.id, hostId), eq(pcHosts.userId, userId)))
+      .returning({ id: pcHosts.id });
+    return rows.length > 0;
   }
 
   async findHostById(hostId: string, userId: string): Promise<PcHostRecord | null> {
