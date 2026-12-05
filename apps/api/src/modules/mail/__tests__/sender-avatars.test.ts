@@ -14,8 +14,9 @@ describe("SenderAvatarCache", () => {
     });
 
     const first = await cache.lookup(["Has@Pic.com", "none@x.com", "html@x.com", "not an email"]);
-    expect(Object.keys(first)).toEqual(["has@pic.com"]);
-    expect(first["has@pic.com"]!.mime).toBe("image/png");
+    expect(Object.keys(first.avatars)).toEqual(["has@pic.com"]);
+    expect(first.avatars["has@pic.com"]!.mime).toBe("image/png");
+    expect(first.pending).toEqual([]);
     expect(asked).toHaveLength(3);
     expect(asked.every((u) => u.includes("d=404") && !u.includes("@"))).toBe(true);
 
@@ -26,8 +27,14 @@ describe("SenderAvatarCache", () => {
   it("does not cache a network failure", async () => {
     let calls = 0;
     const cache = new SenderAvatarCache(async () => { calls++; throw new Error("offline"); });
-    await cache.lookup(["a@b.com"]);
+    expect((await cache.lookup(["a@b.com"])).pending).toEqual(["a@b.com"]);
     await cache.lookup(["a@b.com"]);
     expect(calls).toBe(2);
+  });
+
+  it("reports senders over the per-call budget as pending", async () => {
+    const cache = new SenderAvatarCache(async () => ({ status: 404, arrayBuffer: async () => new ArrayBuffer(0) }));
+    const r = await cache.lookup(["a@x.com", "b@x.com", "c@x.com"], 2);
+    expect(r.pending).toEqual(["c@x.com"]);
   });
 });

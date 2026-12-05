@@ -167,7 +167,7 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
     { preHandler: requireClient, schema: { querystring: SenderAvatarQuerySchema } },
     async (request) => {
       const emails = (request.query as { emails: string }).emails.split(",").slice(0, 50);
-      return { avatars: await senderAvatars.lookup(emails) };
+      return senderAvatars.lookup(emails);
     }
   );
 

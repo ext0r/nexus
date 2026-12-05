@@ -26,27 +26,33 @@ export class SenderAvatarCache {
     return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
   }
 
-  /** Looks up at most `budget` uncached senders per call; the rest are filled on later calls. */
-  async lookup(emails: string[], budget = 10): Promise<Record<string, SenderAvatar>> {
+  /**
+   * Looks up at most `budget` uncached senders per call. `pending` lists the ones not answered yet
+   * (over budget or a network failure); every other asked sender without a picture has none.
+   */
+  async lookup(emails: string[], budget = 10): Promise<{ avatars: Record<string, SenderAvatar>; pending: string[] }> {
     const out: Record<string, SenderAvatar> = {};
     const missing: string[] = [];
+    const pending: string[] = [];
     for (const email of new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))) {
       const hit = this.cache.get(email);
       if (hit && Date.now() - hit.at < TTL_MS) {
         if (hit.avatar) out[email] = hit.avatar;
       } else if (missing.length < budget) {
         missing.push(email);
+      } else {
+        pending.push(email);
       }
     }
     await Promise.all(
       missing.map(async (email) => {
         const avatar = await this.fetchOne(email);
-        if (avatar === undefined) return; // network trouble: try again next time, do not cache
+        if (avatar === undefined) { pending.push(email); return; } // network trouble: try again next time
         this.remember(email, avatar);
         if (avatar) out[email] = avatar;
       })
     );
-    return out;
+    return { avatars: out, pending };
   }
 
   private async fetchOne(email: string): Promise<SenderAvatar | null | undefined> {
