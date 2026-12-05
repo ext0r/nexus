@@ -3,12 +3,24 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Nexus" Width="1320" Height="860" MinWidth="980" MinHeight="620"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource StageBrush}"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanResize"
         Foreground="{StaticResource Text}"
         Icon="pack://application:,,,/Assets/nexus.ico"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
-        PreviewKeyDown="Window_PreviewKeyDown">
+        PreviewKeyDown="Window_PreviewKeyDown" StateChanged="Window_StateChanged">
+    <!-- no Windows title bar: the top strip drags, our own buttons sit at the top right -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="34" ResizeBorderThickness="7" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Border x:Name="Frame" Background="{StaticResource StageBrush}" BorderBrush="#26262B" BorderThickness="1" CornerRadius="26">
     <Grid>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,12,0" Panel.ZIndex="10">
+            <Button x:Name="RefreshButton" Style="{StaticResource CaptionButton}" Content="&#xE72C;" ToolTip="Refresh" Click="Refresh_Click"
+                    AutomationProperties.Name="Refresh" Visibility="Collapsed" Margin="0,0,6,0"/>
+            <Button Style="{StaticResource CaptionButton}" Content="&#xE921;" ToolTip="Minimize" Click="Minimize_Click" AutomationProperties.Name="Minimize"/>
+            <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Content="&#xE922;" ToolTip="Maximize" Click="Maximize_Click" AutomationProperties.Name="Maximize"/>
+            <Button Style="{StaticResource CaptionButton}" Content="&#xE8BB;" ToolTip="Close" Click="CloseWindow_Click" AutomationProperties.Name="Close" Tag="close"/>
+        </StackPanel>
         <!-- ============ SIGN IN ============ -->
         <Grid x:Name="SignInView" Margin="28,36,28,24">
             <StackPanel VerticalAlignment="Center" Width="400">
@@ -56,7 +68,7 @@
         </Grid>
 
         <!-- ============ SIGNED IN: sidebar card + one view ============ -->
-        <Grid x:Name="DashboardView" Visibility="Collapsed" Margin="14">
+        <Grid x:Name="DashboardView" Visibility="Collapsed" Margin="16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="272"/>
                 <ColumnDefinition Width="*"/>
@@ -144,18 +156,17 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1" Margin="28,10,8,0">
+            <Grid Grid.Column="1" Margin="22,26,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <DockPanel Margin="0,0,0,20">
+                <DockPanel Margin="0,0,0,18">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- status messages ("Reply sent", errors) show here and fade out on their own -->
+                        <TextBlock x:Name="CheckedLine" Foreground="{StaticResource Muted}" FontSize="12" MaxWidth="260"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0"/>
                         <StackPanel x:Name="HeaderTools" Orientation="Horizontal"/>
-                        <TextBlock x:Name="CheckedLine" Foreground="{StaticResource Muted}" FontSize="12"
-                                   VerticalAlignment="Center" Margin="12,0,10,0" Text="Checking..."/>
-                        <Button Style="{StaticResource IconButton}" Content="&#xE72C;" ToolTip="Refresh" Click="Refresh_Click"
-                                AutomationProperties.Name="Refresh"/>
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="ViewTitle" Style="{StaticResource ViewTitle}" Text="Home"/>
@@ -185,4 +196,5 @@
             </Grid>
         </Grid>
     </Grid>
+    </Border>
 </Window>

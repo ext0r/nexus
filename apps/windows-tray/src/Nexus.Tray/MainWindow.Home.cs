@@ -37,11 +37,11 @@ public partial class MainWindow
         var inf = new Size(double.PositiveInfinity, double.PositiveInfinity);
         ViewTitle.Measure(inf);
         CheckedLine.Measure(inf);
-        var room = Panel.ActualWidth > 0 ? Panel.ActualWidth - ViewTitle.DesiredSize.Width - CheckedLine.DesiredSize.Width - 90 : 480;
+        var room = Panel.ActualWidth > 0 ? Panel.ActualWidth - ViewTitle.DesiredSize.Width - CheckedLine.DesiredSize.Width - 24 : 480;
         foreach (var tile in tiles)
         {
             tile.Measure(inf);
-            if ((room -= tile.DesiredSize.Width + tile.Margin.Right) < 0) break;
+            if ((room -= tile.DesiredSize.Width + tile.Margin.Left) < 0) break;
             HeaderTools.Children.Add(tile);
         }
 
@@ -151,8 +151,8 @@ public partial class MainWindow
     {
         var icon = new Border
         {
-            Width = 40, Height = 40, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 12, 0),
-            Background = (Brush)FindResource("SurfaceRaised"), BorderBrush = (Brush)FindResource("BorderStrong"), BorderThickness = new Thickness(1),
+            Width = 38, Height = 38, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 12, 0),
+            Background = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x2A)),
             Child = new TextBlock { Text = glyph, Style = (Style)FindResource("Icon"), FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("Text2") }
         };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -163,8 +163,8 @@ public partial class MainWindow
         content.Children.Add(text);
         var b = new Button
         {
-            Style = (Style)FindResource("GlassButton"), Content = content, Height = 60, MinWidth = 200,
-            Padding = new Thickness(8, 0, 18, 0), Margin = new Thickness(0, 0, 12, 0),
+            Style = (Style)FindResource("GlassButton"), Content = content, Height = 52,
+            Padding = new Thickness(6, 0, 22, 0), Margin = new Thickness(12, 0, 0, 0),
             Background = (Brush)FindResource("Surface"), BorderBrush = (Brush)FindResource("Border")
         };
         b.Click += (_, _) => open();

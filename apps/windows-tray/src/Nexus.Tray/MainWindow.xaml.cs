@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _poll.Tick += async (_, _) => await RefreshNowAsync();
-        SourceInitialized += (_, _) => UseDarkTitleBar();
+        SourceInitialized += (_, _) => { UseDarkTitleBar(); SetUpChrome(); };
         Loaded += async (_, _) => await ResumeOrShowSignInAsync();
     }
 
@@ -98,6 +98,7 @@ public partial class MainWindow : Window
         _control?.Dispose();
         _control = null;
         DashboardView.Visibility = Visibility.Collapsed;
+        RefreshButton.Visibility = Visibility.Collapsed;
         SignInView.Visibility = Visibility.Visible;
         PasswordStep.Visibility = Visibility.Visible;
         CodeStep.Visibility = Visibility.Collapsed;
@@ -233,6 +234,7 @@ public partial class MainWindow : Window
         UserSub.Text = "Owner";
         SignInView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Visible;
+        RefreshButton.Visibility = Visibility.Visible;
         Motion.RiseIn(DashboardView, 0, 24, 700);
         _poll.Start();
         _control?.Dispose();
@@ -288,7 +290,7 @@ public partial class MainWindow : Window
             _lastPackageStatus = _packages.ToDictionary(p => p.Id, p => p.Status);
             _lastUnread = _threads.Where(t => t.UnreadCount > 0).Select(t => t.Id).ToHashSet();
 
-            CheckedLine.Text = "Checked " + DateTime.Now.ToString("t", CultureInfo.CurrentCulture);
+            RefreshButton.ToolTip = "Refresh (last checked " + DateTime.Now.ToString("t", CultureInfo.CurrentCulture) + ")";
             RenderView();
             Motion.Scan(ScanStreak, Panel.ActualWidth);
         }

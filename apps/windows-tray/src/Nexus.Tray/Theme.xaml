@@ -77,8 +77,8 @@
 
     <Style x:Key="ViewTitle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Display}"/>
-        <Setter Property="FontSize" Value="38"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="44"/>
+        <Setter Property="FontWeight" Value="Medium"/>
     </Style>
 
     <Style x:Key="MenuLabel" TargetType="TextBlock">
@@ -220,6 +220,39 @@
         </Setter>
     </Style>
 
+    <!-- our own minimize / maximize / close; clickable inside the drag strip -->
+    <Style x:Key="CaptionButton" TargetType="Button">
+        <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+        <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+        <Setter Property="Width" Value="40"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="B" Background="Transparent" CornerRadius="8">
+                        <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource Icons}" FontSize="10"
+                                   Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="B" Property="Background" Value="#26262B"/>
+                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                                <Condition Property="Tag" Value="close"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="B" Property="Background" Value="#C42B1C"/>
+                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- slim dark scrollbars: a thumb only, no arrows -->
     <Style x:Key="ScrollThumb" TargetType="Thumb">
         <Setter Property="Template">
@@ -324,11 +357,11 @@
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Box" Property="Background" Value="#202025"/>
-                            <Setter TargetName="Box" Property="BorderBrush" Value="#2A2A31"/>
-                            <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource AccentText}"/>
+                            <!-- the reference marks the open page with a neutral raised pill, white text and icon -->
+                            <Setter TargetName="Box" Property="Background" Value="#232326"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="#303034"/>
+                            <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource Text}"/>
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
