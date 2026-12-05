@@ -28,6 +28,8 @@ struct AssistantView: View {
     @State private var decided: [String: String] = [:]
     @State private var shots: [String: UIImage] = [:]
     @FocusState private var inputFocused: Bool
+    @StateObject private var voice = VoiceInput()
+    @State private var askedByVoice = false
 
     private let prompts = [
         "Brief me: what needs my attention right now?",
@@ -80,6 +82,14 @@ struct AssistantView: View {
                     }
                 }
 
+                if voice.isListening || voice.problem != nil {
+                    Text(voice.problem ?? (voice.transcript.isEmpty ? "Listening..." : voice.transcript))
+                        .font(.footnote)
+                        .foregroundStyle(voice.problem == nil ? NexusColors.accentText : NexusColors.criticalText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+                }
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("Ask Nexus", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
@@ -92,6 +102,21 @@ struct AssistantView: View {
                         .foregroundStyle(NexusColors.textPrimary)
                         .submitLabel(.send)
                         .onSubmit { send(draft) }
+                    Button {
+                        voice.start { heard in
+                            askedByVoice = true
+                            send(heard)
+                        }
+                    } label: {
+                        Image(systemName: voice.isListening ? "mic.fill" : "mic")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(voice.isListening ? .white : NexusColors.accentText)
+                            .frame(width: 44, height: 44)
+                            .nexusGlass(prominent: voice.isListening)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isThinking)
+                    .accessibilityLabel(voice.isListening ? "Stop listening and send" : "Ask by voice")
                     Button { send(draft) } label: {
                         Image(systemName: "arrow.up")
                             .font(.body.weight(.semibold))
@@ -108,11 +133,20 @@ struct AssistantView: View {
                 .background(NexusColors.canvas)
             }
             .background(NexusColors.canvas)
+            .onDisappear { voice.stop(send: false) }
             .navigationTitle("Ask Nexus")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        voice.speakReplies.toggle()
+                    } label: {
+                        Image(systemName: voice.speakReplies ? "speaker.wave.2" : "speaker.slash")
+                    }
+                    .accessibilityLabel(voice.speakReplies ? "Spoken replies on" : "Spoken replies off")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New chat") {
@@ -230,11 +264,14 @@ struct AssistantView: View {
                 bubbles.append(Bubble(
                     fromUser: false, text: reply.reply, actions: reply.actions,
                     pending: reply.pending ?? [], screenshots: reply.screenshots ?? []))
+                if askedByVoice { voice.speak(reply.reply) }
+                askedByVoice = false
                 if !reply.actions.isEmpty {
                     await session.refreshInbox()
                     await session.refreshPackages()
                 }
             } catch {
+                askedByVoice = false
                 turns.removeLast()
                 bubbles.append(Bubble(fromUser: false, text: error.localizedDescription, isError: true))
             }

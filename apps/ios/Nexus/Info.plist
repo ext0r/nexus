@@ -37,6 +37,10 @@
 	<array>
 		<string>xyz.xtor.nexus.refresh</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Nexus listens only while you hold a voice question open, to turn it into text.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Nexus turns your spoken question into text for Ask Nexus. When possible this happens on your iPhone.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock Nexus with Face ID to protect your accounts and telemetry.</string>
 	<key>UIApplicationSceneManifest</key>
