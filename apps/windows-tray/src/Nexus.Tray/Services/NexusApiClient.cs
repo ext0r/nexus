@@ -95,11 +95,29 @@ public sealed class NexusApiClient : IDisposable
     public Task<PackageDetail> GetPackageAsync(string id, CancellationToken ct = default) =>
         SendAsync<PackageDetail>(HttpMethod.Get, "api/v1/packages/" + Uri.EscapeDataString(id), null, authorized: true, ct);
 
-    /// <summary>Inbox threads; with a search term, every account's mail including archived.</summary>
-    public Task<ThreadList> GetThreadsAsync(string? search = null, CancellationToken ct = default) =>
+    /// <summary>
+    /// Threads in one folder (<paramref name="folder"/> is a query fragment such as "archived=true" or "category=finance");
+    /// with a search term, every account's mail including archived.
+    /// </summary>
+    public Task<ThreadList> GetThreadsAsync(string? search = null, string folder = "archived=false", CancellationToken ct = default) =>
         SendAsync<ThreadList>(HttpMethod.Get, string.IsNullOrWhiteSpace(search)
-            ? "api/v1/mail/threads?archived=false&limit=50"
-            : "api/v1/mail/threads?limit=50&q=" + Uri.EscapeDataString(search.Trim()), null, authorized: true, ct);
+            ? "api/v1/mail/threads?limit=100&" + folder
+            : "api/v1/mail/threads?limit=100&q=" + Uri.EscapeDataString(search.Trim()), null, authorized: true, ct);
+
+    /// <summary>Sends as one of the owner's accounts; only ever called from a Send button.</summary>
+    public Task<JsonElement> SendMailAsync(object message, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "api/v1/mail/send", message, authorized: true, ct);
+
+    /// <summary>Moves the thread to Gmail/Outlook trash and removes it from Nexus.</summary>
+    public Task<JsonElement> DeleteThreadAsync(string id, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Delete, "api/v1/mail/threads/" + Uri.EscapeDataString(id), null, authorized: true, ct);
+
+    public Task<SecurityEventList> GetSecurityEventsAsync(CancellationToken ct = default) =>
+        SendAsync<SecurityEventList>(HttpMethod.Get, "api/v1/security/audit?limit=6", null, authorized: true, ct);
+
+    /// <summary>The latest morning briefing, stored as an ai_summary notification.</summary>
+    public Task<NotificationList> GetLatestSummaryAsync(CancellationToken ct = default) =>
+        SendAsync<NotificationList>(HttpMethod.Get, "api/v1/notifications?category=ai_summary&limit=1", null, authorized: true, ct);
 
     public Task<EmailThreadDetail> GetThreadAsync(string id, CancellationToken ct = default) =>
         SendAsync<EmailThreadDetail>(HttpMethod.Get, "api/v1/mail/threads/" + Uri.EscapeDataString(id), null, authorized: true, ct);

@@ -1,70 +1,70 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Nexus tokens, taken from the logo (packages/design-tokens/logo): ink, paper, periwinkle to pink -->
-    <Color x:Key="CanvasColor">#080708</Color>
-    <Color x:Key="StageColor">#070509</Color>
+    <!--
+      Graphite workspace, after the owner's reference dashboard: near-black stage, raised graphite cards,
+      one accent taken from the logo (periwinkle to pink), used only where something is active or primary.
+    -->
+    <Color x:Key="CanvasColor">#0A0A0C</Color>
+    <Color x:Key="StageColor">#0A0A0C</Color>
     <Color x:Key="AccentColor">#8F7BFE</Color>
-    <SolidColorBrush x:Key="Canvas" Color="#080708"/>
-    <SolidColorBrush x:Key="Stage" Color="#070509"/>
-    <SolidColorBrush x:Key="Surface" Color="#120F13"/>
-    <SolidColorBrush x:Key="SurfaceRaised" Color="#1A161B"/>
-    <SolidColorBrush x:Key="Border" Color="#262128"/>
-    <SolidColorBrush x:Key="BorderStrong" Color="#362E39"/>
-    <SolidColorBrush x:Key="RowLine" Color="#1C181E"/>
-    <SolidColorBrush x:Key="RowHover" Color="#1A161B"/>
-    <SolidColorBrush x:Key="InputBg" Color="#0B090B"/>
-    <SolidColorBrush x:Key="InputBorder" Color="#2E2830"/>
-    <SolidColorBrush x:Key="Text" Color="#F4EFF3"/>
-    <SolidColorBrush x:Key="Text2" Color="#ADA4B0"/>
-    <SolidColorBrush x:Key="Muted" Color="#A99FAC"/>
+    <SolidColorBrush x:Key="Canvas" Color="#0A0A0C"/>
+    <SolidColorBrush x:Key="Stage" Color="#0A0A0C"/>
+    <SolidColorBrush x:Key="StageBrush" Color="#0A0A0C"/>
+    <SolidColorBrush x:Key="Sidebar" Color="#111114"/>
+    <SolidColorBrush x:Key="Surface" Color="#141417"/>
+    <SolidColorBrush x:Key="SurfaceRaised" Color="#1B1B1F"/>
+    <SolidColorBrush x:Key="Border" Color="#222227"/>
+    <SolidColorBrush x:Key="BorderStrong" Color="#2E2E35"/>
+    <SolidColorBrush x:Key="RowLine" Color="#1D1D22"/>
+    <SolidColorBrush x:Key="RowHover" Color="#1C1C21"/>
+    <SolidColorBrush x:Key="RowSelected" Color="#23222B"/>
+    <SolidColorBrush x:Key="InputBg" Color="#18181C"/>
+    <SolidColorBrush x:Key="InputBorder" Color="#27272D"/>
+    <SolidColorBrush x:Key="Text" Color="#F5F3F7"/>
+    <SolidColorBrush x:Key="Text2" Color="#B1ADB8"/>
+    <SolidColorBrush x:Key="Muted" Color="#918D99"/>
     <SolidColorBrush x:Key="Accent" Color="#8F7BFE"/>
     <SolidColorBrush x:Key="AccentText" Color="#A99BFF"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#268F7BFE"/>
     <SolidColorBrush x:Key="Pink" Color="#E8A9C4"/>
     <SolidColorBrush x:Key="Healthy" Color="#22C55E"/>
     <SolidColorBrush x:Key="Warning" Color="#EAB308"/>
     <SolidColorBrush x:Key="WarningText" Color="#FBBF24"/>
     <SolidColorBrush x:Key="Critical" Color="#EF4444"/>
     <SolidColorBrush x:Key="CriticalText" Color="#F87171"/>
-    <SolidColorBrush x:Key="Offline" Color="#7B6A81"/>
-    <SolidColorBrush x:Key="Track" Color="#231E25"/>
+    <SolidColorBrush x:Key="Offline" Color="#77737F"/>
+    <SolidColorBrush x:Key="Track" Color="#232328"/>
 
-    <!-- the logo's ribbon, for meters and the active rail item -->
+    <!-- the logo's ribbon: meters, the primary button, the avatar -->
     <LinearGradientBrush x:Key="Ribbon" StartPoint="0,0" EndPoint="1,0">
         <GradientStop Color="#8F7BFE" Offset="0"/>
         <GradientStop Color="#E8A9C4" Offset="1"/>
     </LinearGradientBrush>
+    <LinearGradientBrush x:Key="RibbonDiagonal" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#8F7BFE" Offset="0"/>
+        <GradientStop Color="#C995D6" Offset="1"/>
+    </LinearGradientBrush>
+    <!-- cards: a faint lift at the top-left corner, as in the reference -->
+    <LinearGradientBrush x:Key="CardFill" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#18181C" Offset="0"/>
+        <GradientStop Color="#131316" Offset="0.6"/>
+    </LinearGradientBrush>
 
     <FontFamily x:Key="Serif">pack://application:,,,/Assets/Fonts/#Libre Caslon Display</FontFamily>
     <FontFamily x:Key="Sans">Segoe UI Variable Text, Segoe UI</FontFamily>
-
-    <!-- overhead spotlight + periwinkle foot, as on the web stage -->
-    <DrawingBrush x:Key="StageBrush" Stretch="Fill">
-        <DrawingBrush.Drawing>
-            <DrawingGroup>
-                <GeometryDrawing Brush="#070509" Geometry="M0,0 L1,0 1,1 0,1 Z"/>
-                <GeometryDrawing Geometry="M0,0 L1,0 1,1 0,1 Z">
-                    <GeometryDrawing.Brush>
-                        <RadialGradientBrush Center="0.5,0" GradientOrigin="0.5,0" RadiusX="0.46" RadiusY="0.6">
-                            <GradientStop Color="#17FFFFFF" Offset="0"/>
-                            <GradientStop Color="#00FFFFFF" Offset="1"/>
-                        </RadialGradientBrush>
-                    </GeometryDrawing.Brush>
-                </GeometryDrawing>
-                <GeometryDrawing Geometry="M0,0 L1,0 1,1 0,1 Z">
-                    <GeometryDrawing.Brush>
-                        <RadialGradientBrush Center="0.5,1" GradientOrigin="0.5,1" RadiusX="0.7" RadiusY="0.42">
-                            <GradientStop Color="#388F7BFE" Offset="0"/>
-                            <GradientStop Color="#008F7BFE" Offset="1"/>
-                        </RadialGradientBrush>
-                    </GeometryDrawing.Brush>
-                </GeometryDrawing>
-            </DrawingGroup>
-        </DrawingBrush.Drawing>
-    </DrawingBrush>
+    <FontFamily x:Key="Display">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <!-- Windows' own icon font: native to the platform, one consistent stroke -->
+    <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
     <!-- colour is inherited from the window (not set here), so text inside buttons takes the button's colour -->
     <Style TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
+    </Style>
+
+    <Style x:Key="Icon" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Icons}"/>
+        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
     <Style x:Key="FieldLabel" TargetType="TextBlock">
@@ -75,13 +75,21 @@
     </Style>
 
     <Style x:Key="ViewTitle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource Serif}"/>
-        <Setter Property="FontSize" Value="34"/>
+        <Setter Property="FontFamily" Value="{StaticResource Display}"/>
+        <Setter Property="FontSize" Value="38"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <Style x:Key="MenuLabel" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+        <Setter Property="Margin" Value="12,18,0,8"/>
     </Style>
 
     <ControlTemplate x:Key="FieldTemplate" TargetType="Control">
         <Border x:Name="Box" Background="{StaticResource InputBg}" BorderBrush="{StaticResource InputBorder}"
-                BorderThickness="1" CornerRadius="10" SnapsToDevicePixels="True">
+                BorderThickness="1" CornerRadius="12" SnapsToDevicePixels="True">
             <ScrollViewer x:Name="PART_ContentHost" Margin="10,0" VerticalAlignment="Center"/>
         </Border>
         <ControlTemplate.Triggers>
@@ -98,7 +106,40 @@
         <Setter Property="SelectionBrush" Value="{StaticResource AccentText}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="14"/>
-        <Setter Property="Height" Value="44"/>
+        <Setter Property="Height" Value="42"/>
+    </Style>
+
+    <!-- a text box inside a composed field (search bar): no frame of its own -->
+    <Style x:Key="BareBox" TargetType="TextBox">
+        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+        <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
+        <Setter Property="SelectionBrush" Value="{StaticResource AccentText}"/>
+        <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- multi-line editor inside a framed area: fills the frame and scrolls -->
+    <Style x:Key="BareArea" TargetType="TextBox" BasedOn="{StaticResource BareBox}">
+        <Setter Property="AcceptsReturn" Value="True"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <ScrollViewer x:Name="PART_ContentHost"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style TargetType="PasswordBox">
@@ -107,72 +148,43 @@
         <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
         <Setter Property="SelectionBrush" Value="{StaticResource AccentText}"/>
         <Setter Property="FontSize" Value="14"/>
-        <Setter Property="Height" Value="44"/>
+        <Setter Property="Height" Value="42"/>
     </Style>
 
-    <!--
-      Liquid glass, as on the web: a translucent capsule, a lit top edge, a specular sheen on the upper half
-      and a soft drop shadow. WPF cannot blur what is behind a control, so the glass is clear rather than frosted.
-    -->
+    <!-- secondary action: a quiet graphite button -->
     <Style x:Key="GlassButton" TargetType="Button">
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
+        <Setter Property="Background" Value="{StaticResource SurfaceRaised}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="Medium"/>
-        <Setter Property="Height" Value="40"/>
-        <Setter Property="Padding" Value="18,0"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Padding" Value="16,0"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Tag">
-            <Setter.Value>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#1FFFFFFF" Offset="0"/>
-                    <GradientStop Color="#08FFFFFF" Offset="1"/>
-                </LinearGradientBrush>
-            </Setter.Value>
-        </Setter>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Grid x:Name="Lens" RenderTransformOrigin="0.5,0.5" SnapsToDevicePixels="True">
-                        <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
-                        <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-                        <Border x:Name="Body" Grid.RowSpan="2" CornerRadius="20" Background="{TemplateBinding Tag}" BorderThickness="1">
-                            <Border.BorderBrush>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#66FFFFFF" Offset="0"/>
-                                    <GradientStop Color="#14FFFFFF" Offset="0.5"/>
-                                    <GradientStop Color="#26FFFFFF" Offset="1"/>
-                                </LinearGradientBrush>
-                            </Border.BorderBrush>
-                            <Border.Effect>
-                                <DropShadowEffect BlurRadius="20" ShadowDepth="6" Direction="270" Opacity="0.45" Color="#000000"/>
-                            </Border.Effect>
-                        </Border>
-                        <Border x:Name="Sheen" CornerRadius="20,20,14,14" Margin="1,1,1,0" Opacity="0.7" IsHitTestVisible="False">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#2EFFFFFF" Offset="0"/>
-                                    <GradientStop Color="#00FFFFFF" Offset="1"/>
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-                        <ContentPresenter Grid.RowSpan="2" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
-                    </Grid>
+                    <Border x:Name="Body" CornerRadius="12" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" SnapsToDevicePixels="True"
+                            RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                    </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Sheen" Property="Opacity" Value="1"/>
+                            <Setter TargetName="Body" Property="Background" Value="#24242A"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Lens" Property="RenderTransform">
+                            <Setter TargetName="Body" Property="RenderTransform">
                                 <Setter.Value><ScaleTransform ScaleX="0.97" ScaleY="0.97"/></Setter.Value>
                             </Setter>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Lens" Property="Opacity" Value="0.5"/>
+                            <Setter TargetName="Body" Property="Opacity" Value="0.5"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Body" Property="BorderBrush" Value="{StaticResource AccentText}"/>
-                            <Setter TargetName="Body" Property="BorderThickness" Value="2"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -180,20 +192,84 @@
         </Setter>
     </Style>
 
-    <!-- primary action: the same glass tinted with the logo's ribbon -->
+    <!-- primary action: the logo's ribbon, one per view -->
     <Style x:Key="PillButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
         <Setter Property="Foreground" Value="#FFFFFF"/>
-        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="Background" Value="{StaticResource RibbonDiagonal}"/>
+        <Setter Property="BorderBrush" Value="#33FFFFFF"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="Height" Value="44"/>
-        <Setter Property="Tag">
+        <Setter Property="Height" Value="40"/>
+    </Style>
+
+    <!-- icon-only square button (card expand, refresh, more) -->
+    <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+        <Setter Property="FontFamily" Value="{StaticResource Icons}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="Width" Value="38"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+        <!-- the implicit TextBlock style would put the glyph back in the text font -->
+        <Setter Property="ContentTemplate">
             <Setter.Value>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#808F7BFE" Offset="0"/>
-                    <GradientStop Color="#5CE8A9C4" Offset="1"/>
-                </LinearGradientBrush>
+                <DataTemplate>
+                    <TextBlock Text="{Binding}" FontFamily="{StaticResource Icons}" FontSize="14"/>
+                </DataTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- slim dark scrollbars: a thumb only, no arrows -->
+    <Style x:Key="ScrollThumb" TargetType="Thumb">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Border x:Name="T" Background="#34343B" CornerRadius="4"/>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="T" Property="Background" Value="#4A4A53"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="T" Property="Background" Value="#5C5C66"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+        <Setter Property="Width" Value="8"/>
+        <Setter Property="MinWidth" Value="8"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Track x:Name="PART_Track" IsDirectionReversed="True">
+                        <Track.Thumb>
+                            <Thumb Style="{StaticResource ScrollThumb}"/>
+                        </Track.Thumb>
+                    </Track>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Horizontal">
+                <Setter Property="Width" Value="Auto"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="Height" Value="8"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Track x:Name="PART_Track">
+                                <Track.Thumb>
+                                    <Thumb Style="{StaticResource ScrollThumb}"/>
+                                </Track.Thumb>
+                            </Track>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="GhostButton" TargetType="Button">
@@ -222,23 +298,22 @@
         </Setter>
     </Style>
 
-    <!-- rail navigation: the active item is a glass pill with a ribbon mark -->
+    <!-- sidebar navigation: icon in Tag, label as content; the active item sits on a raised tile -->
     <Style x:Key="NavItem" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{StaticResource Text2}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="14"/>
-        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="GroupName" Value="Nav"/>
-        <Setter Property="Margin" Value="0,0,0,4"/>
+        <Setter Property="Margin" Value="0,0,0,2"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Box" Background="Transparent" CornerRadius="12" Padding="14,0" Height="40"
+                    <Border x:Name="Box" Background="Transparent" CornerRadius="12" Padding="12,0" Height="42"
                             BorderThickness="1" BorderBrush="Transparent">
                         <DockPanel>
-                            <Ellipse x:Name="Mark" Width="6" Height="6" Fill="{StaticResource Ribbon}" Margin="0,0,10,0"
-                                     Visibility="Hidden" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="Glyph" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="16"
+                                       Width="20" Margin="0,0,12,0" VerticalAlignment="Center"/>
                             <ContentPresenter VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
@@ -248,23 +323,9 @@
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Box" Property="Background">
-                                <Setter.Value>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#1FFFFFFF" Offset="0"/>
-                                        <GradientStop Color="#08FFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Setter.Value>
-                            </Setter>
-                            <Setter TargetName="Box" Property="BorderBrush">
-                                <Setter.Value>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#4DFFFFFF" Offset="0"/>
-                                        <GradientStop Color="#0FFFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Setter.Value>
-                            </Setter>
-                            <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Box" Property="Background" Value="#202025"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="#2A2A31"/>
+                            <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource AccentText}"/>
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
@@ -277,12 +338,73 @@
         </Setter>
     </Style>
 
+    <!-- folder chips in the mail workspace -->
+    <Style x:Key="Chip" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource Text2}"/>
+        <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Margin" Value="0,0,6,6"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Box" Background="{StaticResource SurfaceRaised}" CornerRadius="10" Padding="10,5"
+                            BorderThickness="1" BorderBrush="{StaticResource Border}">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource AccentSoft}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="#668F7BFE"/>
+                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- a whole list row as one button, so Tab and Enter reach it like a click; Tag="selected" marks the open one -->
+    <Style x:Key="ListItem" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Margin" Value="0,0,0,2"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Box" Background="Transparent" CornerRadius="14" Padding="12,11" BorderThickness="1" BorderBrush="Transparent">
+                        <ContentPresenter HorizontalAlignment="Stretch"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource RowHover}"/>
+                        </Trigger>
+                        <Trigger Property="Tag" Value="selected">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource RowSelected}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="#2E2C3A"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="Card" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource Surface}"/>
+        <Setter Property="Background" Value="{StaticResource CardFill}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="14"/>
-        <Setter Property="Padding" Value="18"/>
-        <Setter Property="Margin" Value="0,0,0,12"/>
+        <Setter Property="CornerRadius" Value="20"/>
+        <Setter Property="Padding" Value="20"/>
+        <Setter Property="Margin" Value="0,0,0,14"/>
     </Style>
 </ResourceDictionary>

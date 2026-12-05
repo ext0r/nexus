@@ -7,6 +7,29 @@ using Xunit;
 
 namespace Nexus.Tray.Tests;
 
+public class MailHelperTests
+{
+    [Fact]
+    public void Sender_name_and_address_from_a_from_header()
+    {
+        Assert.Equal("Stripe", MainWindow.DisplayName("\"Stripe\" <receipts@stripe.com>"));
+        Assert.Equal("receipts@stripe.com", MainWindow.Address("\"Stripe\" <receipts@stripe.com>"));
+        Assert.Equal("a@b.com", MainWindow.DisplayName("a@b.com"));
+        Assert.Equal("a@b.com", MainWindow.Address("a@b.com"));
+        Assert.Null(MainWindow.Address("Mail Delivery System"));
+    }
+
+    [Fact]
+    public void Reply_subject_and_address_lists()
+    {
+        Assert.Equal("Re: Hi", MainWindow.ReplySubject("Hi"));
+        Assert.Equal("RE: Hi", MainWindow.ReplySubject("RE: Hi"));
+        Assert.Equal(["a@b.com", "c@d.com"], MainWindow.SplitAddresses(" a@b.com; <c@d.com>,"));
+        Assert.Equal(("Failed sign-in", Tone.Warn), MainWindow.SecurityLabel("login_failed"));
+        Assert.Equal("Hi\n\nBye", MainWindow.CleanBody("Hi\n͏ ‌ \n\n\n​\nBye\n"));
+    }
+}
+
 public class TrackingTests
 {
     private static PackageSummary Pkg(string id, string status) =>

@@ -67,6 +67,14 @@ public sealed record EmailMessage(
 
 public sealed record EmailThreadDetail(EmailThreadSummary Thread, IReadOnlyList<EmailMessage> Messages);
 
+public sealed record SecurityEvent(long Id, string EventType, string? IpAddress, string CreatedAt);
+
+public sealed record SecurityEventList(IReadOnlyList<SecurityEvent> Events);
+
+public sealed record NotificationItem(string Id, string Title, string Body, string CreatedAt);
+
+public sealed record NotificationList(IReadOnlyList<NotificationItem> Notifications);
+
 public sealed record EmailAccountSummary(
     string Id,
     string Provider,

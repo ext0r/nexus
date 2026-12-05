@@ -101,7 +101,6 @@ public partial class MainWindow : Window
         SignInView.Visibility = Visibility.Visible;
         PasswordStep.Visibility = Visibility.Visible;
         CodeStep.Visibility = Visibility.Collapsed;
-        Motion.RiseIn(Beam, 0, 0, 1300);
         Motion.RiseIn(SignInHero, 100);
         Motion.RiseIn(SignInCard, 300, 48, 900);
     }
@@ -229,6 +228,9 @@ public partial class MainWindow : Window
     {
         _displayName = displayName;
         UserLine.Text = displayName;
+        AvatarText.Text = displayName.Length > 0 ? char.ToUpperInvariant(displayName[0]).ToString() : "N";
+        ServerLine.Text = _api!.ServerUrl.Host;
+        UserSub.Text = "Owner";
         SignInView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Visible;
         Motion.RiseIn(DashboardView, 0, 24, 700);
@@ -243,6 +245,12 @@ public partial class MainWindow : Window
     {
         try { return await task; }
         catch (NexusApiException ex) when (ex.Status is 403 or 404) { return null; }
+    }
+
+    private static async Task<T?> Soft<T>(Task<T> task) where T : class
+    {
+        try { return await task; }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return null; }
     }
 
     public void ShowError(string message) => CheckedLine.Text = message;
@@ -264,6 +272,10 @@ public partial class MainWindow : Window
             _hosts = (await hostsTask)?.Hosts ?? [];
             _servers = (await serversTask)?.Nodes ?? [];
             _live = _hosts.Count > 0 ? await Optional(_api.GetPcLiveAsync(_hosts[0].Id)) : null;
+            // Home extras: a failure here only empties its card
+            _summary = (await Soft(_api.GetLatestSummaryAsync()))?.Notifications.FirstOrDefault() ?? _summary;
+            _security = (await Soft(_api.GetSecurityEventsAsync()))?.Events ?? _security;
+            _mailDirty = true;
 
             foreach (var p in Tracking.PackageChanges(_lastPackageStatus, _packages))
                 Notify?.Invoke(Tracking.PackageTitle(p), Tracking.PackageState(p.Status).Label);
@@ -304,223 +316,59 @@ public partial class MainWindow : Window
     private void RenderView()
     {
         Rows.Children.Clear();
+        HeaderTools.Children.Clear();
         var unread = _threads.Count(t => t.UnreadCount > 0);
-        InboxNavText.Text = unread > 0 ? $"Inbox  {unread}" : "Inbox";
+        InboxBadge.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        InboxBadgeText.Text = unread.ToString(CultureInfo.CurrentCulture);
 
-        if (NavInbox.IsChecked == true) RenderInbox(unread);
+        var mail = NavInbox.IsChecked == true;
+        Workspace.Visibility = mail ? Visibility.Visible : Visibility.Collapsed;
+        RowsScroll.Visibility = mail ? Visibility.Collapsed : Visibility.Visible;
+
+        if (mail) RenderMailWorkspace(unread);
         else if (NavPackages.IsChecked == true) RenderPackages();
         else if (NavPc.IsChecked == true) RenderPc();
         else if (NavServers.IsChecked == true) RenderServers();
         else if (NavAsk.IsChecked == true) RenderAssistant();
         else if (NavControl.IsChecked == true) RenderControl();
-        else RenderOverview(unread);
+        else RenderHome(unread);
     }
 
-    // Overview answers one question: does anything need me right now?
-    private void RenderOverview(int unread)
+    // ---------- sidebar: search and account ----------
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        SetHeader("Right now", "What changed across mail, packages, this PC and your servers.");
-        var moving = _packages.Where(p => p.Status is "out_for_delivery" or "exception").ToList();
-        var troubled = _servers.Where(s => s.Status != "online").ToList();
-        var pc = _hosts.FirstOrDefault();
-
-        var list = Card();
-        if (unread == 0 && moving.Count == 0 && troubled.Count == 0 && pc?.Status != "offline")
-            list.Children.Add(EmptyRow("Nothing needs you. Mail is read, no package is out for delivery and every machine is online."));
-        if (unread > 0)
-            list.Children.Add(Row(Tone.Active, unread == 1 ? "1 unread thread" : $"{unread} unread threads",
-                _threads.First(t => t.UnreadCount > 0).Subject, null, () => NavInbox.IsChecked = true));
-        foreach (var p in moving)
+        var ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
+        if (ctrl && e.Key == System.Windows.Input.Key.K && DashboardView.Visibility == Visibility.Visible)
         {
-            var (label, tone) = Tracking.PackageState(p.Status);
-            list.Children.Add(Row(tone, Tracking.PackageTitle(p), label, p.TrackingUrl));
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+            e.Handled = true;
         }
-        foreach (var s in troubled)
-            list.Children.Add(Row(ServerTone(s.Status), s.Name, Cap(s.Status) + LastSeen(s.LastHeartbeatAt), null, () => NavServers.IsChecked = true));
-        if (pc?.Status == "offline")
-            list.Children.Add(Row(Tone.Off, pc.Hostname, "Offline" + LastSeen(pc.LastHeartbeatAt), null, () => NavPc.IsChecked = true));
-        Rows.Children.Add((UIElement)list.Parent);
-
-        Rows.Children.Add(Section("At a glance"));
-        var glance = Card();
-        glance.Children.Add(Row(Tone.Off, "Mail", $"{_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")} connected, {unread} unread", null, () => NavInbox.IsChecked = true));
-        glance.Children.Add(Row(Tone.Off, "Packages", $"{_packages.Count} tracked, {_packages.Count(p => p.Status == "delivered")} delivered", null, () => NavPackages.IsChecked = true));
-        glance.Children.Add(Row(pc is null ? Tone.Off : pc.Status == "online" ? Tone.Ok : Tone.Off, "This PC",
-            pc is null ? "No agent paired" : pc.LatestMetric is { } m ? $"CPU {m.CpuPct:0}%, RAM {Pct(m.RamUsedMb, m.RamTotalMb):0}%" : Cap(pc.Status), null, () => NavPc.IsChecked = true));
-        glance.Children.Add(Row(troubled.Count == 0 && _servers.Count > 0 ? Tone.Ok : _servers.Count == 0 ? Tone.Off : Tone.Warn, "Servers",
-            $"{_servers.Count(s => s.Status == "online")} of {_servers.Count} online", null, () => NavServers.IsChecked = true));
-        Rows.Children.Add((UIElement)glance.Parent);
     }
 
-    private void RenderInbox(int unread)
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private async void SearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        SetHeader("Inbox", unread > 0 ? $"{unread} unread across every connected account." : "Every connected account, in one list.");
-
-        var connect = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-        connect.Children.Add(Glass("Connect Gmail", async b => await ConnectMailAsync(b, "gmail"), primary: true));
-        connect.Children.Add(Glass("Connect Outlook", async b => await ConnectMailAsync(b, "outlook")));
-        Rows.Children.Add(connect);
-
-        if (_accounts.Count > 0)
-        {
-            var accounts = Card();
-            foreach (var a in _accounts)
-            {
-                var tone = a.Status switch { "active" => Tone.Ok, "syncing" => Tone.Active, "needs_reauth" => Tone.Warn, _ => Tone.Bad };
-                var meta = $"{Cap(a.Provider)}, {AccountState(a.Status)}" + (a.LastError is { Length: > 0 } err && tone != Tone.Ok ? $": {err}" : "");
-                accounts.Children.Add(Row(tone, a.EmailAddress, meta, null,
-                    action: ("Sync now", async b => { await _api!.SyncMailAccountAsync(a.Id); b.Content = "Syncing"; })));
-            }
-            Rows.Children.Add((UIElement)accounts.Parent);
-        }
-
-        var search = new TextBox { Text = _mailSearch ?? "", Width = 360, ToolTip = "Search every account, archived mail included", Margin = new Thickness(0, 0, 8, 0) };
-        search.KeyDown += async (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) await SearchMailAsync(search.Text); };
-        var searchBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-        searchBar.Children.Add(search);
-        searchBar.Children.Add(Glass("Search all accounts", async _ => await SearchMailAsync(search.Text)));
-        if (_mailSearch is not null) searchBar.Children.Add(Glass("Back to inbox", async _ => await SearchMailAsync("")));
-        Rows.Children.Add(searchBar);
-
-        var list = _mailSearch is null ? _threads : _searchResults;
-        var threads = Card();
-        if (list.Count == 0)
-            threads.Children.Add(EmptyRow(_mailSearch is not null ? $"Nothing matches \"{_mailSearch}\"."
-                : _accounts.Count == 0 ? "No mail yet. Connect Gmail or Outlook above; you can add as many accounts as you like."
-                : "No threads yet. The first sync can take a minute."));
-        foreach (var t in list)
-        {
-            var from = t.Participants.Count > 0 ? t.Participants[0] : "";
-            var star = t.IsStarred ? "★ " : "";
-            threads.Children.Add(Row(t.UnreadCount > 0 ? Tone.Active : Tone.Off, star + t.Subject, from + "  ·  " + t.Snippet, null,
-                open: async () => await ToggleThreadAsync(t.Id), bold: t.UnreadCount > 0));
-            if (_openThread == t.Id) threads.Children.Add(ThreadReader(t));
-        }
-        Rows.Children.Add((UIElement)threads.Parent);
+        if (e.Key == System.Windows.Input.Key.Escape) { SearchBox.Clear(); Keyboard_ClearFocus(); return; }
+        if (e.Key != System.Windows.Input.Key.Enter || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
+        // shortcut: searches mail only; the Phase 3 launcher widens this to packages, servers and actions
+        await SearchMailAsync(SearchBox.Text);
+        NavInbox.IsChecked = true;
     }
 
-    private string? _mailSearch;
-    private IReadOnlyList<EmailThreadSummary> _searchResults = [];
-    private string? _openThread;
-    private EmailThreadDetail? _threadDetail;
+    private void Keyboard_ClearFocus() => System.Windows.Input.Keyboard.ClearFocus();
 
-    private async Task SearchMailAsync(string text)
+    private void Account_Click(object sender, RoutedEventArgs e)
     {
-        _openThread = null;
-        if (string.IsNullOrWhiteSpace(text)) { _mailSearch = null; RenderView(); return; }
-        _mailSearch = text.Trim();
-        try { _searchResults = (await _api!.GetThreadsAsync(_mailSearch)).Threads; }
-        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { _searchResults = []; CheckedLine.Text = "Search failed: " + ex.Message; }
-        RenderView();
+        var b = (Button)sender;
+        b.ContextMenu.PlacementTarget = b;
+        b.ContextMenu.Placement = PlacementMode.Top;
+        b.ContextMenu.IsOpen = true;
     }
 
-    private async Task ToggleThreadAsync(string id)
-    {
-        if (_openThread == id) { _openThread = null; RenderView(); return; }
-        _openThread = id;
-        _threadDetail = null;
-        RenderView();
-        try
-        {
-            _threadDetail = await _api!.GetThreadAsync(id);
-            if (_threadDetail.Thread.UnreadCount > 0)
-            {
-                await _api.UpdateThreadAsync(id, new { isRead = true });
-                _threads = _threads.Select(t => t.Id == id ? t with { UnreadCount = 0 } : t).ToList();
-                _searchResults = _searchResults.Select(t => t.Id == id ? t with { UnreadCount = 0 } : t).ToList();
-            }
-        }
-        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
-        {
-            CheckedLine.Text = "Could not open that email: " + ex.Message;
-        }
-        if (_openThread == id && NavInbox.IsChecked == true) RenderView();
-    }
-
-    /// <summary>The open thread: every message as plain text, attachments, and the actions that mirror to Gmail or Outlook.</summary>
-    private UIElement ThreadReader(EmailThreadSummary t)
-    {
-        var stack = new StackPanel { Margin = new Thickness(40, 4, 16, 16) };
-        var detail = _threadDetail?.Thread.Id == t.Id ? _threadDetail : null;
-        if (detail is null)
-        {
-            stack.Children.Add(new TextBlock { Text = "Opening...", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
-            return stack;
-        }
-
-        var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        actions.Children.Add(Glass(detail.Thread.IsStarred ? "Unstar" : "Star", async _ => await FlagThreadAsync(t.Id, new { isStarred = !detail.Thread.IsStarred })));
-        actions.Children.Add(Glass("Archive", async _ => await FlagThreadAsync(t.Id, new { isArchived = true }, close: true)));
-        actions.Children.Add(Glass("Mark unread", async _ => await FlagThreadAsync(t.Id, new { isRead = false }, close: true)));
-        stack.Children.Add(actions);
-
-        foreach (var m in detail.Messages)
-        {
-            var when = DateTime.TryParse(m.ReceivedAt, out var at) ? at.ToLocalTime().ToString("ddd d MMM, t", CultureInfo.CurrentCulture) : "";
-            stack.Children.Add(new TextBlock { Text = m.FromAddr, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            stack.Children.Add(new TextBlock { Text = when + (m.ToAddrs.Count > 0 ? "  ·  to " + string.Join(", ", m.ToAddrs) : ""), FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 2, 0, 8), TextWrapping = TextWrapping.Wrap });
-            stack.Children.Add(new TextBox
-            {
-                Text = m.BodyText.Trim(),
-                IsReadOnly = true,
-                TextWrapping = TextWrapping.Wrap,
-                BorderThickness = new Thickness(0),
-                Background = Brushes.Transparent,
-                Foreground = (Brush)FindResource("Text2"),
-                FontSize = 13,
-                MaxHeight = 480,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-            });
-            var extras = new WrapPanel { Margin = new Thickness(0, 10, 0, 18) };
-            if (m.BodyHtmlSanitized is { Length: > 0 } html)
-                extras.Children.Add(Glass("View formatted", _ => { OpenHtml(m.Id, html); return Task.CompletedTask; }));
-            foreach (var a in m.Attachments)
-                extras.Children.Add(Glass($"{a.Filename} ({a.SizeBytes / 1024.0:0} KB)", async b => await SaveAttachmentAsync(b, a)));
-            stack.Children.Add(extras);
-        }
-        return stack;
-    }
-
-    private async Task FlagThreadAsync(string id, object patch, bool close = false)
-    {
-        try
-        {
-            await _api!.UpdateThreadAsync(id, patch);
-            if (close) _openThread = null;
-            else _threadDetail = await _api.GetThreadAsync(id);
-            if (_mailSearch is not null) _searchResults = (await _api.GetThreadsAsync(_mailSearch)).Threads;
-            await RefreshNowAsync();
-        }
-        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; }
-        RenderView();
-    }
-
-    // the server already sanitized it (no scripts); the browser shows it as the sender laid it out
-    private static void OpenHtml(string messageId, string html)
-    {
-        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"nexus-mail-{messageId}.html");
-        System.IO.File.WriteAllText(path, "<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">" + html);
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-    }
-
-    private async Task SaveAttachmentAsync(Button button, EmailAttachment a)
-    {
-        try
-        {
-            button.IsEnabled = false;
-            var bytes = await _api!.DownloadAttachmentAsync(a.Id);
-            var folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\\Downloads";
-            var name = string.Concat(a.Filename.Split(System.IO.Path.GetInvalidFileNameChars()));
-            var path = System.IO.Path.Combine(folder, name.Length > 0 ? name : "attachment");
-            for (var i = 1; System.IO.File.Exists(path); i++) path = System.IO.Path.Combine(folder, $"{System.IO.Path.GetFileNameWithoutExtension(name)} ({i}){System.IO.Path.GetExtension(name)}");
-            await System.IO.File.WriteAllBytesAsync(path, bytes);
-            // shows the file in Explorer instead of running it: attachments are untrusted
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
-            CheckedLine.Text = "Saved to Downloads: " + System.IO.Path.GetFileName(path);
-        }
-        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.IO.IOException) { CheckedLine.Text = ex.Message; }
-        finally { button.IsEnabled = true; }
-    }
 
     private async Task ConnectMailAsync(Button button, string provider)
     {
@@ -1014,11 +862,12 @@ public partial class MainWindow : Window
         _ = new Border
         {
             Child = panel,
-            Background = (Brush)FindResource("Surface"),
+            Background = (Brush)FindResource("CardFill"),
             BorderBrush = (Brush)FindResource("Border"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(20),
             Margin = new Thickness(0, 0, 0, 14),
+            Padding = new Thickness(4, 6, 4, 6),
             ClipToBounds = true
         };
         return panel;
@@ -1064,12 +913,12 @@ public partial class MainWindow : Window
         return new Border
         {
             Child = stack,
-            Background = (Brush)FindResource("Surface"),
+            Background = (Brush)FindResource("CardFill"),
             BorderBrush = (Brush)FindResource("Border"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(18, 16, 18, 14),
-            Margin = new Thickness(0, 0, 12, 12)
+            CornerRadius = new CornerRadius(20),
+            Padding = new Thickness(20, 18, 20, 16),
+            Margin = new Thickness(0, 0, 14, 14)
         };
     }
 
