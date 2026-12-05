@@ -242,6 +242,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         ...(deps.packageTrackingService ? { trackingService: deps.packageTrackingService } : {}),
         ...(deps.pcRepo ? { pcRepo: deps.pcRepo } : {}),
         ...(deps.xccRepo ? { xccRepo: deps.xccRepo } : {}),
+        ...(deps.reminderRepo ? { reminderRepo: deps.reminderRepo } : {}),
         control
       })
   });

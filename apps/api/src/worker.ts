@@ -217,7 +217,7 @@ async function main(): Promise<void> {
     { connection: workerConnection, concurrency: 1 }
   );
 
-  const assistant = new Assistant({ config, mailRepo, packageRepo, trackingService: packageTrackingService, pcRepo, xccRepo });
+  const assistant = new Assistant({ config, mailRepo, packageRepo, trackingService: packageTrackingService, pcRepo, xccRepo, reminderRepo });
 
   const maintenanceWorker = new Worker<Record<string, never>>(
     QUEUE_MAINTENANCE,

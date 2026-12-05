@@ -14,7 +14,8 @@ const ChatBodySchema = Type.Object({
       content: Type.String({ minLength: 1, maxLength: 8000 })
     }),
     { minItems: 1, maxItems: 30 }
-  )
+  ),
+  timeZone: Type.Optional(Type.String({ maxLength: 64 }))
 });
 
 export function registerAssistantRoutes(
@@ -35,12 +36,12 @@ export function registerAssistantRoutes(
       if (!deps.assistant.configured) {
         throw new AppHttpError(503, "AI_NOT_CONFIGURED", "The assistant needs OPENROUTER_API_KEY in the server .env.");
       }
-      const { messages } = request.body as { messages: ChatTurn[] };
+      const { messages, timeZone } = request.body as { messages: ChatTurn[]; timeZone?: string };
       if (messages[messages.length - 1]?.role !== "user") {
         throw new AppHttpError(400, "AI_BAD_TURN", "The last message must be from you.");
       }
       try {
-        return await deps.assistant.run(request.auth!.userId, messages);
+        return await deps.assistant.run(request.auth!.userId, messages, timeZone ? { timeZone } : {});
       } catch (err) {
         request.log.warn({ err }, "assistant failed");
         throw new AppHttpError(502, "AI_UPSTREAM", err instanceof Error ? err.message : "The model did not answer.");
