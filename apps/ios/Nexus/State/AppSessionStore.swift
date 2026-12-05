@@ -14,6 +14,9 @@ final class AppSessionStore: ObservableObject {
     }
     @Published var serverURL: String
     @Published var currentUser: UserProfile?
+    /// Set in the desktop app's Profile settings; nil means show initials.
+    @Published var avatarImageData: Data?
+    private var avatarVersion: String?
 
     @Published var publicStatus: PublicStatusResponse?
     @Published var isLoadingOverview = false
@@ -166,6 +169,8 @@ final class AppSessionStore: ObservableObject {
         isAuthenticated = false
         isBiometricLocked = false
         currentUser = nil
+        avatarImageData = nil
+        avatarVersion = nil
         threads = []
         packages = []
         pcHosts = []
@@ -231,7 +236,24 @@ final class AppSessionStore: ObservableObject {
             publicStatus = try await api.fetchPublicStatus()
         } catch {
             overviewError = error.localizedDescription
+        }        await syncProfile()
+    }
+
+    /// Picks up a name or picture changed on another device; the picture is fetched only when its version moves.
+    func syncProfile() async {
+        guard let profile = try? await api.fetchProfile() else { return }
+        if let user = currentUser, user.displayName != profile.displayName {
+            currentUser = UserProfile(id: user.id, username: user.username, displayName: profile.displayName, totpEnabled: user.totpEnabled, createdAt: user.createdAt)
         }
+        guard profile.avatarUpdatedAt != avatarVersion else { return }
+        if profile.avatarUpdatedAt == nil {
+            avatarImageData = nil
+        } else if let picture = try? await api.fetchAvatar() {
+            avatarImageData = Data(base64Encoded: picture.data)
+        } else {
+            return
+        }
+        avatarVersion = profile.avatarUpdatedAt
     }
 
     func refreshInbox(

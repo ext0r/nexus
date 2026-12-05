@@ -70,6 +70,9 @@ struct OverviewView: View {
             .background(NexusColors.stage.ignoresSafeArea())
             .navigationTitle(welcomeTitle)
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { ProfileAvatar() }
+            }
             .refreshable {
                 await session.refreshAll()
                 await loadHomeExtras()
@@ -818,5 +821,27 @@ private struct MailPerDayCard: View {
         .frame(height: 150)
         .accessibilityElement()
         .accessibilityLabel(days.map { "\($0.day.formatted(.dateTime.weekday(.wide))): \($0.unread) unread, \($0.read) read" }.joined(separator: "; "))
+    }
+}
+
+/// The owner's picture from Profile settings, or their initial.
+struct ProfileAvatar: View {
+    @EnvironmentObject private var session: AppSessionStore
+
+    var body: some View {
+        Group {
+            if let data = session.avatarImageData, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Text(String(session.currentUser?.displayName.first ?? "N").uppercased())
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(NexusColors.violet)
+            }
+        }
+        .frame(width: 32, height: 32)
+        .clipShape(Circle())
+        .accessibilityLabel("Signed in as \(session.currentUser?.displayName ?? "owner")")
     }
 }

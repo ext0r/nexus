@@ -309,6 +309,14 @@ actor NexusAPIClient {
         ) as OkResp
     }
 
+    func fetchProfile() async throws -> ProfileInfo {
+        try await request(path: "/api/v1/profile", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    func fetchAvatar() async throws -> AvatarPicture {
+        try await request(path: "/api/v1/profile/avatar", method: "GET", body: nil as String?, authenticated: true)
+    }
+
     func listPackages() async throws -> [PackageSummary] {
         let res: PackagesListResponse = try await request(path: "/api/v1/packages", method: "GET", body: nil as String?, authenticated: true)
         return res.packages

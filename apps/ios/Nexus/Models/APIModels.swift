@@ -17,6 +17,18 @@ struct UserProfile: Codable, Identifiable, Sendable {
     let createdAt: String
 }
 
+struct ProfileInfo: Codable, Sendable {
+    let username: String
+    let displayName: String
+    let avatarUpdatedAt: String?
+}
+
+struct AvatarPicture: Codable, Sendable {
+    let mime: String
+    let data: String
+    let updatedAt: String
+}
+
 struct AuthTokensResponse: Codable, Sendable {
     let accessToken: String
     let refreshToken: String
