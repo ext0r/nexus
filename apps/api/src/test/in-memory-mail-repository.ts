@@ -181,6 +181,7 @@ export class InMemoryMailRepository implements MailRepository {
 
     if (!message) {
       isNew = true;
+      thread.snoozedUntil = null;
       message = {
         id: randomUUID(),
         accountId: input.accountId,

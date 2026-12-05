@@ -432,6 +432,8 @@ export class DrizzleMailRepository implements MailRepository {
         .returning();
       if (!insertedMsg) throw new Error("Failed to insert message.");
       messageId = insertedMsg.id;
+      // a new message ends a snooze, the way Gmail does: the reply should not stay hidden
+      await this.db.update(emailThreads).set({ snoozedUntil: null }).where(eq(emailThreads.id, threadId));
 
       if (input.attachments.length > 0) {
         await this.db.insert(emailAttachments).values(
