@@ -670,6 +670,8 @@ public partial class MainWindow : Window
 
     private async Task SendChatAsync(string text)
     {
+        var spoken = _askedByVoice; // taken and cleared up front, so a failed or skipped send never makes the next typed answer talk
+        _askedByVoice = false;
         var content = text.Trim();
         if (content.Length == 0 || _thinking || _api is null) return;
         _chat.Add(new ChatTurn("user", content));
@@ -681,7 +683,7 @@ public partial class MainWindow : Window
             var reply = await _api.ChatAsync(_chat.TakeLast(20).ToList());
             _chat.Add(new ChatTurn("assistant", reply.Reply));
             _bubbles.Add((false, reply.Reply, reply.Actions, false, reply.Pending ?? [], reply.Screenshots ?? []));
-            MaybeSpeak(reply.Reply);
+            if (spoken && _speakReplies) _ = SpeakAsync(reply.Reply);
             if (reply.Actions.Count > 0) _ = RefreshNowAsync();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)

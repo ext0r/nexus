@@ -27,6 +27,7 @@ public partial class MainWindow
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         var mic = ToolIcon(_listening ? "mic-off" : "mic", _listening ? "Stop listening" : "Ask by voice", () => _ = ToggleListeningAsync());
         if (_listening) mic.Background = Res("AccentSoft");
+        mic.IsEnabled = _listening || !_thinking; // one question at a time
         panel.Children.Add(mic);
         panel.Children.Add(ToolIcon(_speakReplies ? "volume-2" : "volume-x", _speakReplies ? "Spoken replies on" : "Spoken replies off", () =>
         {
@@ -45,6 +46,7 @@ public partial class MainWindow
     private async Task ToggleListeningAsync()
     {
         if (_listening) { _listen?.Cancel(); _offlineEngine?.RecognizeAsyncCancel(); return; }
+        if (_thinking) { CheckedLine.Text = "Nexus is still answering; ask again in a moment."; return; }
         StopSpeaking();
         _listening = true;
         CheckedLine.Text = "Listening... ask your question.";
@@ -138,14 +140,6 @@ public partial class MainWindow
         engine.EndSilenceTimeout = TimeSpan.FromSeconds(1.2);
         engine.BabbleTimeout = TimeSpan.FromSeconds(4);
         return engine;
-    }
-
-    /// <summary>Called with each answer; reads it only when the question was spoken and spoken replies are on.</summary>
-    private void MaybeSpeak(string reply)
-    {
-        var spoken = _askedByVoice;
-        _askedByVoice = false;
-        if (spoken && _speakReplies) _ = SpeakAsync(reply);
     }
 
     internal static string SpeakableText(string text)
