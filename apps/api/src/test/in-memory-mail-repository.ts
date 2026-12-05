@@ -240,6 +240,7 @@ export class InMemoryMailRepository implements MailRepository {
     category?: EmailCategory;
     unreadOnly?: boolean;
     starredOnly?: boolean;
+    needsReply?: boolean;
     archived?: boolean;
     q?: string;
     limit: number;
@@ -258,6 +259,12 @@ export class InMemoryMailRepository implements MailRepository {
         if (input.category && t.category !== input.category) return false;
         if (input.unreadOnly && t.unreadCount === 0) return false;
         if (input.starredOnly && !t.isStarred) return false;
+        if (input.needsReply) {
+          if (t.category !== "primary") return false;
+          const mine = this.accounts.filter((a) => a.userId === input.userId).map((a) => a.emailAddress.toLowerCase());
+          const last = this.messages.filter((m) => m.threadId === t.id).sort((a, b) => +b.receivedAt - +a.receivedAt)[0];
+          if (last && mine.some((addr) => last.fromAddr.toLowerCase().includes(addr))) return false;
+        }
         if (qLower) {
           const msgs = this.messages.filter((m) => m.threadId === t.id);
           const hit =

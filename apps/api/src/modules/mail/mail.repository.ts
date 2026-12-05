@@ -145,6 +145,7 @@ export interface MailRepository {
     category?: EmailCategory;
     unreadOnly?: boolean;
     starredOnly?: boolean;
+    needsReply?: boolean;
     archived?: boolean;
     q?: string;
     limit: number;
@@ -488,6 +489,7 @@ export class DrizzleMailRepository implements MailRepository {
     category?: EmailCategory;
     unreadOnly?: boolean;
     starredOnly?: boolean;
+    needsReply?: boolean;
     archived?: boolean;
     q?: string;
     limit: number;
@@ -513,6 +515,14 @@ export class DrizzleMailRepository implements MailRepository {
     }
     if (input.starredOnly) {
       conditions.push(eq(emailThreads.isStarred, true));
+    }
+    if (input.needsReply) {
+      // a person wrote last: primary mail whose newest message is not from one of my own addresses
+      const mine = accounts.map((a) => `%${a.emailAddress.toLowerCase()}%`);
+      conditions.push(eq(emailThreads.category, "primary"));
+      conditions.push(
+        sql`NOT (lower((SELECT m.from_addr FROM ${emailMessages} m WHERE m.thread_id = ${emailThreads.id} ORDER BY m.received_at DESC LIMIT 1)) LIKE ANY (ARRAY[${sql.join(mine.map((m) => sql`${m}`), sql`, `)}]::text[]))`
+      );
     }
     if (input.q && input.q.trim().length > 0) {
       const pattern = `%${input.q.trim()}%`;

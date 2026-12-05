@@ -72,6 +72,7 @@ const ListThreadsQuerySchema = Type.Object({
   category: Type.Optional(CategorySchema),
   unreadOnly: Type.Optional(Type.Boolean()),
   starredOnly: Type.Optional(Type.Boolean()),
+  needsReply: Type.Optional(Type.Boolean()),
   archived: Type.Optional(Type.Boolean()),
   q: Type.Optional(Type.String({ maxLength: 200 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 }))
@@ -384,6 +385,7 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
         category?: EmailCategory;
         unreadOnly?: boolean;
         starredOnly?: boolean;
+        needsReply?: boolean;
         archived?: boolean;
         q?: string;
         limit?: number;
@@ -396,6 +398,7 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
         ...(query.category ? { category: query.category } : {}),
         ...(query.unreadOnly !== undefined ? { unreadOnly: query.unreadOnly } : {}),
         ...(query.starredOnly !== undefined ? { starredOnly: query.starredOnly } : {}),
+        ...(query.needsReply ? { needsReply: true } : {}),
         ...(query.archived !== undefined ? { archived: query.archived } : {}),
         ...(query.q ? { q: query.q } : {})
       });
