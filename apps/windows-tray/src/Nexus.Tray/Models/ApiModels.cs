@@ -122,7 +122,16 @@ public sealed record PcHostSummary(
     string GpuModel,
     string Status,
     string? LastHeartbeatAt,
-    PcMetricPoint? LatestMetric);
+    PcMetricPoint? LatestMetric,
+    string AlertLevel = "ok",
+    IReadOnlyList<string>? AlertReasons = null,
+    PcAlertThresholds? AlertThresholds = null);
+
+public sealed record PcAlertThresholds(
+    double CpuPctWarn, double CpuPctCrit, double RamPctWarn, double RamPctCrit, double DiskPctWarn, double DiskPctCrit,
+    double CpuTempWarn, double CpuTempCrit, double GpuTempWarn, double GpuTempCrit);
+
+public sealed record XccAlertThresholds(double CpuPctWarn, double CpuPctCrit, double RamPctWarn, double RamPctCrit, double DiskPctWarn, double DiskPctCrit);
 
 public sealed record PcStatusList(IReadOnlyList<PcHostSummary> Hosts);
 
@@ -155,7 +164,8 @@ public sealed record XccNodeSummary(
     string Status,
     string? LastHeartbeatAt,
     XccMetricPoint? LatestMetric,
-    IReadOnlyList<XccServiceStatus> Services);
+    IReadOnlyList<XccServiceStatus> Services,
+    XccAlertThresholds? AlertThresholds = null);
 
 public sealed record XccNodeList(IReadOnlyList<XccNodeSummary> Nodes);
 

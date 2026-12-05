@@ -226,6 +226,8 @@ public partial class MainWindow
         }
         abody.Children.Add(swatches);
         Rows.Children.Add((UIElement)accent.Parent);
+
+        AddAlertSettings();
     }
 
     private static void AutomationProperties_SetName(DependencyObject d, string name) => System.Windows.Automation.AutomationProperties.SetName(d, name);

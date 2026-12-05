@@ -177,6 +177,12 @@ public sealed class NexusApiClient : IDisposable
     public Task<SenderAvatars> GetSenderAvatarsAsync(IEnumerable<string> emails, CancellationToken ct = default) =>
         SendAsync<SenderAvatars>(HttpMethod.Get, "api/v1/mail/sender-avatars?emails=" + Uri.EscapeDataString(string.Join(",", emails)), null, authorized: true, ct);
 
+    public Task<JsonElement> SetPcThresholdsAsync(string hostId, PcAlertThresholds t, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Patch, $"api/v1/pc/hosts/{Uri.EscapeDataString(hostId)}/thresholds", t, authorized: true, ct);
+
+    public Task<JsonElement> SetServerThresholdsAsync(string nodeId, XccAlertThresholds t, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Patch, $"api/v1/xcc/nodes/{Uri.EscapeDataString(nodeId)}/thresholds", t, authorized: true, ct);
+
     public Task<ProfileInfo> GetProfileAsync(CancellationToken ct = default) =>
         SendAsync<ProfileInfo>(HttpMethod.Get, "api/v1/profile", null, authorized: true, ct);
 

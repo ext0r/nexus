@@ -21,7 +21,7 @@ public static class Motion
     {
         void Fade(object sender, byte alpha)
         {
-            if (sender is not System.Windows.Controls.Border b || b.Style != card) return;
+            if (sender is not System.Windows.Controls.Border b || b.Style != card || b.Tag is "alert") return; // an alert edge keeps its colour
             if (b.BorderBrush is not SolidColorBrush { IsFrozen: false } brush) b.BorderBrush = brush = new SolidColorBrush(Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF));
             brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF), TimeSpan.FromMilliseconds(150)));
         }

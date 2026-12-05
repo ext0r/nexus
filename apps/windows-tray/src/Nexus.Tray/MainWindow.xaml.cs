@@ -472,6 +472,13 @@ public partial class MainWindow : Window
             meters.Children.Add(Meter("GPU", m.GpuPct ?? 0, m.GpuPct is null ? "No reading" : $"{m.GpuPct:0}%" + (m.GpuTempC is { } gt ? $"  ·  {gt:0}°C" : ""), host.GpuModel));
             meters.Children.Add(Meter("Disk", m.DiskUsedPct, $"{m.DiskUsedPct:0}% used", $"Up {Kbps(m.NetUpKbps)}, down {Kbps(m.NetDownKbps)}"));
             Rows.Children.Add(meters);
+            if (host.AlertLevel is "warn" or "crit" && host.AlertReasons is { Count: > 0 } why)
+            {
+                var alert = Card();
+                Outline((Border)alert.Parent, PcAlert(host));
+                alert.Children.Add(EmptyRow((host.AlertLevel == "crit" ? "Critical: " : "Warning: ") + string.Join("; ", why)));
+                Rows.Children.Insert(Rows.Children.IndexOf(meters), (UIElement)alert.Parent);
+            }
         }
 
         if (_live is { Processes.Count: > 0 })
@@ -563,6 +570,7 @@ public partial class MainWindow : Window
         foreach (var s in _servers)
         {
             var card = Card();
+            Outline((Border)card.Parent, ServerAlert(s));
             card.Children.Add(Row(ServerTone(s.Status), s.Name, $"{s.Hostname}, {Cap(s.Status)}{LastSeen(s.LastHeartbeatAt)}", null, bold: true));
             if (s.LatestMetric is { } m)
             {

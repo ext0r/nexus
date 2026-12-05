@@ -296,7 +296,10 @@ public partial class MainWindow
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         if (showHost) right.Children.Add(status);
         right.Children.Add(ExpandButton("Open This PC", () => NavPc.IsChecked = true));
-        return HomeCard("This PC", body, right, height: 330);
+        var pcCard = HomeCard("This PC", body, right, height: 330);
+        Outline(pcCard, PcAlert(host));
+        if (host.AlertReasons is { Count: > 0 } why) pcCard.ToolTip = string.Join("\n", why);
+        return pcCard;
     }
 
     /// <summary>Threads by the day of their last message over five days: unread solid, read hatched.</summary>
@@ -544,6 +547,7 @@ public partial class MainWindow
             list, footer, badgeGlyph: "cloud");
         card.Cursor = System.Windows.Input.Cursors.Hand;
         card.MouseLeftButtonUp += (_, _) => NavServers.IsChecked = true;
+        Outline(card, ServerAlert(s));
         return card;
     }
 
