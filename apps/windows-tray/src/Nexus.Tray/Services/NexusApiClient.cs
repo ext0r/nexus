@@ -95,8 +95,21 @@ public sealed class NexusApiClient : IDisposable
     public Task<PackageDetail> GetPackageAsync(string id, CancellationToken ct = default) =>
         SendAsync<PackageDetail>(HttpMethod.Get, "api/v1/packages/" + Uri.EscapeDataString(id), null, authorized: true, ct);
 
-    public Task<ThreadList> GetThreadsAsync(CancellationToken ct = default) =>
-        SendAsync<ThreadList>(HttpMethod.Get, "api/v1/mail/threads?archived=false&limit=50", null, authorized: true, ct);
+    /// <summary>Inbox threads; with a search term, every account's mail including archived.</summary>
+    public Task<ThreadList> GetThreadsAsync(string? search = null, CancellationToken ct = default) =>
+        SendAsync<ThreadList>(HttpMethod.Get, string.IsNullOrWhiteSpace(search)
+            ? "api/v1/mail/threads?archived=false&limit=50"
+            : "api/v1/mail/threads?limit=50&q=" + Uri.EscapeDataString(search.Trim()), null, authorized: true, ct);
+
+    public Task<EmailThreadDetail> GetThreadAsync(string id, CancellationToken ct = default) =>
+        SendAsync<EmailThreadDetail>(HttpMethod.Get, "api/v1/mail/threads/" + Uri.EscapeDataString(id), null, authorized: true, ct);
+
+    /// <summary>Read, star or archive; the server mirrors the change to Gmail or Outlook.</summary>
+    public Task<JsonElement> UpdateThreadAsync(string id, object patch, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Patch, "api/v1/mail/threads/" + Uri.EscapeDataString(id), patch, authorized: true, ct);
+
+    public Task<byte[]> DownloadAttachmentAsync(string id, CancellationToken ct = default) =>
+        GetBytesAsync($"api/v1/mail/attachments/{Uri.EscapeDataString(id)}/download", "The attachment could not be downloaded.", ct);
 
     public Task<PcStatusList> GetPcStatusAsync(CancellationToken ct = default) =>
         SendAsync<PcStatusList>(HttpMethod.Get, "api/v1/pc/status", null, authorized: true, ct);
@@ -154,18 +167,21 @@ public sealed class NexusApiClient : IDisposable
     public Task<ControlCommandInfo> DecideControlAsync(string id, bool confirm, CancellationToken ct = default) =>
         SendAsync<ControlCommandInfo>(HttpMethod.Post, $"api/v1/control/commands/{Uri.EscapeDataString(id)}/{(confirm ? "confirm" : "cancel")}", null, authorized: true, ct);
 
-    public async Task<byte[]> GetControlImageAsync(string id, CancellationToken ct = default)
+    public Task<byte[]> GetControlImageAsync(string id, CancellationToken ct = default) =>
+        GetBytesAsync($"api/v1/control/commands/{Uri.EscapeDataString(id)}/image", "The screenshot is no longer available.", ct);
+
+    private async Task<byte[]> GetBytesAsync(string path, string missing, CancellationToken ct)
     {
         if (_accessToken is null) await RefreshAsync(ct);
         for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"api/v1/control/commands/{Uri.EscapeDataString(id)}/image");
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             using var response = await _http.SendAsync(request, timeout.Token);
             if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) { await RefreshAsync(ct); continue; }
-            if (!response.IsSuccessStatusCode) throw new NexusApiException((int)response.StatusCode, "NO_IMAGE", "The screenshot is no longer available.");
+            if (!response.IsSuccessStatusCode) throw new NexusApiException((int)response.StatusCode, "DOWNLOAD_FAILED", missing);
             return await response.Content.ReadAsByteArrayAsync(ct);
         }
     }

@@ -21,6 +21,14 @@ public class TrackingTests
     }
 
     [Fact]
+    public void Thread_detail_reads_the_server_shape()
+    {
+        const string body = """{"thread":{"id":"t1","accountId":"a1","subject":"Hi","snippet":"s","participants":["a@x.com"],"lastMessageAt":"2026-12-04T17:00:00.000Z","unreadCount":1,"isStarred":false,"isArchived":false,"category":"primary","messageCount":1},"messages":[{"id":"m1","accountId":"a1","threadId":"t1","fromAddr":"a@x.com","toAddrs":["me@x.com"],"ccAddrs":[],"subject":"Hi","bodyText":"hello","bodyHtmlSanitized":null,"receivedAt":"2026-12-04T17:00:00.000Z","isRead":false,"isStarred":false,"hasAttachments":true,"attachments":[{"id":"f1","filename":"a.pdf","mimeType":"application/pdf","sizeBytes":2048}]}]}""";
+        var d = System.Text.Json.JsonSerializer.Deserialize<EmailThreadDetail>(body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        Assert.Equal(2048, d.Messages[0].Attachments[0].SizeBytes);
+    }
+
+    [Fact]
     public void Green_only_for_delivered()
     {
         Assert.Equal(Tone.Ok, Tracking.PackageState("delivered").Tone);

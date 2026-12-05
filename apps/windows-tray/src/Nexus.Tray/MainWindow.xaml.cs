@@ -374,17 +374,152 @@ public partial class MainWindow : Window
             Rows.Children.Add((UIElement)accounts.Parent);
         }
 
+        var search = new TextBox { Text = _mailSearch ?? "", Width = 360, ToolTip = "Search every account, archived mail included", Margin = new Thickness(0, 0, 8, 0) };
+        search.KeyDown += async (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) await SearchMailAsync(search.Text); };
+        var searchBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+        searchBar.Children.Add(search);
+        searchBar.Children.Add(Glass("Search all accounts", async _ => await SearchMailAsync(search.Text)));
+        if (_mailSearch is not null) searchBar.Children.Add(Glass("Back to inbox", async _ => await SearchMailAsync("")));
+        Rows.Children.Add(searchBar);
+
+        var list = _mailSearch is null ? _threads : _searchResults;
         var threads = Card();
-        if (_threads.Count == 0)
-            threads.Children.Add(EmptyRow(_accounts.Count == 0
-                ? "No mail yet. Connect Gmail or Outlook above; you can add as many accounts as you like."
+        if (list.Count == 0)
+            threads.Children.Add(EmptyRow(_mailSearch is not null ? $"Nothing matches \"{_mailSearch}\"."
+                : _accounts.Count == 0 ? "No mail yet. Connect Gmail or Outlook above; you can add as many accounts as you like."
                 : "No threads yet. The first sync can take a minute."));
-        foreach (var t in _threads)
+        foreach (var t in list)
         {
             var from = t.Participants.Count > 0 ? t.Participants[0] : "";
-            threads.Children.Add(Row(t.UnreadCount > 0 ? Tone.Active : Tone.Off, t.Subject, from + "  ·  " + t.Snippet, null, bold: t.UnreadCount > 0));
+            var star = t.IsStarred ? "★ " : "";
+            threads.Children.Add(Row(t.UnreadCount > 0 ? Tone.Active : Tone.Off, star + t.Subject, from + "  ·  " + t.Snippet, null,
+                open: async () => await ToggleThreadAsync(t.Id), bold: t.UnreadCount > 0));
+            if (_openThread == t.Id) threads.Children.Add(ThreadReader(t));
         }
         Rows.Children.Add((UIElement)threads.Parent);
+    }
+
+    private string? _mailSearch;
+    private IReadOnlyList<EmailThreadSummary> _searchResults = [];
+    private string? _openThread;
+    private EmailThreadDetail? _threadDetail;
+
+    private async Task SearchMailAsync(string text)
+    {
+        _openThread = null;
+        if (string.IsNullOrWhiteSpace(text)) { _mailSearch = null; RenderView(); return; }
+        _mailSearch = text.Trim();
+        try { _searchResults = (await _api!.GetThreadsAsync(_mailSearch)).Threads; }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { _searchResults = []; CheckedLine.Text = "Search failed: " + ex.Message; }
+        RenderView();
+    }
+
+    private async Task ToggleThreadAsync(string id)
+    {
+        if (_openThread == id) { _openThread = null; RenderView(); return; }
+        _openThread = id;
+        _threadDetail = null;
+        RenderView();
+        try
+        {
+            _threadDetail = await _api!.GetThreadAsync(id);
+            if (_threadDetail.Thread.UnreadCount > 0)
+            {
+                await _api.UpdateThreadAsync(id, new { isRead = true });
+                _threads = _threads.Select(t => t.Id == id ? t with { UnreadCount = 0 } : t).ToList();
+                _searchResults = _searchResults.Select(t => t.Id == id ? t with { UnreadCount = 0 } : t).ToList();
+            }
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            CheckedLine.Text = "Could not open that email: " + ex.Message;
+        }
+        if (_openThread == id && NavInbox.IsChecked == true) RenderView();
+    }
+
+    /// <summary>The open thread: every message as plain text, attachments, and the actions that mirror to Gmail or Outlook.</summary>
+    private UIElement ThreadReader(EmailThreadSummary t)
+    {
+        var stack = new StackPanel { Margin = new Thickness(40, 4, 16, 16) };
+        var detail = _threadDetail?.Thread.Id == t.Id ? _threadDetail : null;
+        if (detail is null)
+        {
+            stack.Children.Add(new TextBlock { Text = "Opening...", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
+            return stack;
+        }
+
+        var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        actions.Children.Add(Glass(detail.Thread.IsStarred ? "Unstar" : "Star", async _ => await FlagThreadAsync(t.Id, new { isStarred = !detail.Thread.IsStarred })));
+        actions.Children.Add(Glass("Archive", async _ => await FlagThreadAsync(t.Id, new { isArchived = true }, close: true)));
+        actions.Children.Add(Glass("Mark unread", async _ => await FlagThreadAsync(t.Id, new { isRead = false }, close: true)));
+        stack.Children.Add(actions);
+
+        foreach (var m in detail.Messages)
+        {
+            var when = DateTime.TryParse(m.ReceivedAt, out var at) ? at.ToLocalTime().ToString("ddd d MMM, t", CultureInfo.CurrentCulture) : "";
+            stack.Children.Add(new TextBlock { Text = m.FromAddr, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            stack.Children.Add(new TextBlock { Text = when + (m.ToAddrs.Count > 0 ? "  ·  to " + string.Join(", ", m.ToAddrs) : ""), FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 2, 0, 8), TextWrapping = TextWrapping.Wrap });
+            stack.Children.Add(new TextBox
+            {
+                Text = m.BodyText.Trim(),
+                IsReadOnly = true,
+                TextWrapping = TextWrapping.Wrap,
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent,
+                Foreground = (Brush)FindResource("Text2"),
+                FontSize = 13,
+                MaxHeight = 480,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            });
+            var extras = new WrapPanel { Margin = new Thickness(0, 10, 0, 18) };
+            if (m.BodyHtmlSanitized is { Length: > 0 } html)
+                extras.Children.Add(Glass("View formatted", _ => { OpenHtml(m.Id, html); return Task.CompletedTask; }));
+            foreach (var a in m.Attachments)
+                extras.Children.Add(Glass($"{a.Filename} ({a.SizeBytes / 1024.0:0} KB)", async b => await SaveAttachmentAsync(b, a)));
+            stack.Children.Add(extras);
+        }
+        return stack;
+    }
+
+    private async Task FlagThreadAsync(string id, object patch, bool close = false)
+    {
+        try
+        {
+            await _api!.UpdateThreadAsync(id, patch);
+            if (close) _openThread = null;
+            else _threadDetail = await _api.GetThreadAsync(id);
+            if (_mailSearch is not null) _searchResults = (await _api.GetThreadsAsync(_mailSearch)).Threads;
+            await RefreshNowAsync();
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; }
+        RenderView();
+    }
+
+    // the server already sanitized it (no scripts); the browser shows it as the sender laid it out
+    private static void OpenHtml(string messageId, string html)
+    {
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"nexus-mail-{messageId}.html");
+        System.IO.File.WriteAllText(path, "<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">" + html);
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
+    private async Task SaveAttachmentAsync(Button button, EmailAttachment a)
+    {
+        try
+        {
+            button.IsEnabled = false;
+            var bytes = await _api!.DownloadAttachmentAsync(a.Id);
+            var folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\\Downloads";
+            var name = string.Concat(a.Filename.Split(System.IO.Path.GetInvalidFileNameChars()));
+            var path = System.IO.Path.Combine(folder, name.Length > 0 ? name : "attachment");
+            for (var i = 1; System.IO.File.Exists(path); i++) path = System.IO.Path.Combine(folder, $"{System.IO.Path.GetFileNameWithoutExtension(name)} ({i}){System.IO.Path.GetExtension(name)}");
+            await System.IO.File.WriteAllBytesAsync(path, bytes);
+            // shows the file in Explorer instead of running it: attachments are untrusted
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            CheckedLine.Text = "Saved to Downloads: " + System.IO.Path.GetFileName(path);
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.IO.IOException) { CheckedLine.Text = ex.Message; }
+        finally { button.IsEnabled = true; }
     }
 
     private async Task ConnectMailAsync(Button button, string provider)

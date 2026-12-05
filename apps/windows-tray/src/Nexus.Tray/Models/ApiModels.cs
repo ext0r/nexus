@@ -53,6 +53,20 @@ public sealed record EmailThreadSummary(
 
 public sealed record ThreadList(IReadOnlyList<EmailThreadSummary> Threads);
 
+public sealed record EmailAttachment(string Id, string Filename, string MimeType, long SizeBytes);
+
+public sealed record EmailMessage(
+    string Id,
+    string FromAddr,
+    IReadOnlyList<string> ToAddrs,
+    string Subject,
+    string BodyText,
+    string? BodyHtmlSanitized,
+    string ReceivedAt,
+    IReadOnlyList<EmailAttachment> Attachments);
+
+public sealed record EmailThreadDetail(EmailThreadSummary Thread, IReadOnlyList<EmailMessage> Messages);
+
 public sealed record EmailAccountSummary(
     string Id,
     string Provider,
