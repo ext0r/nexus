@@ -432,3 +432,37 @@ struct BriefingResponse: Codable, Sendable {
     let summary: String
     let createdAt: String
 }
+
+// MARK: - Tasks: reminders (push through ntfy at their time) and scheduled email
+
+struct ReminderItem: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let notes: String?
+    let dueAt: String
+    let status: String
+    let threadId: String?
+    let createdAt: String
+    let repeats: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, notes, dueAt, status, threadId, createdAt
+        case repeats = "repeat"
+    }
+}
+
+struct RemindersResponse: Decodable { let reminders: [ReminderItem] }
+struct ReminderEnvelope: Decodable { let reminder: ReminderItem }
+
+struct ScheduledSendItem: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let accountId: String
+    let replyToThreadId: String?
+    let to: [String]
+    let subject: String
+    let sendAt: String
+    let status: String
+    let error: String?
+}
+
+struct ScheduledSendsResponse: Decodable { let scheduled: [ScheduledSendItem] }

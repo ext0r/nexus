@@ -292,7 +292,8 @@ actor NexusAPIClient {
 
     /// Only the user's Send button calls this; the assistant has no send tool.
     /// Reply: pass replyToThreadId (the server picks the account). New mail: pass accountId.
-    func sendMail(accountId: String?, replyToThreadId: String?, to: [String], cc: [String], subject: String, body: String) async throws {
+    /// sendAt set: the server holds it and sends it then (nil fields are left out of the JSON).
+    func sendMail(accountId: String?, replyToThreadId: String?, to: [String], cc: [String], subject: String, body: String, sendAt: Date? = nil) async throws {
         struct Body: Encodable {
             let accountId: String?
             let replyToThreadId: String?
@@ -300,15 +301,72 @@ actor NexusAPIClient {
             let cc: [String]?
             let subject: String
             let body: String
+            let sendAt: String?
         }
         struct OkResp: Decodable { let ok: Bool }
         _ = try await request(
             path: "/api/v1/mail/send",
             method: "POST",
-            body: Body(accountId: accountId, replyToThreadId: replyToThreadId, to: to, cc: cc.isEmpty ? nil : cc, subject: subject, body: body),
+            body: Body(accountId: accountId, replyToThreadId: replyToThreadId, to: to, cc: cc.isEmpty ? nil : cc, subject: subject, body: body,
+                       sendAt: sendAt.map { ISO8601DateFormatter().string(from: $0) }),
             authenticated: true,
             timeout: 30
         ) as OkResp
+    }
+
+    // MARK: Tasks
+
+    func listReminders() async throws -> [ReminderItem] {
+        let res: RemindersResponse = try await request(path: "/api/v1/reminders", method: "GET", body: nil as String?, authenticated: true)
+        return res.reminders
+    }
+
+    func createReminder(title: String, dueAt: Date, repeats: String?) async throws -> ReminderItem {
+        struct Body: Encodable {
+            let title: String
+            let dueAt: String
+            let repeats: String?
+            let timeZone: String?
+            enum CodingKeys: String, CodingKey { case title, dueAt, timeZone, repeats = "repeat" }
+        }
+        let res: ReminderEnvelope = try await request(
+            path: "/api/v1/reminders", method: "POST",
+            body: Body(title: title, dueAt: ISO8601DateFormatter().string(from: dueAt), repeats: repeats, timeZone: repeats == nil ? nil : TimeZone.current.identifier),
+            authenticated: true)
+        return res.reminder
+    }
+
+    /// For a repeating reminder this moves it to its next time instead of closing it.
+    func completeReminder(id: String) async throws {
+        struct Body: Encodable { let done = true }
+        _ = try await request(path: "/api/v1/reminders/\(id)", method: "PATCH", body: Body(), authenticated: true) as ReminderEnvelope
+    }
+
+    func stopRepeating(id: String) async throws {
+        // repeat must be sent as an explicit null, which synthesized Encodable would leave out
+        struct Body: Encodable {
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: Key.self)
+                try c.encodeNil(forKey: .repeats)
+            }
+            enum Key: String, CodingKey { case repeats = "repeat" }
+        }
+        _ = try await request(path: "/api/v1/reminders/\(id)", method: "PATCH", body: Body(), authenticated: true) as ReminderEnvelope
+    }
+
+    func deleteReminder(id: String) async throws {
+        struct OkResp: Decodable { let ok: Bool }
+        _ = try await request(path: "/api/v1/reminders/\(id)", method: "DELETE", body: nil as String?, authenticated: true) as OkResp
+    }
+
+    func listScheduledSends() async throws -> [ScheduledSendItem] {
+        let res: ScheduledSendsResponse = try await request(path: "/api/v1/mail/scheduled", method: "GET", body: nil as String?, authenticated: true)
+        return res.scheduled
+    }
+
+    func cancelScheduledSend(id: String) async throws {
+        struct OkResp: Decodable { let ok: Bool }
+        _ = try await request(path: "/api/v1/mail/scheduled/\(id)", method: "DELETE", body: nil as String?, authenticated: true) as OkResp
     }
 
     func fetchProfile() async throws -> ProfileInfo {

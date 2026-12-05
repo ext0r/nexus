@@ -716,6 +716,8 @@ struct ComposeMailSheet: View {
     @State private var subject: String
     @State private var bodyText = ""
     @State private var isSending = false
+    @State private var sendLater = false
+    @State private var sendAt = TasksView.defaultDue()
     @State private var errorMsg: String?
 
     init(replyToThreadId: String? = nil, to: String = "", subject: String = "", onSent: @escaping () async -> Void) {
@@ -774,6 +776,15 @@ struct ComposeMailSheet: View {
                     TextEditor(text: $bodyText)
                         .frame(minHeight: 200)
                 }
+
+                Section {
+                    Toggle("Send later", isOn: $sendLater)
+                    if sendLater {
+                        DatePicker("Send at", selection: $sendAt, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+                    }
+                } footer: {
+                    if sendLater { Text("Nexus holds it and sends it then. Cancel it in Tasks on Home.") }
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Color(hex: 0x090909))
@@ -784,7 +795,7 @@ struct ComposeMailSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSending ? "Sending..." : "Send") {
+                    Button(isSending ? "Sending..." : sendLater ? "Schedule" : "Send") {
                         Task { await send() }
                     }
                     .disabled(isSending)
@@ -816,7 +827,8 @@ struct ComposeMailSheet: View {
                 to: toList,
                 cc: MailAddress.list(cc),
                 subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
-                body: bodyText
+                body: bodyText,
+                sendAt: sendLater ? sendAt : nil
             )
             await onSent()
             dismiss()

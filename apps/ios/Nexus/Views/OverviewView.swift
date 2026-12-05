@@ -27,6 +27,7 @@ struct OverviewView: View {
     @State private var isAskingSummary = false
 
     @State private var showingCompose = false
+    @State private var showingTasks = false
     @State private var didSend = false
     @State private var showingSent = false
 
@@ -71,8 +72,13 @@ struct OverviewView: View {
             .navigationTitle(welcomeTitle)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showingTasks = true } label: { Image(systemName: "checklist") }
+                        .accessibilityLabel("Tasks and reminders")
+                }
                 ToolbarItem(placement: .topBarTrailing) { ProfileAvatar() }
             }
+            .sheet(isPresented: $showingTasks) { TasksView() }
             .refreshable {
                 await session.refreshAll()
                 await loadHomeExtras()
