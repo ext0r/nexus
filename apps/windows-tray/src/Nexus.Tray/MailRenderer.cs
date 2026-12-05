@@ -73,14 +73,15 @@ public static class MailRenderer
             s.IsGeneralAutofillEnabled = false;
             s.AreBrowserAcceleratorKeysEnabled = false;
 
-            var first = true;
+            // only our own document loads inside; a link leaves for the browser, and only when clicked
+            // (a meta refresh or redirect in the mail must not open anything on its own)
             core.NavigationStarting += (_, e) =>
             {
-                if (first) { first = false; return; }
+                if (e.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return;
                 e.Cancel = true;
-                OpenExternal(e.Uri);
+                if (e.IsUserInitiated) OpenExternal(e.Uri);
             };
-            core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
+            core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
             core.NavigationCompleted += async (_, _) => await MeasureAsync();
             core.NavigateToString(Document(html));
         };

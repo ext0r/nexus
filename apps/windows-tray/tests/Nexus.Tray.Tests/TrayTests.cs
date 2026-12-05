@@ -16,6 +16,7 @@ public class MailHelperTests
         Assert.Equal("Your order shipped", MainWindow.SnippetText("Your order shipped"));
         Assert.Equal("(no preview)", MainWindow.SnippetText("td.device-width{width:25%;} td.content-width{width: 50%;min-width: 300px;} .Rea"));
         Assert.Equal("Hi there", MainWindow.SnippetText(".x{color:red} Hi there"));
+        Assert.Equal("Keep track data", MainWindow.SnippetText("Keep track data <!--[if !mso]><!-- x"));
     }
 
     [Fact]

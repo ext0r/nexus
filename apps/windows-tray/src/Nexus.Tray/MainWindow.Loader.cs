@@ -22,7 +22,9 @@ public partial class MainWindow
         var ease = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 5 };
         Motion.RiseIn(PillarLeft, 0, 140, 520);
         Motion.RiseIn(PillarRight, 110, -140, 520);
-        // the dash is longer than the line, so sliding its offset from 4 to 0 draws the stroke from top-left
+        // the dash is longer than the line, so sliding its offset from 4 to 0 draws the stroke from top-left;
+        // the base value starts hidden too, or the finished stroke would flash before the draw begins
+        RibbonStroke.StrokeDashOffset = 4;
         RibbonStroke.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,
             new DoubleAnimation(4, 0, TimeSpan.FromMilliseconds(620)) { BeginTime = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
         var dot = (ScaleTransform)RibbonDot.RenderTransform;

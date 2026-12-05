@@ -246,8 +246,8 @@ public partial class MainWindow : Window
         _control = new RemoteControlAgent(_api!, (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)));
         var launching = !_loaderDone;
         if (!launching) Motion.RiseIn(DashboardView, 0, 24, 700);
-        await RefreshNowAsync();
-        if (launching) await HideLoaderAsync(() => Motion.RiseIn(DashboardView, 0, 24, 700));
+        try { await RefreshNowAsync(); }
+        finally { if (launching) await HideLoaderAsync(() => Motion.RiseIn(DashboardView, 0, 24, 700)); } // never leave the app covered
     }
 
     /// <summary>Optional sections (no PC agent yet, no servers) must not take the whole refresh down.</summary>

@@ -205,6 +205,7 @@ public partial class MainWindow
         _folder = key;
         _search = null;
         _mailSearch?.Clear();
+        _animateList = true; // a new list, not the minute refresh of the same one
         await LoadFolderAsync();
     }
 
@@ -218,9 +219,9 @@ public partial class MainWindow
         {
             var list = (await _api.GetThreadsAsync(_search, folder)).Threads;
             if (version != _loadVersion) return; // a newer folder or search won
+            _animateList |= _wsThreads.Count == 0; // first arrival
             _wsThreads = list;
             _mailDirty = false;
-            _animateList = true;
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
@@ -236,6 +237,7 @@ public partial class MainWindow
         _search = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         EnsureWorkspace();
         if (_mailSearch is not null && _mailSearch.Text != (_search ?? "")) _mailSearch.Text = _search ?? "";
+        _animateList = true;
         await LoadFolderAsync();
     }
 
@@ -757,6 +759,7 @@ public partial class MainWindow
     /// <summary>Snippets synced before the server learned to drop style blocks still carry CSS rules; show the words only.</summary>
     internal static string SnippetText(string snippet)
     {
+        snippet = System.Text.RegularExpressions.Regex.Replace(snippet, @"<!--.*?(-->|$)", " "); // conditional comments from Outlook-style HTML
         var words = System.Text.RegularExpressions.Regex.Replace(snippet, @"[^{}]*\{[^{}]*(\}|$)", " ");
         // a selector cut off by the snippet length (".Rea") is CSS too
         if (words != snippet) words = System.Text.RegularExpressions.Regex.Replace(words, @"(^|\s)[.#@][\w.#:-]*", " ");
