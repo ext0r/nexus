@@ -7,6 +7,7 @@ import { categorizeEmail } from "./categorizer.js";
 import type { EmailAccountRecord, MailRepository } from "./mail.repository.js";
 import type { MailProviderAdapter, ProviderCredentials, SyncedMessage } from "./providers/types.js";
 import { buildPreviewSnippet, sanitizeEmailHtml } from "./sanitizer.js";
+import type { EmailTriage } from "./triage.js";
 
 const IMPORTANT_CATEGORIES = new Set<EmailCategory>(["delivery", "finance", "infrastructure"]);
 
@@ -30,6 +31,7 @@ export class MailSyncService {
       notificationDispatcher: NotificationDispatcher;
       realtimeHub: RealtimeHub;
       onNewMessages?: (items: NewlySyncedEmailContext[]) => Promise<void> | void;
+      triage?: EmailTriage | undefined;
     }
   ) {
     this.adapterMap = new Map(deps.adapters.map((a) => [a.provider, a]));
@@ -140,18 +142,19 @@ export class MailSyncService {
               category
             });
 
-            const shouldNotify =
-              account.notifyMode === "all" ||
-              (account.notifyMode === "important" && IMPORTANT_CATEGORIES.has(category));
+            // the AI decides urgency; without an answer, the category rule stands in
+            const verdict = account.notifyMode === "muted" ? null : await this.deps.triage?.(msg);
+            const isImportant = verdict ? verdict.urgent : IMPORTANT_CATEGORIES.has(category);
+            const shouldNotify = account.notifyMode === "all" || (account.notifyMode === "important" && isImportant);
 
             if (shouldNotify) {
-              const isImportant = IMPORTANT_CATEGORIES.has(category);
               await this.deps.notificationDispatcher.emit({
                 userId: account.userId,
                 category: isImportant ? "email_important" : "email_new",
+                // high, not critical: a wrong guess must not break through quiet hours
                 priority: isImportant ? "high" : "normal",
-                title: msg.fromAddr || account.displayName,
-                body: msg.subject,
+                title: (verdict?.urgent ? "Urgent: " : "") + (msg.fromAddr || account.displayName),
+                body: verdict?.urgent && verdict.reason ? `${msg.subject}\n${verdict.reason}` : msg.subject,
                 deepLink: `nexus://inbox/${stored.threadId}`,
                 sourceRef: { accountId: account.id, threadId: stored.threadId }
               });

@@ -8,6 +8,7 @@ import { GmailAdapter } from "./modules/mail/providers/gmail.adapter.js";
 import { ImapAdapter } from "./modules/mail/providers/imap.adapter.js";
 import { MsGraphAdapter } from "./modules/mail/providers/msgraph.adapter.js";
 import { MailSyncService } from "./modules/mail/sync.service.js";
+import { createEmailTriage } from "./modules/mail/triage.js";
 import { NotificationDispatcher } from "./modules/notifications/dispatcher.js";
 import { DrizzleNotificationRepository } from "./modules/notifications/notification.repository.js";
 import {
@@ -146,6 +147,7 @@ async function main(): Promise<void> {
     ],
     notificationDispatcher: dispatcher,
     realtimeHub,
+    triage: createEmailTriage(config),
     async onNewMessages(items) {
       for (const item of items) {
         await packageTrackingService.ingestFromSyncedEmail(item);
