@@ -192,7 +192,9 @@ public sealed class NexusApiClient : IDisposable
 
     public Task<DeadlineList> FindDeadlinesAsync(string threadId, CancellationToken ct = default) =>
         SendAsync<DeadlineList>(HttpMethod.Post, $"api/v1/mail/threads/{Uri.EscapeDataString(threadId)}/deadlines",
-            new { timeZone = TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var iana) ? iana : "UTC" }, authorized: true, ct);
+            new { timeZone = IanaZone() }, authorized: true, ct);
+
+    private static string IanaZone() => TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var iana) ? iana : "UTC";
 
     public Task<ReminderList> GetRemindersAsync(CancellationToken ct = default) =>
         SendAsync<ReminderList>(HttpMethod.Get, "api/v1/reminders", null, authorized: true, ct);
@@ -233,7 +235,7 @@ public sealed class NexusApiClient : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", new { messages = turns }, authorized: true, timeout.Token);
+        return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", new { messages = turns, timeZone = IanaZone() }, authorized: true, timeout.Token);
     }
 
     // ---------- remote control ----------

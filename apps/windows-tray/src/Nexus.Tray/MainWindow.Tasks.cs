@@ -144,8 +144,10 @@ public partial class MainWindow
         var wasPending = _reminders.Where(r => r.Status == "pending").Select(r => r.Id).ToHashSet();
         foreach (var r in fresh.Where(r => r.Status == "sent" && wasPending.Contains(r.Id)))
             Alert("Reminder", r.Title);
+        var changed = !fresh.Select(r => r.Id + r.Status + r.DueAt).SequenceEqual(_reminders.Select(r => r.Id + r.Status + r.DueAt));
         _reminders = fresh;
-        if (NavTasks.IsChecked == true) RenderView();
+        // Home shows today's reminders too; redraw it only when they changed, so a refresh doesn't replay its entrance
+        if (NavTasks.IsChecked == true || (changed && NavOverview.IsChecked == true)) RenderView();
     }
 
     private void RenderTasks()

@@ -345,8 +345,15 @@ public partial class MainWindow
             Padding = new Thickness(14, 0, 16, 0), Height = 44, Child = date
         });
 
+        // reminders get a column only on days they have something due, so the board stays two wide otherwise
+        var now = DateTimeOffset.Now;
+        var due = _reminders
+            .Select(r => (R: r, At: DateTimeOffset.TryParse(r.DueAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at.ToLocalTime() : now))
+            .Where(x => x.At.Date <= now.Date)
+            .OrderBy(x => x.At).ToList();
+
         var board = new Grid();
-        for (var i = 0; i < 2; i++) board.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < (due.Count > 0 ? 3 : 2); i++) board.ColumnDefinitions.Add(new ColumnDefinition());
         board.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         board.RowDefinitions.Add(new RowDefinition());
 
@@ -355,6 +362,12 @@ public partial class MainWindow
         var servers = _servers.Take(2).Select(ServerTask).ToList<UIElement>();
         servers.Add(SecurityTask());
         AddColumn(board, 1, "Servers", needLook == 0 ? "all healthy" : needLook == 1 ? "1 needs a look" : $"{needLook} need a look", needLook > 0 ? needLook : null, servers, pink: true);
+        if (due.Count > 0)
+        {
+            var overdue = due.Count(x => x.At < now);
+            AddColumn(board, 2, "Reminders", overdue > 0 ? $"{overdue} overdue" : "due today", due.Count,
+                due.Take(3).Select(x => ReminderTask(x.R, x.At, now)).ToList());
+        }
 
         var card = HomeCard("Today", board, tools);
         // the one featured container gets ambient light along its top edge
@@ -490,6 +503,24 @@ public partial class MainWindow
         "delivered" => 100,
         _ => 30
     };
+
+    private UIElement ReminderTask(ReminderItem r, DateTimeOffset at, DateTimeOffset now)
+    {
+        var when = at < now ? "Overdue, " + LocalWhen(at) : "Today, " + at.ToString("t", CultureInfo.CurrentCulture);
+        var done = Glass("Done", async b =>
+        {
+            b.IsEnabled = false;
+            try { await _api!.UpdateReminderAsync(r.Id, new { done = true }); await LoadRemindersAsync(); }
+            catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; b.IsEnabled = true; }
+        }, primary: false);
+        done.HorizontalAlignment = HorizontalAlignment.Left;
+        System.Windows.Automation.AutomationProperties.SetName(done, "Done: " + r.Title);
+        var card = TaskCard(r.Title, when, null, done, badgeGlyph: "bell");
+        card.Cursor = System.Windows.Input.Cursors.Hand;
+        card.ToolTip = "Open Tasks";
+        card.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource is DependencyObject d && FindParent<Button>(d) is null) NavTasks.IsChecked = true; };
+        return card;
+    }
 
     private UIElement PackageTask(PackageSummary p)
     {
