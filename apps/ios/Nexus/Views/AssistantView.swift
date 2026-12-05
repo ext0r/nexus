@@ -18,7 +18,12 @@ struct AssistantView: View {
 
     @State private var bubbles: [Bubble] = []
     @State private var turns: [ChatTurn] = []
-    @State private var draft = ""
+    @State private var draft: String
+
+    /// Text placed in the field, not sent: the owner reviews it first (Home's Remote control tile uses this).
+    init(initialDraft: String = "") {
+        _draft = State(initialValue: initialDraft)
+    }
     @State private var isThinking = false
     @State private var decided: [String: String] = [:]
     @State private var shots: [String: UIImage] = [:]

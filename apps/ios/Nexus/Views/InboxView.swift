@@ -1,9 +1,38 @@
 import SwiftUI
 
+/// The Inbox chips. Each maps to a real query on the threads API; For You also drops newsletters on the client.
+enum InboxFilter: String, CaseIterable, Identifiable {
+    case all, forYou, needsReply, starred, newsletters, archived
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .forYou: return "For You"
+        case .needsReply: return "Needs Reply"
+        case .starred: return "Starred"
+        case .newsletters: return "Newsletters"
+        case .archived: return "Archived"
+        }
+    }
+
+    var emptyMessage: String {
+        switch self {
+        case .all: return "No synced conversations match."
+        case .forYou: return "No unread mail outside newsletters."
+        case .needsReply: return "Nobody is waiting on a reply."
+        case .starred: return "No starred conversations."
+        case .newsletters: return "No newsletters."
+        case .archived: return "No archived conversations."
+        }
+    }
+}
+
 struct InboxView: View {
     @EnvironmentObject private var session: AppSessionStore
 
-    @State private var selectedCategory = "all"
+    @State private var filter: InboxFilter = .all
+    @State private var accountId: String?
     @State private var searchText = ""
     @State private var showingImapSheet = false
     @State private var oauthError: String?
@@ -13,145 +42,102 @@ struct InboxView: View {
     @State private var pendingDelete: EmailThreadSummary?
     @Environment(\.openURL) private var openURL
 
-    private let categories = [
-        ("all", "All"),
-        ("primary", "Primary"),
-        ("delivery", "Delivery"),
-        ("finance", "Finance"),
-        ("infrastructure", "Infra"),
-        ("newsletters", "Newsletters")
-    ]
-
     private func refresh() async {
-        await session.refreshInbox(category: selectedCategory, query: searchText)
+        await session.refreshInbox(
+            category: filter == .newsletters ? "newsletters" : nil,
+            query: searchText,
+            accountId: accountId,
+            unreadOnly: filter == .forYou,
+            starredOnly: filter == .starred,
+            needsReply: filter == .needsReply,
+            archived: filter == .archived
+        )
+    }
+
+    private var visibleThreads: [EmailThreadSummary] {
+        filter == .forYou ? session.threads.filter { $0.category != "newsletters" } : session.threads
+    }
+
+    private var sections: [(String, [EmailThreadSummary])] {
+        let threads = visibleThreads
+        let pinned = threads.filter(\.isStarred)
+        let rest = threads.filter { !$0.isStarred }
+        let today = rest.filter { NexusDateFormat.parse($0.lastMessageAt).map(Calendar.current.isDateInToday) ?? false }
+        let earlier = rest.filter { !(NexusDateFormat.parse($0.lastMessageAt).map(Calendar.current.isDateInToday) ?? false) }
+        return [("Pinned", pinned), ("Today", today), ("Earlier", earlier)].filter { !$0.1.isEmpty }
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(categories, id: \.0) { key, label in
-                            Button {
-                                selectedCategory = key
-                                Task { await session.refreshInbox(category: key, query: searchText) }
-                            } label: {
-                                Text(label)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(selectedCategory == key ? NexusColors.pillActiveFg : NexusColors.textSecondary)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 36)
-                                    .background(selectedCategory == key ? NexusColors.pillActiveBg : Color(hex: 0x0B0B0B))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .strokeBorder(selectedCategory == key ? NexusColors.pillActiveBg : Color(hex: 0x262626), lineWidth: 1)
-                                    )
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                            .frame(minHeight: 44)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                }
+            List {
+                chipsRow
 
                 if let err = session.inboxError {
-                    NexusErrorBanner(message: err) {
-                        Task { await session.refreshInbox(category: selectedCategory, query: searchText) }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    NexusErrorBanner(message: err) { Task { await refresh() } }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
 
-                List {
-                    if session.isLoadingInbox && session.threads.isEmpty {
-                        ProgressView("Syncing mailbox threads...")
-                            .listRowBackground(Color(hex: 0x090909))
-                    } else if session.threads.isEmpty {
-                        NexusEmptyCard(
-                            title: session.emailAccounts.isEmpty ? "No Mailboxes Connected" : "Inbox Empty",
-                            message: session.emailAccounts.isEmpty
-                                ? "Tap + to connect an IMAP mailbox, Gmail, or Microsoft Graph account."
-                                : "No synced threads match this filter.",
-                            systemImage: "tray"
-                        )
-                        .listRowBackground(Color(hex: 0x090909))
+                if session.isLoadingInbox && session.threads.isEmpty {
+                    ProgressView("Syncing mailbox threads...")
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                    } else {
-                        ForEach(session.threads) { thread in
-                            NavigationLink {
-                                ThreadDetailView(threadId: thread.id) { await refresh() }
-                            } label: {
-                                threadRow(thread)
+                } else if visibleThreads.isEmpty && session.inboxError == nil {
+                    NexusEmptyCard(
+                        title: session.emailAccounts.isEmpty ? "No Mailboxes Connected" : "Nothing Here",
+                        message: session.emailAccounts.isEmpty
+                            ? "Tap + to connect an IMAP mailbox, Gmail, or Microsoft Graph account."
+                            : filter.emptyMessage,
+                        systemImage: "tray"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(sections, id: \.0) { title, threads in
+                        Section {
+                            ForEach(threads) { thread in
+                                threadLink(thread)
                             }
-                            .listRowBackground(Color(hex: 0x0B0B0B))
-                            .swipeActions(edge: .trailing) {
-                                Button("Delete") { pendingDelete = thread }
-                                    .tint(NexusColors.criticalDot)
-                                Button("Archive") {
-                                    Task {
-                                        _ = try? await session.api.updateThreadFlags(threadId: thread.id, isArchived: true)
-                                        await session.refreshInbox(category: selectedCategory, query: searchText)
-                                    }
-                                }
-                                .tint(NexusColors.accent)
-                            }
-                            .swipeActions(edge: .leading) {
-                                Button(thread.unreadCount > 0 ? "Mark Read" : "Mark Unread") {
-                                    Task {
-                                        _ = try? await session.api.updateThreadFlags(
-                                            threadId: thread.id,
-                                            isRead: thread.unreadCount > 0
-                                        )
-                                        await session.refreshInbox(category: selectedCategory, query: searchText)
-                                    }
-                                }
-                                .tint(NexusColors.infoText)
-                                Button(thread.isStarred ? "Unstar" : "Star") {
-                                    Task {
-                                        _ = try? await session.api.updateThreadFlags(threadId: thread.id, isStarred: !thread.isStarred)
-                                        await refresh()
-                                    }
-                                }
-                                .tint(NexusColors.warningDot)
-                            }
+                        } header: {
+                            Text(title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NexusColors.secondary)
+                                .textCase(nil)
                         }
                     }
-                }
-                .confirmationDialog(
-                    "Delete this conversation?",
-                    isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                    titleVisibility: .visible,
-                    presenting: pendingDelete
-                ) { thread in
-                    Button("Move to Trash", role: .destructive) {
-                        Task {
-                            do {
-                                try await session.api.deleteThread(threadId: thread.id)
-                                await refresh()
-                            } catch {
-                                session.inboxError = error.localizedDescription
-                            }
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: { _ in
-                    Text("It moves to the Gmail or Outlook trash.")
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(Color(hex: 0x090909))
-                .searchable(text: $searchText, prompt: "Search emails")
-                .onSubmit(of: .search) {
-                    Task { await session.refreshInbox(category: selectedCategory, query: searchText) }
-                }
-                .refreshable {
-                    await session.refreshInbox(category: selectedCategory, query: searchText)
                 }
             }
-            .background(Color(hex: 0x090909))
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(NexusColors.stage.ignoresSafeArea())
+            .confirmationDialog(
+                "Delete this conversation?",
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingDelete
+            ) { thread in
+                Button("Move to Trash", role: .destructive) {
+                    Task {
+                        do {
+                            try await session.api.deleteThread(threadId: thread.id)
+                            await refresh()
+                        } catch {
+                            session.inboxError = error.localizedDescription
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("It moves to the Gmail or Outlook trash.")
+            }
+            .searchable(text: $searchText, prompt: "Search emails")
+            .onSubmit(of: .search) { Task { await refresh() } }
+            .refreshable { await refresh() }
             .navigationTitle("Inbox")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { accountMenu }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingCompose = true } label: {
                         Image(systemName: "square.and.pencil")
@@ -177,9 +163,7 @@ struct InboxView: View {
                 Text(oauthError ?? "")
             }
             .sheet(isPresented: $showingImapSheet) {
-                ConnectImapSheet {
-                    await session.refreshInbox(category: selectedCategory, query: searchText)
-                }
+                ConnectImapSheet { await refresh() }
             }
             // the alert waits for the sheet to close; presenting both at once drops the alert
             .sheet(isPresented: $showingCompose, onDismiss: {
@@ -193,6 +177,107 @@ struct InboxView: View {
         }
     }
 
+    private var accountMenu: some View {
+        Menu {
+            Picker("Account", selection: $accountId) {
+                Text("All accounts").tag(String?.none)
+                ForEach(session.emailAccounts) { account in
+                    Text(account.emailAddress).tag(Optional(account.id))
+                }
+            }
+        } label: {
+            Label(accountLabel, systemImage: "person.crop.circle")
+                .labelStyle(.titleAndIcon)
+                .font(.subheadline)
+                .lineLimit(1)
+                .frame(minHeight: 44)
+        }
+        .accessibilityLabel("Account filter: \(accountLabel)")
+        .onChange(of: accountId) { _, _ in Task { await refresh() } }
+    }
+
+    private var accountLabel: String {
+        guard let accountId, let account = session.emailAccounts.first(where: { $0.id == accountId }) else { return "All accounts" }
+        return account.displayName.isEmpty ? account.emailAddress : account.displayName
+    }
+
+    private var chipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(InboxFilter.allCases) { item in
+                    let active = filter == item
+                    Button {
+                        filter = item
+                        Task { await refresh() }
+                    } label: {
+                        Text(item.label)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(active ? NexusColors.stage : .white)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(active ? Color.white : NexusColors.card, in: Capsule())
+                            .overlay(Capsule().strokeBorder(active ? Color.white : NexusColors.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func threadLink(_ thread: EmailThreadSummary) -> some View {
+        NavigationLink {
+            ThreadDetailView(threadId: thread.id) { await refresh() }
+        } label: {
+            InboxRow(thread: thread)
+        }
+        .listRowBackground(NexusColors.stage)
+        .listRowSeparatorTint(NexusColors.hairline)
+        .swipeActions(edge: .trailing) {
+            Button("Delete", systemImage: "trash") { pendingDelete = thread }
+                .tint(NexusColors.criticalDot)
+            if thread.isArchived {
+                Button("Move to Inbox", systemImage: "tray.and.arrow.up") {
+                    Task {
+                        _ = try? await session.api.updateThreadFlags(threadId: thread.id, isArchived: false)
+                        await refresh()
+                    }
+                }
+                .tint(Color(hex: 0x5B47D6))
+            } else {
+                Button("Archive", systemImage: "archivebox") {
+                    Task {
+                        _ = try? await session.api.updateThreadFlags(threadId: thread.id, isArchived: true)
+                        await refresh()
+                    }
+                }
+                .tint(Color(hex: 0x5B47D6))
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button(thread.unreadCount > 0 ? "Mark Read" : "Mark Unread",
+                   systemImage: thread.unreadCount > 0 ? "envelope.open" : "envelope.badge") {
+                Task {
+                    _ = try? await session.api.updateThreadFlags(threadId: thread.id, isRead: thread.unreadCount > 0)
+                    await refresh()
+                }
+            }
+            .tint(Color(hex: 0x2563EB))
+            Button(thread.isStarred ? "Unstar" : "Star", systemImage: thread.isStarred ? "star.slash" : "star") {
+                Task {
+                    _ = try? await session.api.updateThreadFlags(threadId: thread.id, isStarred: !thread.isStarred)
+                    await refresh()
+                }
+            }
+            .tint(Color(hex: 0xB45309))
+        }
+    }
+
     /// Add as many Gmail and Outlook accounts as you like; each sign-in adds one.
     private func connect(_ provider: String) {
         Task {
@@ -200,53 +285,103 @@ struct InboxView: View {
             catch { oauthError = error.localizedDescription }
         }
     }
+}
 
-    private func avatarStyleFor(_ category: String) -> FlowFinAvatarStyle {
-        switch category {
-        case "finance": return .emerald
-        case "delivery": return .blue
-        case "infrastructure": return .teal
-        default: return .violet
-        }
+/// Initial avatar (no photos exist); the small dot marks unread.
+struct MailAvatar: View {
+    let name: String
+    var unread = false
+    var size: CGFloat = 40
+
+    var body: some View {
+        Text(initial)
+            .font(.headline)
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Color(hex: 0x2A2533), in: Circle())
+            .overlay(alignment: .topLeading) {
+                if unread {
+                    Circle()
+                        .fill(NexusColors.violet)
+                        .frame(width: 11, height: 11)
+                        .overlay(Circle().strokeBorder(NexusColors.stage, lineWidth: 2))
+                        .offset(x: -2, y: -2)
+                }
+            }
+            .accessibilityHidden(true)
     }
 
-    private func threadRow(_ thread: EmailThreadSummary) -> some View {
+    private var initial: String {
+        let letter = name.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<"))).first
+        return letter.map { String($0).uppercased() } ?? "?"
+    }
+}
+
+private struct InboxRow: View {
+    let thread: EmailThreadSummary
+
+    var body: some View {
+        let sender = MailAddress.displayName(thread.participants.first ?? "Unknown sender")
         HStack(alignment: .top, spacing: 12) {
-            FlowFinRowAvatar(
-                systemImage: thread.category == "delivery" ? "shippingbox" : "envelope",
-                style: avatarStyleFor(thread.category)
-            )
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(thread.participants.first ?? "Unknown sender")
-                        .font(.subheadline.weight(thread.unreadCount > 0 ? .semibold : .regular))
-                        .foregroundStyle(NexusColors.textPrimary)
+            MailAvatar(name: sender, unread: thread.unreadCount > 0)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(sender)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
-                    Spacer()
-                    Text(NexusDateFormat.shortTime(thread.lastMessageAt))
-                        .font(.caption2)
-                        .foregroundStyle(NexusColors.textMuted)
+                    Spacer(minLength: 8)
+                    Text(MailDate.short(thread.lastMessageAt))
+                        .font(.caption)
+                        .foregroundStyle(NexusColors.secondary)
                 }
-
-                Text(thread.subject)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(NexusColors.textPrimary)
+                Text(thread.subject.isEmpty ? "(No subject)" : thread.subject)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-
-                HStack {
-                    FlowFinCategoryChip(text: thread.category.capitalized)
-                    Spacer()
-                    if thread.unreadCount > 0 {
-                        FlowFinStatusBadge(label: "\(thread.unreadCount) New", isPrimary: true)
+                HStack(spacing: 6) {
+                    Text(thread.snippet)
+                        .font(.subheadline)
+                        .foregroundStyle(NexusColors.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if thread.isStarred {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(NexusColors.violet)
+                            .accessibilityLabel("Starred")
+                    }
+                    if thread.messageCount > 1 {
+                        Text("\(thread.messageCount)")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(NexusColors.hairline, in: Capsule())
+                            .accessibilityLabel("\(thread.messageCount) messages")
                     }
                 }
             }
         }
         .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(thread.unreadCount > 0 ? "Unread" : "")
     }
 }
 
+enum MailDate {
+    /// Time for today, "Dec 3" this year, a short date before that.
+    static func short(_ iso: String?) -> String {
+        guard let d = NexusDateFormat.parse(iso) else { return "" }
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+        if cal.isDate(d, equalTo: Date(), toGranularity: .year) { return d.formatted(.dateTime.month(.abbreviated).day()) }
+        return d.formatted(date: .numeric, time: .omitted)
+    }
+}
+
+/// The reader: system toolbar actions, the AI Conversation Summary card, then one card per message.
 struct ThreadDetailView: View {
     @EnvironmentObject private var session: AppSessionStore
     @Environment(\.dismiss) private var dismiss
@@ -264,39 +399,25 @@ struct ThreadDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 if let actionError {
                     NexusErrorBanner(message: actionError)
                 }
                 if let errorMsg {
-                    NexusErrorBanner(message: errorMsg)
+                    NexusErrorBanner(message: errorMsg) { Task { await load() } }
                 } else if let detail {
-                    Text(detail.thread.subject)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(NexusColors.textPrimary)
+                    Text(detail.thread.subject.isEmpty ? "(No subject)" : detail.thread.subject)
+                        .font(NexusFont.display(28, weight: .semibold, relativeTo: .title))
+                        .foregroundStyle(.white)
+                        .accessibilityAddTraits(.isHeader)
+
+                    ConversationSummaryCard(threadId: threadId)
 
                     ForEach(detail.messages) { msg in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(msg.fromAddr)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(NexusColors.textPrimary)
-                                Spacer()
-                                Text(NexusDateFormat.shortTime(msg.receivedAt))
-                                    .font(.caption2)
-                                    .foregroundStyle(NexusColors.textMuted)
-                            }
-                            Divider().overlay(NexusColors.border)
-                            EmailBodyView(message: msg)
-                        }
-                        .padding(14)
-                        .background(Color(hex: 0x0B0B0B))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Color(hex: 0x262626), lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        MessageCard(message: msg)
                     }
+
+                    footer
                 } else {
                     ProgressView("Loading thread...")
                         .frame(maxWidth: .infinity, minHeight: 160)
@@ -304,38 +425,27 @@ struct ThreadDetailView: View {
             }
             .padding(16)
         }
-        .background(Color(hex: 0x090909))
+        .background(NexusColors.stage.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if detail != nil {
+            if let thread = detail?.thread {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { flag(isArchived: !thread.isArchived) } label: {
+                        Image(systemName: thread.isArchived ? "tray.and.arrow.up" : "archivebox")
+                    }
+                    .accessibilityLabel(thread.isArchived ? "Move to Inbox" : "Archive")
+
+                    Button { flag(isStarred: !thread.isStarred) } label: {
+                        Image(systemName: thread.isStarred ? "star.fill" : "star")
+                    }
+                    .accessibilityLabel(thread.isStarred ? "Unstar" : "Star")
+
                     Button { showingReply = true } label: {
                         Image(systemName: "arrowshape.turn.up.left")
-                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel("Reply")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                if let thread = detail?.thread {
-                    Menu {
-                        Button { flag(isStarred: !thread.isStarred) } label: {
-                            Label(thread.isStarred ? "Unstar" : "Star", systemImage: thread.isStarred ? "star.slash" : "star")
-                        }
-                        Button { flag(isRead: false) } label: {
-                            Label("Mark Unread", systemImage: "envelope.badge")
-                        }
-                        Button { flag(isArchived: true) } label: {
-                            Label("Archive", systemImage: "archivebox")
-                        }
-                        Button(role: .destructive) { confirmingDelete = true } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Thread actions")
+
+                    moreMenu(label: Image(systemName: "ellipsis.circle"))
                 }
             }
         }
@@ -359,13 +469,51 @@ struct ThreadDetailView: View {
         .alert("Reply sent", isPresented: $showingSent) {
             Button("OK", role: .cancel) {}
         }
-        .task {
-            do {
-                detail = try await session.api.fetchThreadDetail(threadId: threadId)
-            } catch {
-                errorMsg = error.localizedDescription
-            }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            detail = try await session.api.fetchThreadDetail(threadId: threadId)
+            errorMsg = nil
+        } catch {
+            errorMsg = error.localizedDescription
         }
+    }
+
+    private func moreMenu<L: View>(label: L) -> some View {
+        Menu {
+            Button { flag(isRead: false) } label: {
+                Label("Mark Unread", systemImage: "envelope.badge")
+            }
+            Button(role: .destructive) { confirmingDelete = true } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        } label: {
+            label
+        }
+        .accessibilityLabel("More actions")
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Button { showingReply = true } label: {
+                Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .tint(.white)
+
+            moreMenu(label:
+                Label("More", systemImage: "ellipsis")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            )
+            .buttonStyle(.bordered)
+            .tint(.white)
+        }
+        .padding(.top, 4)
     }
 
     private func flag(isRead: Bool? = nil, isStarred: Bool? = nil, isArchived: Bool? = nil) {
@@ -400,6 +548,129 @@ struct ThreadDetailView: View {
     }
 }
 
+/// AI summary of the open conversation. Runs on open (owner's choice; the server caches it).
+/// Hidden when the server has no AI configured; static placeholder lines while loading.
+struct ConversationSummaryCard: View {
+    @EnvironmentObject private var session: AppSessionStore
+    let threadId: String
+
+    private enum Phase { case loading, loaded(String), failed, hidden }
+    @State private var phase: Phase = .loading
+
+    var body: some View {
+        Group {
+            if case .hidden = phase {
+                EmptyView()
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Conversation Summary", systemImage: "text.quote")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(NexusColors.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    content
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(NexusColors.card, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(
+                            LinearGradient(colors: [NexusColors.summaryBlue, NexusColors.pinkMark],
+                                           startPoint: .leading, endPoint: .trailing),
+                            lineWidth: 1.5)
+                )
+            }
+        }
+        .task(id: threadId) { await load() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch phase {
+        case .loading:
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach([1.0, 0.92, 0.6], id: \.self) { w in
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(NexusColors.hairline)
+                            .frame(width: geo.size.width * w, height: 12)
+                    }
+                    .frame(height: 12)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Summarizing the conversation")
+        case .loaded(let text):
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .textSelection(.enabled)
+        case .failed:
+            HStack {
+                Text("Summary unavailable")
+                    .font(.subheadline)
+                    .foregroundStyle(NexusColors.secondary)
+                Spacer()
+                Button("Retry") { Task { await load() } }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NexusColors.violet)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+        case .hidden:
+            EmptyView()
+        }
+    }
+
+    private func load() async {
+        phase = .loading
+        do {
+            phase = .loaded(try await session.api.threadSummary(threadId: threadId).summary)
+        } catch NexusAPIError.aiNotConfigured {
+            phase = .hidden
+        } catch is CancellationError {
+            return
+        } catch {
+            phase = .failed
+        }
+    }
+}
+
+private struct MessageCard: View {
+    let message: EmailMessageItem
+
+    var body: some View {
+        let sender = MailAddress.displayName(message.fromAddr)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                MailAvatar(name: sender, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sender)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("To: \(recipients)")
+                        .font(.caption)
+                        .foregroundStyle(NexusColors.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(MailDate.short(message.receivedAt))
+                    .font(.caption)
+                    .foregroundStyle(NexusColors.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            EmailBodyView(message: message)
+        }
+        .nexusCard(radius: 16, padding: 14)
+    }
+
+    private var recipients: String {
+        let names = message.toAddrs.map(MailAddress.displayName)
+        guard let first = names.first else { return "(no recipients)" }
+        return names.count > 1 ? "\(first) and \(names.count - 1) more" : first
+    }
+}
+
 enum MailAddress {
     /// "Ann <ann@x.com>" -> "ann@x.com"; the send endpoint only takes bare addresses.
     static func bare(_ raw: String) -> String {
@@ -413,6 +684,17 @@ enum MailAddress {
     /// Comma or semicolon separated field -> bare addresses, blanks dropped.
     static func list(_ raw: String) -> [String] {
         raw.split(whereSeparator: { $0 == "," || $0 == ";" }).map { bare(String($0)) }.filter { !$0.isEmpty }
+    }
+
+    /// "Ann Lee <ann@x.com>" -> "Ann Lee"; a bare address stays as it is.
+    static func displayName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let open = trimmed.lastIndex(of: "<") {
+            let name = trimmed[..<open].trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'")))
+            if !name.isEmpty { return name }
+            return bare(trimmed)
+        }
+        return trimmed.isEmpty ? "Unknown sender" : trimmed
     }
 
     static func replySubject(_ subject: String) -> String {

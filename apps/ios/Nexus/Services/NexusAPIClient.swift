@@ -6,6 +6,8 @@ enum NexusAPIError: LocalizedError {
     case serverError(status: Int, message: String)
     case decodingError(String)
     case missingSession
+    /// 503 AI_NOT_CONFIGURED: the server has no model key, so AI surfaces hide themselves.
+    case aiNotConfigured
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +21,8 @@ enum NexusAPIError: LocalizedError {
             return "Unexpected server response (\(msg))."
         case .missingSession:
             return "Not signed in."
+        case .aiNotConfigured:
+            return "AI is not configured on the server."
         }
     }
 }
@@ -222,12 +226,28 @@ actor NexusAPIClient {
         return res.account
     }
 
-    func listThreads(category: String? = nil, query: String? = nil) async throws -> [EmailThreadSummary] {
+    func listThreads(
+        category: String? = nil,
+        query: String? = nil,
+        accountId: String? = nil,
+        unreadOnly: Bool = false,
+        starredOnly: Bool = false,
+        needsReply: Bool = false,
+        archived: Bool = false,
+        limit: Int = 50
+    ) async throws -> [EmailThreadSummary] {
         var components = URLComponents(string: "\(baseURL)/api/v1/mail/threads")
-        var items: [URLQueryItem] = [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "archived", value: "false")]
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "archived", value: archived ? "true" : "false")
+        ]
         if let category, category != "all" {
             items.append(URLQueryItem(name: "category", value: category))
         }
+        if let accountId { items.append(URLQueryItem(name: "accountId", value: accountId)) }
+        if unreadOnly { items.append(URLQueryItem(name: "unreadOnly", value: "true")) }
+        if starredOnly { items.append(URLQueryItem(name: "starredOnly", value: "true")) }
+        if needsReply { items.append(URLQueryItem(name: "needsReply", value: "true")) }
         if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty {
             items.append(URLQueryItem(name: "q", value: query))
         }
@@ -239,6 +259,11 @@ actor NexusAPIClient {
 
     func fetchThreadDetail(threadId: String) async throws -> EmailThreadDetailResponse {
         return try await request(path: "/api/v1/mail/threads/\(threadId)", method: "GET", body: nil as String?, authenticated: true)
+    }
+
+    /// AI summary of one conversation (no tools on the server side); cached there per newest message.
+    func threadSummary(threadId: String) async throws -> BriefingResponse {
+        return try await request(path: "/api/v1/mail/threads/\(threadId)/summary", method: "POST", body: nil as String?, authenticated: true, timeout: 60)
     }
 
     func updateThreadFlags(threadId: String, isRead: Bool? = nil, isStarred: Bool? = nil, isArchived: Bool? = nil) async throws -> EmailThreadSummary {
@@ -440,6 +465,7 @@ actor NexusAPIClient {
 
         if http.statusCode < 200 || http.statusCode >= 300 {
             if let apiErr = try? decoder.decode(ApiErrorEnvelope.self, from: data) {
+                if apiErr.error.code == "AI_NOT_CONFIGURED" { throw NexusAPIError.aiNotConfigured }
                 throw NexusAPIError.serverError(status: http.statusCode, message: apiErr.error.message)
             }
             throw NexusAPIError.serverError(status: http.statusCode, message: "Server returned HTTP \(http.statusCode).")

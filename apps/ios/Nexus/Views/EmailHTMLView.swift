@@ -68,20 +68,41 @@ struct EmailHTMLView: UIViewRepresentable {
 }
 
 /// A message body: the HTML version when the sender sent one, otherwise the plain text.
+/// Long bodies collapse to about 220 pt with a See more button.
 struct EmailBodyView: View {
     let message: EmailMessageItem
     @State private var height: CGFloat = 160
+    @State private var expanded = false
+
+    private static let collapsedHeight: CGFloat = 220
 
     var body: some View {
         if let html = message.bodyHtmlSanitized, !html.isEmpty {
-            EmailHTMLView(html: html, height: $height)
-                .frame(height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+            let collapsible = height > Self.collapsedHeight + 40
+            VStack(alignment: .leading, spacing: 8) {
+                EmailHTMLView(html: html, height: $height)
+                    .frame(height: collapsible && !expanded ? Self.collapsedHeight : height, alignment: .top)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                if collapsible { toggle }
+            }
         } else {
-            Text(message.bodyText.isEmpty ? "(No content)" : message.bodyText)
-                .font(.footnote)
-                .foregroundStyle(NexusColors.textSecondary)
-                .textSelection(.enabled)
+            let text = message.bodyText.isEmpty ? "(No content)" : message.bodyText
+            let collapsible = text.count > 600 || text.filter(\.isNewline).count > 10
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .lineLimit(collapsible && !expanded ? 10 : nil)
+                    .textSelection(.enabled)
+                if collapsible { toggle }
+            }
         }
+    }
+
+    private var toggle: some View {
+        Button(expanded ? "See less" : "See more") { expanded.toggle() }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(NexusColors.violet)
+            .frame(minHeight: 44)
     }
 }

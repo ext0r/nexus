@@ -23,6 +23,9 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>LibreCaslonDisplay-Regular.ttf</string>
+		<string>Outfit-400.ttf</string>
+		<string>Outfit-500.ttf</string>
+		<string>Outfit-600.ttf</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

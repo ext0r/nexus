@@ -234,13 +234,23 @@ final class AppSessionStore: ObservableObject {
         }
     }
 
-    func refreshInbox(category: String? = nil, query: String? = nil) async {
+    func refreshInbox(
+        category: String? = nil,
+        query: String? = nil,
+        accountId: String? = nil,
+        unreadOnly: Bool = false,
+        starredOnly: Bool = false,
+        needsReply: Bool = false,
+        archived: Bool = false
+    ) async {
         isLoadingInbox = true
         inboxError = nil
         defer { isLoadingInbox = false }
         do {
             async let accts = api.listEmailAccounts()
-            async let list = api.listThreads(category: category, query: query)
+            async let list = api.listThreads(
+                category: category, query: query, accountId: accountId, unreadOnly: unreadOnly,
+                starredOnly: starredOnly, needsReply: needsReply, archived: archived)
             emailAccounts = try await accts
             threads = try await list
         } catch {

@@ -42,6 +42,39 @@ enum NexusColors {
 
     static let offlineDot = Color(hex: 0x6B7280)
     static let offlineText = Color(hex: 0x9CA3AF)
+
+    // Home and Inbox dashboard (owner's reference, 2026-12-04)
+    static let stage = Color(hex: 0x0E0E10)
+    static let card = Color(hex: 0x17171A)
+    static let hairline = Color(hex: 0x26262B)
+    static let secondary = Color(hex: 0xA1A1AA)
+    /// Chart marks and swatches; violet also passes as text on cards (5.9:1), magenta and pink do not.
+    static let violet = Color(hex: 0xA87BFA)
+    static let magenta = Color(hex: 0xD63E8A)
+    static let pinkMark = Color(hex: 0xE86BD8)
+    static let lilac = Color(hex: 0xC9B6F5)
+    static let chartGray = Color(hex: 0x3A3A42)
+    static let chartGrayLight = Color(hex: 0x5A5A64)
+    static let summaryBlue = Color(hex: 0x6E8BFF)
+}
+
+/// The dashboard card: #17171A, radius 20, hairline border.
+struct NexusCard: ViewModifier {
+    var radius: CGFloat = 20
+    var padding: CGFloat = 16
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(NexusColors.card, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(NexusColors.hairline, lineWidth: 1))
+    }
+}
+
+extension View {
+    func nexusCard(radius: CGFloat = 20, padding: CGFloat = 16) -> some View {
+        modifier(NexusCard(radius: radius, padding: padding))
+    }
 }
 
 enum NexusTone {
@@ -234,6 +267,17 @@ enum NexusFont {
     static func serif(_ size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle) -> Font {
         .custom("LibreCaslonDisplay-Regular", size: size, relativeTo: style)
     }
+
+    /// Outfit (SIL OFL) for display moments; the files' PostScript names carry "OutfitThin" from the variable source.
+    static func display(_ size: CGFloat, weight: Font.Weight = .semibold, relativeTo style: Font.TextStyle = .title) -> Font {
+        let name: String
+        switch weight {
+        case .regular, .light, .thin, .ultraLight: name = "OutfitThin-Regular"
+        case .medium: name = "OutfitThin-Medium"
+        default: name = "OutfitThin-SemiBold"
+        }
+        return .custom(name, size: size, relativeTo: style)
+    }
 }
 
 /// The Nexus mark (packages/design-tokens/logo): two paper stems, a periwinkle-to-pink diagonal and a pink dot,
@@ -303,19 +347,13 @@ struct NexusGlass: ViewModifier {
                 ZStack {
                     Capsule().fill(.ultraThinMaterial)
                     if prominent {
-                        Capsule().fill(LinearGradient(
-                            colors: [NexusColors.accent.opacity(0.5), NexusColors.pink.opacity(0.36)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                        // solid tint: gradients are kept for the logo and the summary card (white text 6.3:1)
+                        Capsule().fill(Color(hex: 0x5B47D6))
                     }
-                    Capsule().fill(LinearGradient(
-                        colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
-                        startPoint: .top, endPoint: .center))
                 }
             )
             .overlay(
-                Capsule().strokeBorder(LinearGradient(
-                    colors: [Color.white.opacity(0.42), Color.white.opacity(0.08), Color.white.opacity(0.16)],
-                    startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
             )
             .clipShape(Capsule())
     }

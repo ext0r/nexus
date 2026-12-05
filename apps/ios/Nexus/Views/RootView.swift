@@ -2,10 +2,11 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var session: AppSessionStore
+    @State private var showSplash = true
 
     var body: some View {
         ZStack {
-            NexusColors.canvas.ignoresSafeArea()
+            NexusColors.stage.ignoresSafeArea()
 
             if !session.isAuthenticated {
                 AuthView()
@@ -14,12 +15,58 @@ struct RootView: View {
             } else {
                 MainTabView()
             }
+
+            if showSplash {
+                LaunchSplashView()
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
         }
         .task {
-            await session.refreshOverview()
-            if session.isAuthenticated && !session.isBiometricLocked {
-                session.startRealtime()
-                await session.refreshAll()
+            let start = Date()
+            // the first load races a 3 s cap: the splash never outstays either
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { @MainActor in
+                    await session.refreshOverview()
+                    if session.isAuthenticated && !session.isBiometricLocked {
+                        session.startRealtime()
+                        await session.refreshAll()
+                    }
+                }
+                group.addTask { try? await Task.sleep(for: .seconds(3)) }
+                await group.next()
+                // let the one sweep finish (0.9 s) before crossfading, then stop waiting on the loser
+                let left = 0.9 - Date().timeIntervalSince(start)
+                if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+                withAnimation(.easeInOut(duration: 0.35)) { showSplash = false }
+                await group.waitForAll()
+            }
+        }
+    }
+}
+
+/// The "N" ribbon on the stage: fades in, draws its gradient diagonal once, then RootView crossfades it away.
+/// Under Reduce Motion the mark is shown whole and only the fades remain.
+struct LaunchSplashView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress: CGFloat = 0
+    @State private var visible = false
+
+    var body: some View {
+        ZStack {
+            NexusColors.stage.ignoresSafeArea()
+            NexusMark(size: 88, drawProgress: progress)
+                .opacity(visible ? 1 : 0)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Nexus is loading")
+        .onAppear {
+            if reduceMotion {
+                progress = 1
+                withAnimation(.easeOut(duration: 0.3)) { visible = true }
+            } else {
+                withAnimation(.easeOut(duration: 0.3)) { visible = true }
+                withAnimation(.easeInOut(duration: 0.8).delay(0.1)) { progress = 1 }
             }
         }
     }
@@ -84,12 +131,16 @@ struct MainTabView: View {
     @EnvironmentObject private var session: AppSessionStore
     @State private var selectedTab = 0
     @State private var showingAssistant = false
+    @State private var assistantDraft = ""
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            OverviewView(selectedTab: $selectedTab)
+            OverviewView(selectedTab: $selectedTab) { draft in
+                assistantDraft = draft
+                showingAssistant = true
+            }
                 .tabItem {
-                    Label("Overview", systemImage: "square.grid.2x2")
+                    Label("Home", systemImage: "house")
                 }
                 .tag(0)
 
@@ -123,7 +174,7 @@ struct MainTabView: View {
         .tint(NexusColors.pillActiveBg)
         // the assistant floats above every tab: a glass button just over the tab bar
         .overlay(alignment: .bottomTrailing) {
-            Button { showingAssistant = true } label: {
+            Button { assistantDraft = ""; showingAssistant = true } label: {
                 Label("Ask Nexus", systemImage: "bubble.left.and.text.bubble.right")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
@@ -137,7 +188,7 @@ struct MainTabView: View {
             .accessibilityLabel("Ask the Nexus assistant")
         }
         .sheet(isPresented: $showingAssistant) {
-            AssistantView()
+            AssistantView(initialDraft: assistantDraft)
                 .presentationDetents([.large])
         }
     }
