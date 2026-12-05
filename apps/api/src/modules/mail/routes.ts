@@ -25,6 +25,7 @@ import {
 } from "./providers/oauth.js";
 import type { ProviderCredentials } from "./providers/types.js";
 import type { MailSyncService } from "./sync.service.js";
+import { createThreadSummarizer, type ThreadSummarizer } from "./summary.js";
 
 const UuidRegex = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
@@ -144,6 +145,7 @@ export interface MailRoutesDeps {
   syncService: MailSyncService;
   oauthExchanger?: MailOAuthExchanger;
   enqueueAccountSync?: (accountId: string) => Promise<void>;
+  summarizeThread?: ThreadSummarizer;
 }
 
 export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): void {
@@ -433,6 +435,41 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
           attachments: m.attachments
         }))
       };
+    }
+  );
+
+  // summaries are keyed by the thread's newest message, so a reply makes a fresh one
+  const summarize = deps.summarizeThread ?? createThreadSummarizer(config);
+  const summaryCache = new Map<string, { summary: string; createdAt: string }>();
+  app.post(
+    "/api/v1/mail/threads/:id/summary",
+    {
+      preHandler: requireClient,
+      schema: { params: UuidParamsSchema },
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } }
+    },
+    async (request): Promise<{ summary: string; createdAt: string }> => {
+      if (!summarize) {
+        throw new AppHttpError(503, "AI_NOT_CONFIGURED", "Summaries need OPENROUTER_API_KEY in the server .env.");
+      }
+      const params = request.params as { id: string };
+      const detail = await mailRepo.getThreadDetail(params.id, request.auth!.userId);
+      if (!detail) throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
+      const key = `${params.id}:${detail.thread.lastMessageAt.toISOString()}`;
+      const cached = summaryCache.get(key);
+      if (cached) return cached;
+      let summary: string | null;
+      try {
+        summary = await summarize(detail.thread.subject, detail.messages);
+      } catch (err) {
+        request.log.warn({ err }, "thread summary failed");
+        summary = null;
+      }
+      if (!summary) throw new AppHttpError(502, "AI_UPSTREAM", "The model did not answer. Try again in a moment.");
+      const result = { summary, createdAt: new Date().toISOString() };
+      if (summaryCache.size >= 500) summaryCache.delete(summaryCache.keys().next().value!);
+      summaryCache.set(key, result);
+      return result;
     }
   );
 
