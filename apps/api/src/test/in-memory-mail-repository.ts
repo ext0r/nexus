@@ -89,7 +89,7 @@ export class InMemoryMailRepository implements MailRepository {
   }
 
   async listActiveAccounts(): Promise<EmailAccountRecord[]> {
-    return this.accounts.filter((a) => a.status === "active" || a.status === "syncing");
+    return this.accounts.filter((a) => a.status === "active" || a.status === "syncing" || a.status === "error");
   }
 
   async updateAccountSettings(

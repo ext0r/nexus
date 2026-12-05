@@ -119,11 +119,13 @@ export class GmailAdapter implements MailProviderAdapter {
     };
   }
 
-  private async fetchMessageDetail(accessToken: string, messageId: string): Promise<SyncedMessage> {
+  private async fetchMessageDetail(accessToken: string, messageId: string): Promise<SyncedMessage | null> {
     const res = await this.fetchImpl(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=full`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
+    // deleted between the history call and now (e.g. auto-deleted codes): skip it, don't fail the sync
+    if (res.status === 404) return null;
     if (!res.ok) {
       throw new Error(`Gmail message fetch failed (${res.status})`);
     }
@@ -228,7 +230,8 @@ export class GmailAdapter implements MailProviderAdapter {
 
     const messages: SyncedMessage[] = [];
     for (const id of messageIds) {
-      messages.push(await this.fetchMessageDetail(creds.accessToken, id));
+      const msg = await this.fetchMessageDetail(creds.accessToken, id);
+      if (msg) messages.push(msg);
     }
 
     return {

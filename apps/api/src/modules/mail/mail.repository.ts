@@ -274,7 +274,8 @@ export class DrizzleMailRepository implements MailRepository {
     return this.db
       .select()
       .from(emailAccounts)
-      .where(inArray(emailAccounts.status, ["active", "syncing"]));
+      // "error" is retried each run: most sync errors are transient; needs_reauth stays out until reconnected
+      .where(inArray(emailAccounts.status, ["active", "syncing", "error"]));
   }
 
   async updateAccountSettings(

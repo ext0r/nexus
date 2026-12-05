@@ -454,6 +454,29 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
     }
   });
 
+  it("skips a Gmail message deleted mid-sync instead of failing the whole sync", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/history")) {
+        return Response.json({ historyId: "200", history: [{ messagesAdded: [{ message: { id: "gone" } }, { message: { id: "ok" } }] }] });
+      }
+      if (url.includes("/messages/gone")) return new Response("{}", { status: 404 });
+      return Response.json({
+        id: "ok",
+        threadId: "t1",
+        labelIds: ["INBOX", "UNREAD"],
+        internalDate: "1796400000000",
+        payload: { mimeType: "text/plain", headers: [{ name: "Subject", value: "Hi" }], body: { data: toBase64Url("hello") } }
+      });
+    });
+    const adapter = new GmailAdapter(createTestConfig(), fetchMock as unknown as typeof fetch);
+    const result = await adapter.sync(
+      { syncCursor: "100" } as never,
+      { provider: "gmail", accessToken: "a", refreshToken: "r", expiresAtMs: Date.now() + 3_600_000 }
+    );
+    expect(result.messages.map((m) => m.providerMessageId)).toEqual(["ok"]);
+    expect(result.nextCursor).toBe("200");
+  });
+
   it("marks Gmail account as needs_reauth and notifies user on invalid_grant refresh failure", async () => {
     const config = createTestConfig();
     const authRepo = new InMemoryAuthRepository();
