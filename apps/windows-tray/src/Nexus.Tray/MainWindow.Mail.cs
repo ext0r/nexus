@@ -353,7 +353,7 @@ public partial class MainWindow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // avatar with the unread dot on its shoulder
-        var avatar = Avatar(name, 38, emphasized: false);
+        var avatar = Avatar(name, 38, emphasized: false, Address(t.Participants.FirstOrDefault() ?? ""));
         if (unread)
             avatar.Children.Add(new Ellipse
             {
@@ -620,7 +620,7 @@ public partial class MainWindow
 
         // header: who, to whom (expands to the full addresses), when
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-        head.Children.Add(Avatar(name, 36, emphasized: false));
+        head.Children.Add(Avatar(name, 36, emphasized: false, address));
         var whenText = new TextBlock { Text = when is { } w ? ShortTime(w.ToUniversalTime()) : "", FontSize = 12, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Top, ToolTip = LongWhen(when) };
         DockPanel.SetDock(whenText, Dock.Right);
         head.Children.Add(whenText);
@@ -731,7 +731,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(row, $"{people.Count} people in this conversation");
         foreach (var (p, i) in people.Take(4).Select((p, i) => (p, i)))
         {
-            var a = Avatar(DisplayName(p), 24, emphasized: false);
+            var a = Avatar(DisplayName(p), 24, emphasized: false, Address(p));
             a.Margin = new Thickness(i == 0 ? 0 : -7, 0, 0, 0);
             ((Ellipse)a.Children[0]).Stroke = Res("SurfaceRaised");
             ((Ellipse)a.Children[0]).StrokeThickness = 2;

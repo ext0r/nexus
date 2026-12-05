@@ -190,3 +190,4 @@ public sealed record ApiErrorEnvelope(ApiErrorBody Error);
 
 public sealed record ProfileInfo(string Username, string DisplayName, string? AvatarUpdatedAt);
 public sealed record AvatarPicture(string Mime, string Data, string UpdatedAt);
+public sealed record SenderAvatars(IReadOnlyDictionary<string, AvatarPicture> Avatars, IReadOnlyList<string> Pending);

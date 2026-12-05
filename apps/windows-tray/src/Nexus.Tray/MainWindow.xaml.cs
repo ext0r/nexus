@@ -301,6 +301,7 @@ public partial class MainWindow : Window
             RefreshButton.ToolTip = "Refresh (last checked " + DateTime.Now.ToString("t", CultureInfo.CurrentCulture) + ")";
             RenderView();
             Motion.Scan(ScanStreak, Panel.ActualWidth);
+            _ = LoadSenderPicturesAsync();
         }
         catch (NexusApiException ex) when (ex.Status == 401)
         {

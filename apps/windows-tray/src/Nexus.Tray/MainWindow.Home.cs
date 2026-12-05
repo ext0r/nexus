@@ -650,7 +650,7 @@ public partial class MainWindow
     {
         var item = new StackPanel();
         var head = new DockPanel();
-        head.Children.Add(Avatar(SenderName(t), 44, emphasized: true));
+        head.Children.Add(Avatar(SenderName(t), 44, emphasized: true, Address(t.Participants.FirstOrDefault() ?? "")));
         var chip = CategoryChip(t.Category);
         DockPanel.SetDock(chip, Dock.Right);
         head.Children.Add(chip);
@@ -750,11 +750,17 @@ public partial class MainWindow
     internal static string ReplySubject(string subject) =>
         subject.StartsWith("re:", StringComparison.OrdinalIgnoreCase) ? subject : "Re: " + subject;
 
-    private Grid Avatar(string name, double size, bool emphasized)
+    private Grid Avatar(string name, double size, bool emphasized, string? address = null)
     {
         var letter = name.FirstOrDefault(char.IsLetterOrDigit);
         var g = new Grid { Width = size, Height = size, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top };
         g.Children.Add(new Ellipse { Fill = emphasized ? (Brush)FindResource("RibbonDiagonal") : (Brush)FindResource("SurfaceRaised"), Stroke = (Brush)FindResource("BorderStrong"), StrokeThickness = emphasized ? 0 : 1 });
+        // the sender's own picture when they have one; the initial otherwise
+        if (_senderPictures.Get(address) is { } pic)
+        {
+            ((Ellipse)g.Children[0]).Fill = new ImageBrush(pic) { Stretch = Stretch.UniformToFill };
+            return g;
+        }
         g.Children.Add(new TextBlock
         {
             Text = letter == default ? "?" : char.ToUpperInvariant(letter).ToString(),

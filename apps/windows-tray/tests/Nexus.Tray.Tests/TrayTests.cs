@@ -295,4 +295,33 @@ public class RemoteControlTests
         Assert.Equal(256, back.PixelWidth);
         Assert.Equal(256, back.PixelHeight);
     }
+
+    [Fact]
+    public async Task Sender_pictures_cache_none_and_pictures_on_disk_and_retry_pending()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nexus-senders-" + Guid.NewGuid().ToString("N"));
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82 };
+        var asked = new List<string>();
+        Task<Nexus.Tray.Models.SenderAvatars> Fetch(IReadOnlyList<string> list)
+        {
+            asked.AddRange(list);
+            var pics = new Dictionary<string, Nexus.Tray.Models.AvatarPicture> { ["pic@x.com"] = new("image/png", Convert.ToBase64String(png), "") };
+            return Task.FromResult(new Nexus.Tray.Models.SenderAvatars(pics, ["later@x.com"]));
+        }
+        try
+        {
+            var first = new SenderPictures(dir);
+            Assert.True(await first.LoadAsync(["Pic@x.com", "none@x.com", "later@x.com"], Fetch));
+            Assert.NotNull(first.Get("pic@x.com"));
+            Assert.Null(first.Get("none@x.com"));
+
+            // a new run reads the disk: only the pending sender is asked again
+            asked.Clear();
+            var second = new SenderPictures(dir);
+            await second.LoadAsync(["pic@x.com", "none@x.com", "later@x.com"], Fetch);
+            Assert.Equal(["later@x.com"], asked);
+            Assert.NotNull(second.Get("PIC@x.com"));
+        }
+        finally { System.IO.Directory.Delete(dir, true); }
+    }
 }

@@ -174,6 +174,9 @@ public sealed class NexusApiClient : IDisposable
             authorized: true, ct);
 
     /// <summary>The Nexus assistant; one answer can take several model round trips, so it gets its own long timeout.</summary>
+    public Task<SenderAvatars> GetSenderAvatarsAsync(IEnumerable<string> emails, CancellationToken ct = default) =>
+        SendAsync<SenderAvatars>(HttpMethod.Get, "api/v1/mail/sender-avatars?emails=" + Uri.EscapeDataString(string.Join(",", emails)), null, authorized: true, ct);
+
     public Task<ProfileInfo> GetProfileAsync(CancellationToken ct = default) =>
         SendAsync<ProfileInfo>(HttpMethod.Get, "api/v1/profile", null, authorized: true, ct);
 

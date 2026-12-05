@@ -17,6 +17,18 @@ public partial class MainWindow
     private ImageSource? _avatarImage;
     private byte[]? _pendingAvatar;
     private string _settingsNote = "";
+    private readonly SenderPictures _senderPictures = new(SenderPictures.DefaultFolder);
+
+    /// <summary>After a refresh: fetch pictures for senders in the list that are not cached yet, redraw if any arrived.</summary>
+    private async Task LoadSenderPicturesAsync()
+    {
+        var senders = _threads.Select(t => Address(t.Participants.FirstOrDefault() ?? "")).OfType<string>();
+        try
+        {
+            if (await _senderPictures.LoadAsync(senders, list => _api!.GetSenderAvatarsAsync(list))) RenderView();
+        }
+        catch (Exception ex) when (ex is NexusApiException or IOException or HttpRequestException or FormatException) { } // initials stay
+    }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
