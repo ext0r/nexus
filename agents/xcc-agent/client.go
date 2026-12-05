@@ -103,6 +103,18 @@ func (c *ApiClient) SendServices(services []ServiceStatusItem) error {
 	}{Services: services}, true, nil)
 }
 
+func (c *ApiClient) PollCommands() ([]ActionCommand, error) {
+	var out struct {
+		Commands []ActionCommand `json:"commands"`
+	}
+	err := c.postJSON("/api/v1/ingest/xcc/commands/poll", struct{}{}, true, &out)
+	return out.Commands, err
+}
+
+func (c *ApiClient) SendCommandResult(id string, result ActionResult) error {
+	return c.postJSON("/api/v1/ingest/xcc/commands/"+id+"/result", result, true, nil)
+}
+
 func (c *ApiClient) postJSON(path string, body any, auth bool, out any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {

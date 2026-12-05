@@ -19,6 +19,7 @@ type AgentConfig struct {
 	NodeName    string   `json:"nodeName"`
 	Location    string   `json:"location,omitempty"`
 	Services    []string `json:"services,omitempty"`
+	Actions     []string `json:"actions,omitempty"`
 }
 
 func main() {
@@ -63,6 +64,7 @@ func main() {
 			NodeName:    meta.Name,
 			Location:    strings.TrimSpace(*location),
 			Services:    splitCsv(*servicesCsv),
+			Actions:     DefaultActions,
 		}
 		if err := writeConfig(*configPath, cfg); err != nil {
 			log.Fatalf("failed to write config: %v", err)
@@ -94,6 +96,8 @@ func main() {
 	sampleTicker := time.NewTicker(10 * time.Second)
 	heartbeatTicker := time.NewTicker(15 * time.Second)
 	serviceTicker := time.NewTicker(30 * time.Second)
+	commandTicker := time.NewTicker(5 * time.Second)
+	defer commandTicker.Stop()
 	defer sampleTicker.Stop()
 	defer heartbeatTicker.Stop()
 	defer serviceTicker.Stop()
@@ -126,6 +130,18 @@ func main() {
 			} else {
 				ring = ring[chunkSize:]
 				saveBuffer(*bufferPath, ring)
+			}
+		case <-commandTicker.C:
+			commands, err := client.PollCommands()
+			if err != nil {
+				continue // older API without the command channel, or offline
+			}
+			for _, cmd := range commands {
+				result := RunAction(cfg, cmd)
+				log.Printf("action %s %s: ok=%v", cmd.Kind, cmd.Unit, result.Ok)
+				if err := client.SendCommandResult(cmd.ID, result); err != nil {
+					log.Printf("action result upload warning: %v", err)
+				}
 			}
 		case <-serviceTicker.C:
 			if len(cfg.Services) > 0 {

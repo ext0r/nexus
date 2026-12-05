@@ -207,6 +207,25 @@ describe("Phase 7 XCC infrastructure monitoring API and watchdog", () => {
       expect(svcRes.statusCode).toBe(200);
       expect(svcRes.json<{ status: string }>().status).toBe("critical");
 
+      // Quick actions: refused until the agent polls, restart needs confirmation, unwatched units refused
+      const act = (payload: object) =>
+        app.inject({ method: "POST", url: `/api/v1/xcc/nodes/${nodeId}/actions`, headers: userHeader, payload });
+      expect((await act({ kind: "logs", unit: "nginx.service" })).json<{ error: { code: string } }>().error.code).toBe("AGENT_OUTDATED");
+      const poll = () => app.inject({ method: "POST", url: "/api/v1/ingest/xcc/commands/poll", headers: agentHeader, payload: {} });
+      expect((await poll()).json<{ commands: unknown[] }>().commands).toEqual([]);
+      expect((await act({ kind: "restart", unit: "nginx.service" })).statusCode).toBe(409);
+      expect((await act({ kind: "logs", unit: "docker" })).statusCode).toBe(400);
+      const queued = await act({ kind: "restart", unit: "nginx.service", confirmed: true });
+      expect(queued.statusCode).toBe(202);
+      const actionId = queued.json<{ action: { id: string } }>().action.id;
+      const picked = (await poll()).json<{ commands: Array<{ id: string; kind: string; unit: string }> }>().commands;
+      expect(picked).toEqual([{ id: actionId, kind: "restart", unit: "nginx.service" }]);
+      expect((await app.inject({ method: "POST", url: `/api/v1/ingest/xcc/commands/${actionId}/result`, headers: userHeader, payload: { ok: true, output: "x" } })).statusCode).toBe(403);
+      const done = await app.inject({ method: "POST", url: `/api/v1/ingest/xcc/commands/${actionId}/result`, headers: agentHeader, payload: { ok: true, output: "nginx restarted." } });
+      expect(done.statusCode).toBe(200);
+      const status = await app.inject({ method: "GET", url: `/api/v1/xcc/actions/${actionId}`, headers: userHeader });
+      expect(status.json<{ action: { status: string; output: string } }>().action).toMatchObject({ status: "done", output: "nginx restarted." });
+
       // Update thresholds and query node detail + analytics
       const threshRes = await app.inject({
         method: "PATCH",

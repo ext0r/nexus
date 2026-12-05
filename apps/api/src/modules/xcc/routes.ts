@@ -12,6 +12,7 @@ import type {
 } from "@nexus/shared-types";
 import type { AppConfig } from "../../config/env.js";
 import { AppHttpError } from "../../errors/http-error.js";
+import { ServerActions } from "./server-actions.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { XccNodeRecord, XccRepository } from "./xcc.repository.js";
@@ -65,6 +66,17 @@ const ServicesBodySchema = Type.Object({
 const NodeParamsSchema = Type.Object({
   id: Type.String({ pattern: UuidRegex })
 });
+
+const ActionBodySchema = Type.Object(
+  {
+    kind: Type.Union([Type.Literal("logs"), Type.Literal("restart")]),
+    unit: Type.String({ pattern: "^[A-Za-z0-9@._-]{1,128}$" }),
+    confirmed: Type.Optional(Type.Boolean())
+  },
+  { additionalProperties: false }
+);
+
+const ActionResultSchema = Type.Object({ ok: Type.Boolean(), output: Type.String({ maxLength: 70000 }) });
 
 const MetricsQuerySchema = Type.Object({
   range: Type.Optional(
@@ -120,9 +132,11 @@ export function registerXccRoutes(
     authRepo: AuthRepository;
     xccRepo: XccRepository;
     xccService: XccMonitoringService;
+    serverActions?: ServerActions;
   }
 ): void {
   const { config, authRepo, xccRepo, xccService } = deps;
+  const actions = deps.serverActions ?? new ServerActions();
   const requireIngest = requireScopes(config, authRepo, ["ingest:xcc"]);
   const requireClient = requireScopes(config, authRepo, ["client:full"]);
 
@@ -157,12 +171,72 @@ export function registerXccRoutes(
     }
   );
 
+  // ---- quick actions on watched services: the agent polls, runs its own allowlist, reports back ----
+  const agentNode = async (deviceId: string) => {
+    const node = await xccRepo.findNodeByDeviceId(deviceId);
+    if (!node) throw new AppHttpError(409, "XCC_NODE_NOT_REGISTERED", "Send a heartbeat first.");
+    return node;
+  };
+
+  app.post("/api/v1/ingest/xcc/commands/poll", { preHandler: requireIngest }, async (request) => {
+    const node = await agentNode(request.auth!.deviceId);
+    return { commands: actions.poll(node.id).map((a) => ({ id: a.id, kind: a.kind, unit: a.unit })) };
+  });
+
+  app.post(
+    "/api/v1/ingest/xcc/commands/:id/result",
+    { preHandler: requireIngest, schema: { params: NodeParamsSchema, body: ActionResultSchema } },
+    async (request) => {
+      const node = await agentNode(request.auth!.deviceId);
+      const { id } = request.params as { id: string };
+      const body = request.body as { ok: boolean; output: string };
+      if (!actions.complete(node.id, id, body.ok, body.output)) throw new AppHttpError(404, "ACTION_NOT_FOUND", "No such action for this server.");
+      return { ok: true };
+    }
+  );
+
+  app.post(
+    "/api/v1/xcc/nodes/:id/actions",
+    { preHandler: requireClient, schema: { params: NodeParamsSchema, body: ActionBodySchema } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const body = request.body as { kind: "logs" | "restart"; unit: string; confirmed?: boolean };
+      const node = await xccRepo.findNodeById(id, request.auth!.userId);
+      if (!node) throw new AppHttpError(404, "XCC_NODE_NOT_FOUND", "XCC server node not found.");
+      if (body.kind === "restart" && body.confirmed !== true) {
+        throw new AppHttpError(409, "CONFIRM_REQUIRED", "A restart needs the owner's confirmation.");
+      }
+      const watched = await xccRepo.listServices(node.id);
+      if (!watched.some((svc) => svc.unitName === body.unit)) {
+        throw new AppHttpError(400, "UNIT_NOT_WATCHED", "Only watched services can be acted on.");
+      }
+      if (!actions.supportsActions(node.id)) {
+        throw new AppHttpError(409, "AGENT_OUTDATED", "The agent on this server does not support actions yet. Update it first.");
+      }
+      const action = actions.create(request.auth!.userId, node.id, body.kind, body.unit);
+      reply.code(202);
+      return { action: { id: action.id, status: action.status } };
+    }
+  );
+
+  app.get(
+    "/api/v1/xcc/actions/:id",
+    { preHandler: requireClient, schema: { params: NodeParamsSchema } },
+    async (request) => {
+      const action = actions.get(request.auth!.userId, (request.params as { id: string }).id);
+      if (!action) throw new AppHttpError(404, "ACTION_NOT_FOUND", "Action not found.");
+      return { action: { id: action.id, kind: action.kind, unit: action.unit, status: action.status, output: action.output } };
+    }
+  );
+
   app.get(
     "/api/v1/xcc/nodes",
     { preHandler: requireClient },
-    async (request): Promise<{ nodes: XccNodeSummary[] }> => {
+    async (request): Promise<{ nodes: Array<XccNodeSummary & { actionsReady: boolean }> }> => {
       const rows = await xccRepo.listNodesByUser(request.auth!.userId);
-      const nodes = await Promise.all(rows.map((node) => buildNodeSummary(xccRepo, node)));
+      const nodes = await Promise.all(
+        rows.map(async (node) => ({ ...(await buildNodeSummary(xccRepo, node)), actionsReady: actions.supportsActions(node.id) }))
+      );
       return { nodes };
     }
   );
