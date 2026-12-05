@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { Redis } from "ioredis";
 import { buildApp } from "./app.js";
+import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -53,6 +54,7 @@ async function main(): Promise<void> {
   const pcRepo = new DrizzlePcRepository(dbClient.db);
   const xccRepo = new DrizzleXccRepository(dbClient.db);
   const statusRepo = new DrizzleStatusRepository(dbClient.db);
+  const reminderRepo = new DrizzleReminderRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
 
   const healthChecker = {
@@ -163,6 +165,7 @@ async function main(): Promise<void> {
     xccService,
     statusRepo,
     statusService,
+    reminderRepo,
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },

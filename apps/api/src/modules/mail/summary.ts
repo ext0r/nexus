@@ -32,30 +32,41 @@ export function tidySummary(text: string): string {
     .slice(0, 500);
 }
 
-/** One plain model call with no tools: the email can only influence the words of its own summary. */
+/** One plain model call with no tools: whatever the emails say, they can only shape the words returned. */
+export async function chatOnce(
+  config: Pick<AppConfig, "OPENROUTER_API_KEY" | "OPENROUTER_MODELS">,
+  fetchImpl: typeof fetch,
+  system: string,
+  user: string,
+  maxTokens: number,
+  temperature = 0.2
+): Promise<string | null> {
+  const res = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.OPENROUTER_API_KEY}`, "Content-Type": "application/json", "X-Title": "Nexus" },
+    body: JSON.stringify({
+      models: config.OPENROUTER_MODELS,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user }
+      ],
+      max_tokens: maxTokens,
+      temperature
+    }),
+    signal: AbortSignal.timeout(45_000)
+  });
+  if (!res.ok) return null;
+  const body = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> };
+  return body.choices?.[0]?.message?.content ?? null;
+}
+
 export function createThreadSummarizer(
   config: Pick<AppConfig, "OPENROUTER_API_KEY" | "OPENROUTER_MODELS">,
   fetchImpl: typeof fetch = fetch
 ): ThreadSummarizer | undefined {
   if (!config.OPENROUTER_API_KEY || config.OPENROUTER_MODELS.length === 0) return undefined;
   return async (subject, messages) => {
-    const res = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${config.OPENROUTER_API_KEY}`, "Content-Type": "application/json", "X-Title": "Nexus" },
-      body: JSON.stringify({
-        models: config.OPENROUTER_MODELS,
-        messages: [
-          { role: "system", content: PROMPT },
-          { role: "user", content: summaryInput(subject, messages) }
-        ],
-        max_tokens: 400,
-        temperature: 0.2
-      }),
-      signal: AbortSignal.timeout(45_000)
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> };
-    const text = tidySummary(body.choices?.[0]?.message?.content ?? "");
+    const text = tidySummary((await chatOnce(config, fetchImpl, PROMPT, summaryInput(subject, messages), 400)) ?? "");
     return text.length > 0 ? text : null;
   };
 }

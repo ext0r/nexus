@@ -34,7 +34,8 @@ const CategorySchema = Type.Union([
   Type.Literal("xcc_service_alert"),
   Type.Literal("xcc_resource"),
   Type.Literal("security_alert"),
-  Type.Literal("ai_summary")
+  Type.Literal("ai_summary"),
+  Type.Literal("reminder")
 ]);
 
 const PrioritySchema = Type.Union([

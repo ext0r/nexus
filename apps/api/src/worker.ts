@@ -27,6 +27,7 @@ import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
 import { PcMonitoringService } from "./modules/pc/pc.service.js";
 import { RealtimeHub } from "./modules/realtime/hub.js";
 import { Assistant } from "./modules/assistant/assistant.js";
+import { DrizzleReminderRepository, fireDueReminders } from "./modules/reminders/reminders.js";
 import { sendMorningBriefings } from "./modules/assistant/briefing.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
@@ -109,6 +110,15 @@ async function main(): Promise<void> {
     });
   }, 20_000);
   heartbeatTimer.unref();
+
+  // reminders go out within ~30 s of their time; claimDue makes each one fire once
+  const reminderRepo = new DrizzleReminderRepository(dbClient.db);
+  const reminderTimer = setInterval(() => {
+    void fireDueReminders(reminderRepo, dispatcher).catch((err) => {
+      console.error("Failed to send due reminders:", err);
+    });
+  }, 30_000);
+  reminderTimer.unref();
 
   const statusService = new StatusService({
     statusRepo,
@@ -274,6 +284,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     clearInterval(heartbeatTimer);
+    clearInterval(reminderTimer);
     await notificationsWorker.close();
     await mailSyncWorker.close();
     await packagePollWorker.close();

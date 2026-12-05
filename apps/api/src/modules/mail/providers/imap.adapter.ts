@@ -101,6 +101,7 @@ export class ImapAdapter implements MailProviderAdapter {
             isRead: msg.flags?.has("\\Seen") ?? false,
             isStarred: msg.flags?.has("\\Flagged") ?? false,
             isArchived: false,
+            listUnsubscribe: parsed.headerLines?.find((h) => h.key === "list-unsubscribe")?.line.replace(/^[^:]*:\s*/, "") ?? null,
             attachments: parsed.attachments.map((att, index) => ({
               providerAttachmentId: String(index),
               filename: att.filename ?? `attachment-${index}`,

@@ -50,6 +50,8 @@ export interface SyncedMessage {
   isStarred: boolean;
   isArchived: boolean;
   attachments: SyncedAttachment[];
+  /** the raw List-Unsubscribe header, when the provider gives headers */
+  listUnsubscribe?: string | null;
 }
 
 export interface ProviderSyncResult {

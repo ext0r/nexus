@@ -118,7 +118,8 @@ export class MailSyncService {
           isStarred: msg.isStarred,
           isArchived: msg.isArchived,
           category,
-          attachments: msg.attachments
+          attachments: msg.attachments,
+          listUnsubscribe: msg.listUnsubscribe?.slice(0, 2000) ?? null
         });
 
         if (stored.isNew) {

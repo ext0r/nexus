@@ -159,7 +159,8 @@ export class GmailAdapter implements MailProviderAdapter {
       isRead: !labels.includes("UNREAD"),
       isStarred: labels.includes("STARRED"),
       isArchived: !labels.includes("INBOX"),
-      attachments: bodyAcc.attachments
+      attachments: bodyAcc.attachments,
+      listUnsubscribe: headerMap.get("list-unsubscribe") ?? null
     };
   }
 

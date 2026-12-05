@@ -192,6 +192,7 @@ export class InMemoryMailRepository implements MailRepository {
         subject: input.subject,
         bodyText: input.bodyText,
         bodyHtmlSanitized: input.bodyHtmlSanitized,
+        listUnsubscribe: input.listUnsubscribe ?? null,
         receivedAt: input.receivedAt,
         isRead: input.isRead,
         isStarred: input.isStarred,
@@ -242,6 +243,7 @@ export class InMemoryMailRepository implements MailRepository {
     starredOnly?: boolean;
     needsReply?: boolean;
     archived?: boolean;
+    snoozed?: boolean;
     q?: string;
     limit: number;
   }): Promise<ThreadListRow[]> {
@@ -256,6 +258,8 @@ export class InMemoryMailRepository implements MailRepository {
       .filter((t) => {
         if (!ownedIds.has(t.accountId)) return false;
         if (t.isArchived !== (input.archived ?? false)) return false;
+        const snoozed = !!t.snoozedUntil && t.snoozedUntil.getTime() > Date.now();
+        if (snoozed !== (input.snoozed ?? false)) return false;
         if (input.category && t.category !== input.category) return false;
         if (input.unreadOnly && t.unreadCount === 0) return false;
         if (input.starredOnly && !t.isStarred) return false;
@@ -352,6 +356,13 @@ export class InMemoryMailRepository implements MailRepository {
       account: refreshed.account,
       providerMessageIds: msgs.map((m) => m.providerMessageId)
     };
+  }
+
+  async setSnooze(threadId: string, userId: string, until: Date | null): Promise<boolean> {
+    if (!(await this.getThreadDetail(threadId, userId))) return false;
+    const t = this.threads.find((x) => x.id === threadId);
+    if (t) t.snoozedUntil = until;
+    return !!t;
   }
 
   async deleteThread(threadId: string, userId: string) {

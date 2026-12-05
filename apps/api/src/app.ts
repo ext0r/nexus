@@ -39,6 +39,7 @@ import { registerDeviceRoutes } from "./routes/devices.routes.js";
 import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
 import { registerSecurityRoutes } from "./routes/security.routes.js";
 import { registerProfileRoutes } from "./routes/profile.routes.js";
+import { registerReminderRoutes, type ReminderRepository } from "./modules/reminders/reminders.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -60,6 +61,7 @@ export interface AppDependencies {
   healthChecker: HealthChecker;
   assistant?: Assistant;
   control?: RemoteControl;
+  reminderRepo?: ReminderRepository;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
@@ -173,6 +175,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerDeviceRoutes(app, config, authRepo);
   registerSecurityRoutes(app, config, authRepo);
   registerProfileRoutes(app, config, authRepo);
+  if (deps.reminderRepo) {
+    registerReminderRoutes(app, { config, authRepo, reminderRepo: deps.reminderRepo, ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}) });
+  }
   registerNotificationRoutes(app, config, authRepo, notificationRepo);
   registerRealtimeRoutes(app, config, authRepo, realtimeHub);
 

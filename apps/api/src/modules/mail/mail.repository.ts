@@ -43,6 +43,8 @@ export interface EmailThreadRecord {
   isStarred: boolean;
   isArchived: boolean;
   category: EmailCategory;
+  /** hidden from the inbox until then; it comes back at the top */
+  snoozedUntil?: Date | null;
   createdAt: Date;
 }
 
@@ -61,6 +63,7 @@ export interface EmailMessageRecord {
   isRead: boolean;
   isStarred: boolean;
   hasAttachments: boolean;
+  listUnsubscribe?: string | null;
   createdAt: Date;
 }
 
@@ -96,6 +99,7 @@ export interface UpsertSyncedMessageInput {
     mimeType: string;
     sizeBytes: number;
   }>;
+  listUnsubscribe?: string | null;
 }
 
 export interface ThreadListRow extends EmailThreadRecord {
@@ -147,6 +151,7 @@ export interface MailRepository {
     starredOnly?: boolean;
     needsReply?: boolean;
     archived?: boolean;
+    snoozed?: boolean;
     q?: string;
     limit: number;
   }): Promise<ThreadListRow[]>;
@@ -174,6 +179,9 @@ export interface MailRepository {
     account: EmailAccountRecord;
     providerMessageIds: string[];
   } | null>;
+
+  /** Hides a thread until the given time (null brings it back now); false when it is not the user's. */
+  setSnooze(threadId: string, userId: string, until: Date | null): Promise<boolean>;
 
   /** Removes the thread from Nexus (messages and attachments cascade); returns what the provider must trash. */
   deleteThread(
@@ -418,7 +426,8 @@ export class DrizzleMailRepository implements MailRepository {
           receivedAt: input.receivedAt,
           isRead: input.isRead,
           isStarred: input.isStarred,
-          hasAttachments: input.attachments.length > 0
+          hasAttachments: input.attachments.length > 0,
+          listUnsubscribe: input.listUnsubscribe ?? null
         })
         .returning();
       if (!insertedMsg) throw new Error("Failed to insert message.");
@@ -491,6 +500,7 @@ export class DrizzleMailRepository implements MailRepository {
     starredOnly?: boolean;
     needsReply?: boolean;
     archived?: boolean;
+    snoozed?: boolean;
     q?: string;
     limit: number;
   }): Promise<ThreadListRow[]> {
@@ -504,7 +514,10 @@ export class DrizzleMailRepository implements MailRepository {
 
     const conditions = [
       inArray(emailThreads.accountId, accountIds),
-      eq(emailThreads.isArchived, input.archived ?? false)
+      eq(emailThreads.isArchived, input.archived ?? false),
+      input.snoozed
+        ? sql`${emailThreads.snoozedUntil} > now()`
+        : sql`(${emailThreads.snoozedUntil} IS NULL OR ${emailThreads.snoozedUntil} <= now())`
     ];
 
     if (input.category) {
@@ -540,7 +553,8 @@ export class DrizzleMailRepository implements MailRepository {
       .select()
       .from(emailThreads)
       .where(and(...conditions))
-      .orderBy(desc(emailThreads.lastMessageAt))
+      // a thread back from snooze sorts as if it arrived when the snooze ended
+      .orderBy(sql`greatest(${emailThreads.lastMessageAt}, coalesce(${emailThreads.snoozedUntil}, ${emailThreads.lastMessageAt})) desc`)
       .limit(input.limit);
 
     if (rows.length === 0) {
@@ -656,6 +670,17 @@ export class DrizzleMailRepository implements MailRepository {
       account: updated.account,
       providerMessageIds: detail.messages.map((m) => m.providerMessageId)
     };
+  }
+
+  async setSnooze(threadId: string, userId: string, until: Date | null): Promise<boolean> {
+    const accounts = await this.listAccountsByUser(userId);
+    if (accounts.length === 0) return false;
+    const rows = await this.db
+      .update(emailThreads)
+      .set({ snoozedUntil: until })
+      .where(and(eq(emailThreads.id, threadId), inArray(emailThreads.accountId, accounts.map((a) => a.id))))
+      .returning({ id: emailThreads.id });
+    return rows.length > 0;
   }
 
   async deleteThread(threadId: string, userId: string) {

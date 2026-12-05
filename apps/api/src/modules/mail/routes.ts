@@ -6,6 +6,7 @@ import type {
   EmailNotifyMode,
   EmailThreadDetail,
   EmailThreadSummary,
+  DeadlineSuggestion,
   OAuthStartResponse
 } from "@nexus/shared-types";
 import type { AppConfig } from "../../config/env.js";
@@ -27,6 +28,8 @@ import {
 import type { ProviderCredentials } from "./providers/types.js";
 import type { MailSyncService } from "./sync.service.js";
 import { createThreadSummarizer, type ThreadSummarizer } from "./summary.js";
+import { parseUnsubscribe } from "./unsubscribe.js";
+import { createMailWriter, type MailWriter } from "./writer.js";
 
 const UuidRegex = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
@@ -75,6 +78,7 @@ const ListThreadsQuerySchema = Type.Object({
   starredOnly: Type.Optional(Type.Boolean()),
   needsReply: Type.Optional(Type.Boolean()),
   archived: Type.Optional(Type.Boolean()),
+  snoozed: Type.Optional(Type.Boolean()),
   q: Type.Optional(Type.String({ maxLength: 200 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 }))
 });
@@ -136,7 +140,8 @@ function toThreadSummary(row: ThreadListRow): EmailThreadSummary {
     isStarred: row.isStarred,
     isArchived: row.isArchived,
     category: row.category,
-    messageCount: row.messageCount
+    messageCount: row.messageCount,
+    snoozedUntil: row.snoozedUntil && row.snoozedUntil.getTime() > Date.now() ? row.snoozedUntil.toISOString() : null
   };
 }
 
@@ -149,6 +154,7 @@ export interface MailRoutesDeps {
   oauthExchanger?: MailOAuthExchanger;
   enqueueAccountSync?: (accountId: string) => Promise<void>;
   summarizeThread?: ThreadSummarizer;
+  mailWriter?: MailWriter;
 }
 
 const SenderAvatarQuerySchema = Type.Object({
@@ -404,6 +410,7 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
         starredOnly?: boolean;
         needsReply?: boolean;
         archived?: boolean;
+        snoozed?: boolean;
         q?: string;
         limit?: number;
       };
@@ -417,6 +424,7 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
         ...(query.starredOnly !== undefined ? { starredOnly: query.starredOnly } : {}),
         ...(query.needsReply ? { needsReply: true } : {}),
         ...(query.archived !== undefined ? { archived: query.archived } : {}),
+        ...(query.snoozed ? { snoozed: true } : {}),
         ...(query.q ? { q: query.q } : {})
       });
       return { threads: rows.map(toThreadSummary) };
@@ -452,7 +460,8 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
           isRead: m.isRead,
           isStarred: m.isStarred,
           hasAttachments: m.hasAttachments,
-          attachments: m.attachments
+          attachments: m.attachments,
+          unsubscribe: parseUnsubscribe(m.listUnsubscribe, m.bodyHtmlSanitized)
         }))
       };
     }
@@ -490,6 +499,85 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
       if (summaryCache.size >= 500) summaryCache.delete(summaryCache.keys().next().value!);
       summaryCache.set(key, result);
       return result;
+    }
+  );
+
+  // ---- AI help on one thread: plain model calls with no tools; the owner edits and sends, or accepts a reminder ----
+  const writer = deps.mailWriter ?? createMailWriter(config);
+  const threadFor = async (id: string, userId: string) => {
+    if (!writer) throw new AppHttpError(503, "AI_NOT_CONFIGURED", "AI help needs OPENROUTER_API_KEY in the server .env.");
+    const detail = await mailRepo.getThreadDetail(id, userId);
+    if (!detail) throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
+    return detail;
+  };
+
+  app.post(
+    "/api/v1/mail/threads/:id/draft",
+    {
+      preHandler: requireClient,
+      schema: { params: UuidParamsSchema, body: Type.Object({ instructions: Type.Optional(Type.String({ maxLength: 500 })) }) },
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } }
+    },
+    async (request): Promise<{ draft: string }> => {
+      const userId = request.auth!.userId;
+      const detail = await threadFor((request.params as { id: string }).id, userId);
+      const user = await authRepo.findUserById(userId);
+      const accounts = await mailRepo.listAccountsByUser(userId);
+      const draft = await writer!
+        .draftReply({
+          subject: detail.thread.subject,
+          messages: detail.messages,
+          ownerName: user?.displayName ?? "",
+          ownerAddresses: accounts.map((a) => a.emailAddress),
+          ...((request.body as { instructions?: string }).instructions ? { instructions: (request.body as { instructions: string }).instructions } : {})
+        })
+        .catch(() => null);
+      if (!draft) throw new AppHttpError(502, "AI_UPSTREAM", "The model did not answer. Try again in a moment.");
+      return { draft };
+    }
+  );
+
+  app.post(
+    "/api/v1/mail/threads/:id/deadlines",
+    {
+      preHandler: requireClient,
+      schema: { params: UuidParamsSchema, body: Type.Object({ timeZone: Type.Optional(Type.String({ maxLength: 64 })) }) },
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } }
+    },
+    async (request): Promise<{ deadlines: DeadlineSuggestion[] }> => {
+      const detail = await threadFor((request.params as { id: string }).id, request.auth!.userId);
+      let timeZone = (request.body as { timeZone?: string }).timeZone ?? "UTC";
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone });
+      } catch {
+        timeZone = "UTC";
+      }
+      try {
+        return { deadlines: await writer!.findDeadlines({ subject: detail.thread.subject, messages: detail.messages, now: new Date(), timeZone }) };
+      } catch (err) {
+        request.log.warn({ err }, "deadline extraction failed");
+        throw new AppHttpError(502, "AI_UPSTREAM", "The model did not answer. Try again in a moment.");
+      }
+    }
+  );
+
+  // hides the thread from the inbox until the time given; null brings it back now
+  app.put(
+    "/api/v1/mail/threads/:id/snooze",
+    {
+      preHandler: requireClient,
+      schema: { params: UuidParamsSchema, body: Type.Object({ until: Type.Union([Type.String({ format: "date-time" }), Type.Null()]) }) }
+    },
+    async (request) => {
+      const { until } = request.body as { until: string | null };
+      const at = until ? new Date(until) : null;
+      if (at && (at.getTime() <= Date.now() || at.getTime() > Date.now() + 366 * 86_400_000)) {
+        throw new AppHttpError(400, "INVALID_SNOOZE", "Pick a time in the next year.");
+      }
+      if (!(await mailRepo.setSnooze((request.params as { id: string }).id, request.auth!.userId, at))) {
+        throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
+      }
+      return { snoozedUntil: at ? at.toISOString() : null };
     }
   );
 

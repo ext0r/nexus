@@ -37,6 +37,7 @@ import type {
   StatusComponentKey,
   XccAlertThresholds,
   PcAlertLevel,
+  ReminderStatus,
   PcAlertThresholds,
   XccNodeStatus
 } from "@nexus/shared-types";
@@ -228,6 +229,7 @@ export const emailThreads = pgTable(
     isStarred: boolean("is_starred").notNull().default(false),
     isArchived: boolean("is_archived").notNull().default(false),
     category: text("category").$type<EmailCategory>().notNull().default("primary"),
+    snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [
@@ -257,6 +259,7 @@ export const emailMessages = pgTable(
     isRead: boolean("is_read").notNull().default(false),
     isStarred: boolean("is_starred").notNull().default(false),
     hasAttachments: boolean("has_attachments").notNull().default(false),
+    listUnsubscribe: text("list_unsubscribe"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [
@@ -550,4 +553,19 @@ export const xccAvailabilityEvents = pgTable(
   (table) => [index("xcc_availability_events_node_idx").on(table.nodeId, table.createdAt)]
 );
 
-
+export const reminders = pgTable(
+  "reminders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    notes: text("notes"),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    status: text("status").$type<ReminderStatus>().notNull().default("pending"),
+    threadId: uuid("thread_id").references(() => emailThreads.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("reminders_status_due_idx").on(table.status, table.dueAt), index("reminders_user_idx").on(table.userId)]
+);

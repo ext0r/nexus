@@ -18,7 +18,8 @@ export type NotificationCategory =
   | "xcc_service_alert"
   | "xcc_resource"
   | "security_alert"
-  | "ai_summary";
+  | "ai_summary"
+  | "reminder";
 
 export type NotificationPriority = "low" | "normal" | "high" | "critical";
 
@@ -305,6 +306,8 @@ export interface EmailMessageItem {
   isStarred: boolean;
   hasAttachments: boolean;
   attachments: EmailAttachmentSummary[];
+  /** where the sender takes unsubscribes: a https page and/or a mailto address */
+  unsubscribe: { web: string | null; mail: string | null } | null;
 }
 
 export interface EmailThreadSummary {
@@ -319,6 +322,26 @@ export interface EmailThreadSummary {
   isArchived: boolean;
   category: EmailCategory;
   messageCount: number;
+  snoozedUntil: string | null;
+}
+
+export type ReminderStatus = "pending" | "sent" | "done";
+
+export interface ReminderItem {
+  id: string;
+  title: string;
+  notes: string | null;
+  dueAt: string;
+  status: ReminderStatus;
+  threadId: string | null;
+  createdAt: string;
+}
+
+/** A date the model found in a thread: only a suggestion until the owner adds it as a reminder. */
+export interface DeadlineSuggestion {
+  title: string;
+  dueAt: string;
+  evidence: string;
 }
 
 export interface EmailThreadDetail {
