@@ -12,7 +12,15 @@ public sealed class TrayIcon : IDisposable
     public TrayIcon(Action open, Action refresh, Action signOut, Action quit)
     {
         var iconStream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/nexus.ico"))!.Stream;
-        var menu = new Forms.ContextMenuStrip();
+        // the tray menu matches the in-app popovers: #1E1E24, light text, a soft highlight row
+        var menu = new Forms.ContextMenuStrip
+        {
+            Renderer = new Forms.ToolStripProfessionalRenderer(new DarkMenuColors()) { RoundedEdges = true },
+            BackColor = System.Drawing.Color.FromArgb(0x1E, 0x1E, 0x24),
+            ForeColor = System.Drawing.Color.FromArgb(0xF4, 0xF4, 0xF6),
+            ShowImageMargin = false,
+            Font = new System.Drawing.Font("Segoe UI", 9.5f)
+        };
         menu.Items.Add("Open Nexus", null, (_, _) => open());
         menu.Items.Add("Refresh now", null, (_, _) => refresh());
         menu.Items.Add("Sign out", null, (_, _) => signOut());
@@ -45,4 +53,23 @@ public sealed class TrayIcon : IDisposable
         _icon.Visible = false;
         _icon.Dispose();
     }
+}
+
+/// <summary>Colours for the WinForms tray menu, the one menu WPF does not draw.</summary>
+internal sealed class DarkMenuColors : Forms.ProfessionalColorTable
+{
+    private static readonly System.Drawing.Color Bg = System.Drawing.Color.FromArgb(0x1E, 0x1E, 0x24);
+    private static readonly System.Drawing.Color Hover = System.Drawing.Color.FromArgb(0x2A, 0x2A, 0x31);
+    private static readonly System.Drawing.Color Line = System.Drawing.Color.FromArgb(0x33, 0x33, 0x3A);
+    public override System.Drawing.Color ToolStripDropDownBackground => Bg;
+    public override System.Drawing.Color MenuBorder => Line;
+    public override System.Drawing.Color MenuItemBorder => Hover;
+    public override System.Drawing.Color MenuItemSelected => Hover;
+    public override System.Drawing.Color MenuItemSelectedGradientBegin => Hover;
+    public override System.Drawing.Color MenuItemSelectedGradientEnd => Hover;
+    public override System.Drawing.Color SeparatorDark => Line;
+    public override System.Drawing.Color SeparatorLight => Bg;
+    public override System.Drawing.Color ImageMarginGradientBegin => Bg;
+    public override System.Drawing.Color ImageMarginGradientMiddle => Bg;
+    public override System.Drawing.Color ImageMarginGradientEnd => Bg;
 }

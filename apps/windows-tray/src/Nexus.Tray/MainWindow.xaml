@@ -94,7 +94,7 @@
                     <Border DockPanel.Dock="Top" Background="{StaticResource InputBg}" BorderBrush="{StaticResource InputBorder}"
                             BorderThickness="1" CornerRadius="12" Height="42" Margin="0,14,0,0" x:Name="SearchFrame">
                         <DockPanel Margin="12,0,6,0">
-                            <local:LucideIcon Icon="search" Size="16" Margin="0,0,10,0"/>
+                            <local:LucideIcon Icon="search" Size="16" Margin="0,0,10,0" Foreground="{StaticResource IconDefault}"/>
                             <Border DockPanel.Dock="Right" Background="{StaticResource SurfaceRaised}" BorderBrush="{StaticResource BorderStrong}"
                                     BorderThickness="1" CornerRadius="7" Padding="7,2" VerticalAlignment="Center">
                                 <TextBlock Text="Ctrl K" FontSize="11" Foreground="{StaticResource Text2}"/>

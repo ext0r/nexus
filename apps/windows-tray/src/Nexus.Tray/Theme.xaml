@@ -198,8 +198,20 @@
         <Setter Property="Height" Value="42"/>
     </Style>
 
+    <!-- keyboard focus only: WPF draws this when focus arrives by Tab, never on a mouse click -->
+    <Style x:Key="FocusRing">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border CornerRadius="12" BorderThickness="1.5" BorderBrush="{StaticResource AccentText}" Margin="-2" SnapsToDevicePixels="True"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- secondary action: a quiet raised button -->
     <Style x:Key="GlassButton" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="Background" Value="{StaticResource SurfaceRaised}"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderNested}"/>
@@ -218,7 +230,6 @@
                                 BorderThickness="1" SnapsToDevicePixels="True"/>
                         <!-- hover wash: fades in over whatever background the caller set -->
                         <Border x:Name="Wash" CornerRadius="12" Background="#0FFFFFFF" Opacity="0"/>
-                        <Border x:Name="Focus" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource AccentText}" Visibility="Collapsed"/>
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -239,9 +250,6 @@
                             <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
                             <Setter Property="Cursor" Value="Arrow"/>
                         </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -250,6 +258,7 @@
 
     <!-- primary action: one violet pill per view, a lit top edge, and a soft glow on hover -->
     <Style x:Key="PillButton" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="#FFFFFF"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="13"/>
@@ -269,7 +278,6 @@
                         </Border>
                         <!-- inner top highlight: light catching the upper edge -->
                         <Border CornerRadius="20" BorderThickness="0,1,0,0" BorderBrush="#40FFFFFF"/>
-                        <Border x:Name="Focus" CornerRadius="20" BorderThickness="2" BorderBrush="#FFFFFF" Visibility="Collapsed"/>
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -289,9 +297,6 @@
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
                             <Setter Property="Cursor" Value="Arrow"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -374,9 +379,6 @@
                         <Trigger Property="IsOpen" Value="True">
                             <Trigger.EnterActions><BeginStoryboard><Storyboard>
                                 <DoubleAnimation Storyboard.TargetName="Pop" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.16"/>
-                                <DoubleAnimation Storyboard.TargetName="Pop" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" From="6" To="0" Duration="0:0:0.2">
-                                    <DoubleAnimation.EasingFunction><ExponentialEase EasingMode="EaseOut" Exponent="5"/></DoubleAnimation.EasingFunction>
-                                </DoubleAnimation>
                             </Storyboard></BeginStoryboard></Trigger.EnterActions>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -482,6 +484,7 @@
     </Style>
 
     <Style x:Key="GhostButton" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="{StaticResource Text2}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="13"/>
@@ -492,7 +495,6 @@
                 <ControlTemplate TargetType="Button">
                     <Grid>
                         <Border x:Name="Wash" Background="#0FFFFFFF" CornerRadius="10" Opacity="0"/>
-                        <Border x:Name="Focus" CornerRadius="10" BorderThickness="1" BorderBrush="{StaticResource AccentText}" Visibility="Collapsed"/>
                         <ContentPresenter VerticalAlignment="Center" Margin="12,0"/>
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -505,9 +507,6 @@
                                 <DoubleAnimation Storyboard.TargetName="Wash" Storyboard.TargetProperty="Opacity" Duration="{StaticResource Hover}"/>
                             </Storyboard></BeginStoryboard></Trigger.ExitActions>
                         </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -516,6 +515,7 @@
 
     <!-- sidebar navigation: Lucide name in Tag, label as content; the open page sits on a soft raised pill -->
     <Style x:Key="NavItem" TargetType="RadioButton">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="{StaticResource Text2}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="14"/>
@@ -531,7 +531,6 @@
                         <Border x:Name="Pill" Background="#242429" CornerRadius="12" Opacity="0">
                             <Border CornerRadius="12" BorderThickness="0,1,0,0" BorderBrush="#0FFFFFFF"/>
                         </Border>
-                        <Border x:Name="Focus" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource AccentText}" Visibility="Collapsed"/>
                         <DockPanel Margin="12,0">
                             <local:LucideIcon x:Name="Glyph" Icon="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Size="18"
                                               Foreground="{StaticResource IconDefault}" Margin="0,0,12,0"/>
@@ -559,9 +558,6 @@
                                 <DoubleAnimation Storyboard.TargetName="Pill" Storyboard.TargetProperty="Opacity" Duration="{StaticResource Hover}"/>
                             </Storyboard></BeginStoryboard></Trigger.ExitActions>
                         </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -570,6 +566,7 @@
 
     <!-- folder chips in the mail workspace -->
     <Style x:Key="Chip" TargetType="RadioButton">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="{StaticResource Text2}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="FontSize" Value="12"/>
@@ -598,9 +595,6 @@
                             <Setter TargetName="Box" Property="BorderBrush" Value="#668F7BFE"/>
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
                         </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -609,6 +603,7 @@
 
     <!-- a whole list row as one button, so Tab and Enter reach it like a click; Tag="selected" marks the open one -->
     <Style x:Key="ListItem" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -634,9 +629,6 @@
                             <Setter TargetName="Box" Property="Background" Value="{StaticResource RowSelected}"/>
                             <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource BorderNested}"/>
                         </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -645,6 +637,7 @@
 
     <!-- checkboxes: a dark box with a Lucide check, so no system control shows through -->
     <Style TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Foreground" Value="{StaticResource Text2}"/>
         <Setter Property="FontFamily" Value="{StaticResource Sans}"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -666,9 +659,6 @@
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentText}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

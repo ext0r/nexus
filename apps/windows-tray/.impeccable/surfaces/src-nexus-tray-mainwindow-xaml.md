@@ -28,7 +28,7 @@ FORM: owner-pinned references, seed: none (pinned): "copy the ui exactly and its
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
 
 ## Motion grammar
-Focal moment: the launch loader, the N ribbon's diagonal draws between its two pillars (about 1 s), the dot lands, then the loader crossfades into the app. Supporting: pane slide on opening a thread (280 ms), list rows stagger capped at 8 rows, refresh streak, 150 ms hover fades on every control and card border, 0.98 press scale, menus rise 6 px as they fade in. Reduced motion (the owner's PC): every one of these becomes an opacity fade of 150 to 250 ms; nothing is skipped, nothing loops.
+Focal moment: the launch loader, the N ribbon's diagonal draws between its two pillars (about 1 s), the dot lands, then the loader crossfades into the app. Supporting: pane slide on opening a thread (280 ms), list rows stagger capped at 8 rows, refresh streak, 150 ms hover fades on every control and card border, 0.98 press scale, menus fade in without moving. Reduced motion (the owner's PC): every one of these becomes an opacity fade of 150 to 250 ms; nothing is skipped, nothing loops.
 
 ## Unresolved
 Team and Follow Up chips from the reference have no data behind them and are not shipped. Snooze has no backend and is not shipped.

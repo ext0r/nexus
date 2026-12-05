@@ -43,5 +43,5 @@ Lucide (ISC) only, generated into `LucidePaths.cs` from lucide-static 1.87.0; on
 ## Motion
 
 - Launch: the N ribbon draws (about 1 s), then crossfades into the app.
-- Hover: 150 ms fades on every control and card border. Press: scale 0.98. Menus rise 6 px while fading in (160 to 200 ms).
+- Hover: 150 ms fades on every control and card border. Press: scale 0.98. Menus fade in (160 to 200 ms); they do not move, so reduced motion changes nothing there. Focus rings appear only for keyboard focus.
 - Reduced motion: transitions become fades, and nothing loops.

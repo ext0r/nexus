@@ -103,7 +103,7 @@ public partial class MainWindow
 
     private Button ExpandButton(string label, Action open)
     {
-        var b = new Button { Style = (Style)FindResource("IconButton"), Content = "maximize-2", ToolTip = label, Width = 40, Height = 40 };
+        var b = new Button { Style = (Style)FindResource("IconButton"), Content = new LucideIcon { Icon = "maximize-2", Size = 20 }, ToolTip = label, Width = 40, Height = 40 };
         System.Windows.Automation.AutomationProperties.SetName(b, label);
         b.Click += (_, _) => open();
         return b;
@@ -129,7 +129,8 @@ public partial class MainWindow
 
     private static Border CountBadge(int n, bool violet, Thickness margin) => new()
     {
-        Background = new SolidColorBrush(violet ? ChartPaint.Violet : ChartPaint.Pink),
+        // white 12 px text needs 4.5:1: #7A5CE6 measures 4.67, #B5249E 5.66
+        Background = new SolidColorBrush(violet ? Color.FromRgb(0x7A, 0x5C, 0xE6) : Color.FromRgb(0xB5, 0x24, 0x9E)),
         CornerRadius = new CornerRadius(6),
         MinWidth = 22, Height = 22,
         Padding = new Thickness(5, 0, 5, 0),
