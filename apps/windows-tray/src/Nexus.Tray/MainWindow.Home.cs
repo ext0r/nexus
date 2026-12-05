@@ -103,7 +103,7 @@ public partial class MainWindow
 
     private Button ExpandButton(string label, Action open)
     {
-        var b = new Button { Style = (Style)FindResource("IconButton"), Content = new LucideIcon { Icon = "maximize-2", Size = 20 }, ToolTip = label, Width = 40, Height = 40 };
+        var b = new Button { Style = (Style)FindResource("IconButton"), Content = new LucideIcon { Icon = "maximize-2", Size = 20 }, ContentTemplate = null, ToolTip = label, Width = 40, Height = 40 };
         System.Windows.Automation.AutomationProperties.SetName(b, label);
         b.Click += (_, _) => open();
         return b;
