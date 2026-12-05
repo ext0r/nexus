@@ -183,6 +183,31 @@ public sealed class NexusApiClient : IDisposable
     public Task<ServerActionEnvelope> GetServerActionAsync(string id, CancellationToken ct = default) =>
         SendAsync<ServerActionEnvelope>(HttpMethod.Get, $"api/v1/xcc/actions/{Uri.EscapeDataString(id)}", null, authorized: true, ct);
 
+    public Task<JsonElement> SnoozeThreadAsync(string id, DateTimeOffset? until, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Put, $"api/v1/mail/threads/{Uri.EscapeDataString(id)}/snooze", new { until = until?.ToUniversalTime().ToString("o") }, authorized: true, ct);
+
+    public Task<DraftReply> DraftReplyAsync(string threadId, string? instructions, CancellationToken ct = default) =>
+        SendAsync<DraftReply>(HttpMethod.Post, $"api/v1/mail/threads/{Uri.EscapeDataString(threadId)}/draft",
+            string.IsNullOrWhiteSpace(instructions) ? new { } : new { instructions }, authorized: true, ct);
+
+    public Task<DeadlineList> FindDeadlinesAsync(string threadId, CancellationToken ct = default) =>
+        SendAsync<DeadlineList>(HttpMethod.Post, $"api/v1/mail/threads/{Uri.EscapeDataString(threadId)}/deadlines",
+            new { timeZone = TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var iana) ? iana : "UTC" }, authorized: true, ct);
+
+    public Task<ReminderList> GetRemindersAsync(CancellationToken ct = default) =>
+        SendAsync<ReminderList>(HttpMethod.Get, "api/v1/reminders", null, authorized: true, ct);
+
+    public Task<ReminderEnvelope> CreateReminderAsync(string title, DateTimeOffset dueAt, string? threadId = null, string? notes = null, CancellationToken ct = default) =>
+        SendAsync<ReminderEnvelope>(HttpMethod.Post, "api/v1/reminders", threadId is null
+            ? new { title, dueAt = dueAt.ToUniversalTime().ToString("o"), notes }
+            : new { title, dueAt = dueAt.ToUniversalTime().ToString("o"), notes, threadId }, authorized: true, ct);
+
+    public Task<ReminderEnvelope> UpdateReminderAsync(string id, object patch, CancellationToken ct = default) =>
+        SendAsync<ReminderEnvelope>(HttpMethod.Patch, $"api/v1/reminders/{Uri.EscapeDataString(id)}", patch, authorized: true, ct);
+
+    public Task<JsonElement> DeleteReminderAsync(string id, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Delete, $"api/v1/reminders/{Uri.EscapeDataString(id)}", null, authorized: true, ct);
+
     public Task<JsonElement> SetPcThresholdsAsync(string hostId, PcAlertThresholds t, CancellationToken ct = default) =>
         SendAsync<JsonElement>(HttpMethod.Patch, $"api/v1/pc/hosts/{Uri.EscapeDataString(hostId)}/thresholds", t, authorized: true, ct);
 

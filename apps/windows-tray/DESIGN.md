@@ -46,3 +46,8 @@ Lucide (ISC) only, generated into `LucidePaths.cs` from lucide-static 1.87.0; on
 - Launch: the N ribbon draws (about 1 s), then crossfades into the app.
 - Hover: 150 ms fades on every control and card border. Press: scale 0.98. Menus fade in (160 to 200 ms); they do not move, so reduced motion changes nothing there. Focus rings appear only for keyboard focus.
 - Reduced motion: transitions become fades, and nothing loops.
+- Alerts: a card past a threshold gets a 1.5 px amber (#F59E0B) or red (#EF4444) edge that pulses three times once, then holds; static under reduced motion.
+
+## Menus over pickers
+
+Choices (snooze times, reminder times, folders) open as the dark Popover menu from a glass button; the system ComboBox is not used, because its chrome ignores the theme.

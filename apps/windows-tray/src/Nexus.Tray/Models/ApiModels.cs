@@ -50,7 +50,8 @@ public sealed record EmailThreadSummary(
     int UnreadCount,
     bool IsStarred,
     string Category,
-    int MessageCount = 1);
+    int MessageCount = 1,
+    string? SnoozedUntil = null);
 
 public sealed record ThreadList(IReadOnlyList<EmailThreadSummary> Threads);
 
@@ -65,7 +66,8 @@ public sealed record EmailMessage(
     string? BodyHtmlSanitized,
     string ReceivedAt,
     IReadOnlyList<EmailAttachment> Attachments,
-    IReadOnlyList<string>? CcAddrs = null)
+    IReadOnlyList<string>? CcAddrs = null,
+    UnsubscribeInfo? Unsubscribe = null)
 {
     public IReadOnlyList<string> Cc => CcAddrs ?? [];
 }
@@ -205,3 +207,11 @@ public sealed record ApiErrorEnvelope(ApiErrorBody Error);
 public sealed record ProfileInfo(string Username, string DisplayName, string? AvatarUpdatedAt);
 public sealed record AvatarPicture(string Mime, string Data, string UpdatedAt);
 public sealed record SenderAvatars(IReadOnlyDictionary<string, AvatarPicture> Avatars, IReadOnlyList<string> Pending);
+
+public sealed record UnsubscribeInfo(string? Web, string? Mail);
+public sealed record DraftReply(string Draft);
+public sealed record DeadlineSuggestion(string Title, string DueAt, string Evidence);
+public sealed record DeadlineList(IReadOnlyList<DeadlineSuggestion> Deadlines);
+public sealed record ReminderItem(string Id, string Title, string? Notes, string DueAt, string Status, string? ThreadId, string CreatedAt);
+public sealed record ReminderList(IReadOnlyList<ReminderItem> Reminders);
+public sealed record ReminderEnvelope(ReminderItem Reminder);

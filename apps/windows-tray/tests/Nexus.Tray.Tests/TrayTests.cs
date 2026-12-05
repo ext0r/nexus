@@ -338,4 +338,18 @@ public class RemoteControlTests
         Assert.Equal("No delivery date yet", MainWindow.Countdown(P("in_transit", null), today));
         Assert.Equal("Delivered", MainWindow.Countdown(P("delivered", null), today));
     }
+
+    [Theory]
+    [InlineData("2026-12-05T09:30:00-05:00")] // Saturday morning
+    [InlineData("2026-12-07T16:59:00-05:00")] // Monday before 5 PM
+    [InlineData("2026-12-09T23:10:00-05:00")] // Wednesday night
+    public void WhenChoicesAreAllInTheFutureAndInOrder(string nowText)
+    {
+        var now = DateTimeOffset.Parse(nowText, System.Globalization.CultureInfo.InvariantCulture);
+        var choices = MainWindow.WhenChoices(now);
+        Assert.True(choices.Count >= 2);
+        Assert.All(choices, c => Assert.True(c.At > now, c.Label));
+        Assert.Equal(choices.OrderBy(c => c.At).Select(c => c.Label), choices.Select(c => c.Label));
+        Assert.Equal(DayOfWeek.Monday, choices[^1].At.DayOfWeek);
+    }
 }

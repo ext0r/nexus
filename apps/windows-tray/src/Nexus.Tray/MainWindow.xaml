@@ -156,6 +156,7 @@
                             </RadioButton>
                             <RadioButton x:Name="NavPackages" Style="{StaticResource NavItem}" Tag="package" Content="Packages" Checked="Nav_Checked"/>
                             <RadioButton x:Name="NavAsk" Style="{StaticResource NavItem}" Tag="message-square" Content="Ask Nexus" Checked="Nav_Checked"/>
+                            <RadioButton x:Name="NavTasks" Style="{StaticResource NavItem}" Tag="list-todo" Content="Tasks" Checked="Nav_Checked"/>
 
                             <TextBlock Text="DEVICES" Style="{StaticResource MenuLabel}"/>
                             <RadioButton x:Name="NavPc" Style="{StaticResource NavItem}" Tag="monitor" Content="This PC" Checked="Nav_Checked"/>

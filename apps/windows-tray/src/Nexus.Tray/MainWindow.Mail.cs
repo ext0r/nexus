@@ -27,6 +27,7 @@ public partial class MainWindow
         ("unread", "Unread", "archived=false&unreadOnly=true", true, "Only unread conversations"),
         ("starred", "Starred", "starredOnly=true", false, ""),
         ("archived", "Archived", "archived=true", false, ""),
+        ("snoozed", "Snoozed", "archived=false&snoozed=true", false, ""),
         ("delivery", "Deliveries", "archived=false&category=delivery", false, ""),
         ("finance", "Finance", "archived=false&category=finance", false, ""),
         ("infrastructure", "Infrastructure", "archived=false&category=infrastructure", false, ""),
@@ -485,6 +486,7 @@ public partial class MainWindow
         more.ContextMenu = new ContextMenu();
         AddMenu(more.ContextMenu, "Mark unread", () => _ = FlagAsync(new { isRead = false }, reopen: false), "mail");
         AddMenu(more.ContextMenu, "Delete", () => _ = DeleteSelectedAsync(), "trash-2");
+        AddReaderExtras(detail, _toolActions, more.ContextMenu);
         more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; more.ContextMenu.IsOpen = true; };
         _toolActions.Children.Add(more);
 
@@ -503,6 +505,14 @@ public partial class MainWindow
             DockPanel.SetDock(send, Dock.Right);
             send.Margin = new Thickness(0);
             row.Children.Add(send);
+            // the model only fills this box; typed text first becomes its instruction
+            var draft = Glass("Draft with AI", async b => await DraftReplyAsync(b, detail));
+            draft.ToolTip = "Writes a reply you can edit. Type a few words first to steer it, e.g. \"yes, but Friday instead\".";
+            draft.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new LucideIcon { Icon = "sparkles", Size = 15, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Res("AccentText") }, new TextBlock { Text = "Draft with AI", VerticalAlignment = VerticalAlignment.Center } } };
+            System.Windows.Automation.AutomationProperties.SetName(draft, "Draft with AI");
+            draft.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(draft, Dock.Right);
+            row.Children.Add(draft);
             row.Children.Add(new TextBlock { Text = "To " + string.Join(", ", to), Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             replyArea.Children.Add(row);
         }
@@ -520,6 +530,7 @@ public partial class MainWindow
         meta.Children.Add(new TextBlock { Text = detail.Messages.Count == 1 ? "1 message" : $"{detail.Messages.Count} messages", Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         body.Children.Add(meta);
         if (!_summaryOff) body.Children.Add(SummaryCard(detail));
+        if (DeadlineCard(detail) is { } deadlines) body.Children.Add(deadlines);
         foreach (var m in detail.Messages) body.Children.Add(MessageCard(m, detail));
         _readerScroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         dock.Children.Add(_readerScroll);

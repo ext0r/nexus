@@ -290,10 +290,10 @@ public partial class MainWindow : Window
             _mailDirty = true;
 
             foreach (var p in Tracking.PackageChanges(_lastPackageStatus, _packages))
-                Notify?.Invoke(Tracking.PackageTitle(p), Tracking.PackageState(p.Status).Label);
+                Alert(Tracking.PackageTitle(p), Tracking.PackageState(p.Status).Label);
             var fresh = Tracking.NewUnread(_lastUnread, _threads);
-            if (fresh.Count == 1) Notify?.Invoke("New mail", fresh[0].Subject);
-            else if (fresh.Count > 1) Notify?.Invoke("New mail", $"{fresh.Count} new unread threads");
+            if (fresh.Count == 1) Alert("New mail", fresh[0].Subject);
+            else if (fresh.Count > 1) Alert("New mail", $"{fresh.Count} new unread threads");
 
             _lastPackageStatus = _packages.ToDictionary(p => p.Id, p => p.Status);
             _lastUnread = _threads.Where(t => t.UnreadCount > 0).Select(t => t.Id).ToHashSet();
@@ -302,6 +302,7 @@ public partial class MainWindow : Window
             RenderView();
             Motion.Scan(ScanStreak, Panel.ActualWidth);
             _ = LoadSenderPicturesAsync();
+            _ = LoadRemindersAsync();
             _ = ReloadSheetAsync();
         }
         catch (NexusApiException ex) when (ex.Status == 401)
@@ -346,6 +347,7 @@ public partial class MainWindow : Window
         else if (NavAsk.IsChecked == true) RenderAssistant();
         else if (NavControl.IsChecked == true) RenderControl();
         else if (NavSettings.IsChecked == true) RenderSettings();
+        else if (NavTasks.IsChecked == true) RenderTasks();
         else RenderHome(unread);
     }
 
@@ -354,6 +356,12 @@ public partial class MainWindow : Window
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         var ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
+        if (!_scratchHotkey && ctrl && (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0 && e.Key == System.Windows.Input.Key.N)
+        {
+            ToggleScratchpad();
+            e.Handled = true;
+            return;
+        }
         if (ctrl && e.Key == System.Windows.Input.Key.K && DashboardView.Visibility == Visibility.Visible)
         {
             OpenPalette();

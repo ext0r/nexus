@@ -84,7 +84,7 @@ public partial class MainWindow
         var views = new (string Icon, string Name, RadioButton Nav)[]
         {
             ("house", "Home", NavOverview), ("mail", "Inbox", NavInbox), ("package", "Packages", NavPackages), ("message-square", "Ask Nexus", NavAsk),
-            ("monitor", "This PC", NavPc), ("screen-share", "Remote control", NavControl), ("cloud", "Servers", NavServers), ("settings", "Settings", NavSettings)
+            ("monitor", "This PC", NavPc), ("screen-share", "Remote control", NavControl), ("cloud", "Servers", NavServers), ("list-todo", "Tasks", NavTasks), ("settings", "Settings", NavSettings)
         };
         items.AddRange(views.Where(v => Hit(v.Name, "go " + v.Name)).Select(v => new PaletteItem("Go to", v.Icon, v.Name, "", () => Go(v.Nav))));
 
@@ -93,6 +93,8 @@ public partial class MainWindow
             new("Actions", "square-pen", "New email", "Write from any account", () => { NavInbox.IsChecked = true; ShowPane(MailPane.Compose); return Task.CompletedTask; }),
             new("Actions", "sparkles", "Summarize now", "Write a fresh briefing", () => { NavOverview.IsChecked = true; return SummarizeNowAsync(); }),
             new("Actions", "refresh-cw", "Refresh", "Check mail, packages and machines now", RefreshNowAsync),
+            new("Actions", "timer", _focusPhase is null ? "Start focus" : "Stop focus", $"{FocusMinutes}-minute Pomodoro; pop-ups wait", () => { NavTasks.IsChecked = true; if (_focusPhase is null) StartFocus("focus", FocusMinutes); else StopFocus(); return Task.CompletedTask; }),
+            new("Actions", "notebook-pen", "Scratchpad", "Ctrl+Shift+N, from anywhere", () => { ToggleScratchpad(); return Task.CompletedTask; }),
             new("Actions", "palette", "Change accent colour", "Settings", () => Go(NavSettings)),
         };
         // this machine's remote actions; the risky ones keep their confirmation
@@ -114,6 +116,12 @@ public partial class MainWindow
         items.AddRange(_packages.Where(p => Hit(Tracking.PackageTitle(p), p.TrackingNumber, p.CarrierName)).Take(4)
             .Select(p => new PaletteItem("Packages", "package", Tracking.PackageTitle(p), $"{p.CarrierName}, {Tracking.PackageState(p.Status).Label}", () => OpenPackageAsync(p.Id))));
 
+        var soon = WhenChoices(DateTimeOffset.Now)[0];
+        items.Add(new("Tasks", "bell", "Remind me: " + q, soon.Label + ", on your phone", async () =>
+        {
+            try { await _api!.CreateReminderAsync(q, soon.At); CheckedLine.Text = "Reminder set: " + soon.Label + "."; await LoadRemindersAsync(); }
+            catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; }
+        }));
         items.Add(new("Ask Nexus", "message-square", q, "Ask Nexus this", async () => { NavAsk.IsChecked = true; await SendChatAsync(q); }));
         return items;
     }

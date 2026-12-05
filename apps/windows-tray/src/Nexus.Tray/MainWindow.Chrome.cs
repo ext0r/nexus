@@ -17,6 +17,9 @@ public partial class MainWindow
         // a frameless window would maximize over the taskbar; clamp it to the monitor's work area
         HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
 
+        // Ctrl+Shift+N from any app; if another app already owns it, the shortcut still works inside Nexus
+        _scratchHotkey = RegisterHotKey(new WindowInteropHelper(this).Handle, ScratchHotkeyId, 0x0002 | 0x0004 | 0x4000 /* CTRL | SHIFT | NOREPEAT */, 0x4E /* N */);
+
         // status messages fade back to nothing after a few seconds
         _statusClear = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         _statusClear.Tick += (_, _) => { _statusClear.Stop(); CheckedLine.Text = ""; };
@@ -46,7 +49,13 @@ public partial class MainWindow
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int WM_GETMINMAXINFO = 0x0024;
+        const int WM_GETMINMAXINFO = 0x0024, WM_HOTKEY = 0x0312;
+        if (msg == WM_HOTKEY && wParam.ToInt32() == ScratchHotkeyId)
+        {
+            ToggleScratchpad();
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg != WM_GETMINMAXINFO) return IntPtr.Zero;
         var monitor = MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -65,6 +74,18 @@ public partial class MainWindow
     [StructLayout(LayoutKind.Sequential)] private struct MINMAXINFO { public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
     [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
 
+    private const int ScratchHotkeyId = 0x4E58;
+    private bool _scratchHotkey;
+    private ScratchpadWindow? _scratchpad;
+
+    private void ToggleScratchpad()
+    {
+        _scratchpad ??= new ScratchpadWindow();
+        if (_scratchpad.IsVisible && _scratchpad.IsActive) _scratchpad.Hide();
+        else _scratchpad.ShowAndFocus();
+    }
+
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 }
