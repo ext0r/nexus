@@ -327,6 +327,9 @@ export interface EmailThreadSummary {
 
 export type ReminderStatus = "pending" | "sent" | "done";
 
+/** A repeating reminder keeps one row: when it fires, or is ticked done, its time moves to the next one. */
+export type ReminderRepeat = "daily" | "weekdays" | "weekly" | "monthly";
+
 export interface ReminderItem {
   id: string;
   title: string;
@@ -335,6 +338,21 @@ export interface ReminderItem {
   status: ReminderStatus;
   threadId: string | null;
   createdAt: string;
+  repeat: ReminderRepeat | null;
+}
+
+export type ScheduledSendStatus = "pending" | "sending" | "sent" | "failed";
+
+/** An email the owner wrote and set to go out later. */
+export interface ScheduledSendItem {
+  id: string;
+  accountId: string;
+  replyToThreadId: string | null;
+  to: string[];
+  subject: string;
+  sendAt: string;
+  status: ScheduledSendStatus;
+  error: string | null;
 }
 
 /** A date the model found in a thread: only a suggestion until the owner adds it as a reminder. */

@@ -70,6 +70,15 @@ describe("snooze and reminder routes", () => {
       expect(moved.json<{ reminder: ReminderItem }>().reminder.status).toBe("pending");
       await app.inject({ method: "PATCH", url: `/api/v1/reminders/${id}`, headers, payload: { done: true } });
       expect((await app.inject({ method: "GET", url: "/api/v1/reminders", headers })).json<{ reminders: ReminderItem[] }>().reminders).toEqual([]);
+
+      // done on a repeating reminder moves it to the next day instead of closing it
+      const due = new Date(Date.now() + 3_600_000);
+      const daily = (await app.inject({ method: "POST", url: "/api/v1/reminders", headers, payload: { title: "Meds", dueAt: due.toISOString(), repeat: "daily", timeZone: "UTC" } })).json<{ reminder: ReminderItem }>().reminder;
+      expect(daily.repeat).toBe("daily");
+      const ticked = (await app.inject({ method: "PATCH", url: `/api/v1/reminders/${daily.id}`, headers, payload: { done: true } })).json<{ reminder: ReminderItem }>().reminder;
+      expect(ticked.status).toBe("pending");
+      expect(new Date(ticked.dueAt).getTime()).toBe(due.getTime() + 86_400_000);
+      await app.inject({ method: "DELETE", url: `/api/v1/reminders/${daily.id}`, headers });
       const strange = await app.inject({ method: "POST", url: "/api/v1/reminders", headers, payload: { title: "x", dueAt: new Date().toISOString(), threadId: "00000000-0000-4000-8000-000000000000" } });
       expect(strange.statusCode).toBe(404);
     } finally {

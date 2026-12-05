@@ -4,7 +4,7 @@ import type { PackageRepository } from "../packages/package.repository.js";
 import type { PackageTrackingService } from "../packages/tracking.service.js";
 import type { PcRepository } from "../pc/pc.repository.js";
 import type { XccRepository } from "../xcc/xcc.repository.js";
-import type { ReminderRepository } from "../reminders/reminders.js";
+import { REPEATS, validTimeZone, type ReminderRepository } from "../reminders/reminders.js";
 import { NEEDS_CONFIRM, type ControlKind, type RemoteControl } from "../control/remote-control.js";
 
 export interface ChatTurn {
@@ -116,7 +116,8 @@ export const ASSISTANT_TOOLS = [
     "Add a reminder that pushes to the owner's phone at the given time.",
     {
       title: { type: "string", description: "What to remind about, short." },
-      dueAt: { type: "string", description: "When, ISO 8601 with the owner's UTC offset, e.g. 2026-12-05T17:00:00-05:00." }
+      dueAt: { type: "string", description: "When (the first time, if it repeats), ISO 8601 with the owner's UTC offset, e.g. 2026-12-05T17:00:00-05:00." },
+      repeat: { type: "string", enum: ["daily", "weekdays", "weekly", "monthly"], description: "Only when the owner asked for a repeating reminder." }
     },
     ["title", "dueAt"]
   ),
@@ -175,7 +176,7 @@ export class Assistant {
     const actions: AssistantAction[] = [];
     const pending: PendingControl[] = [];
     const screenshots: PendingControl[] = [];
-    const out = { actions, pending, screenshots };
+    const out = { actions, pending, screenshots, timeZone: opts.timeZone };
     let model = this.deps.config.OPENROUTER_MODELS[0] ?? "";
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -250,7 +251,7 @@ export class Assistant {
     userId: string,
     name: string,
     args: Args,
-    out: { actions: AssistantAction[]; pending: PendingControl[]; screenshots: PendingControl[] }
+    out: { actions: AssistantAction[]; pending: PendingControl[]; screenshots: PendingControl[]; timeZone?: string | undefined }
   ): Promise<unknown> {
     const { mailRepo, packageRepo, trackingService, pcRepo, xccRepo, control, reminderRepo } = this.deps;
     const actions = out.actions;
@@ -352,7 +353,7 @@ export class Assistant {
         if (!reminderRepo) return { error: "Reminders are not set up." };
         const at = this.deps.now?.() ?? new Date();
         const items = await reminderRepo.list(userId, false);
-        return items.slice(0, 30).map((r) => ({ title: r.title, due: iso(r.dueAt), overdue: r.dueAt < at, status: r.status }));
+        return items.slice(0, 30).map((r) => ({ title: r.title, due: iso(r.dueAt), overdue: r.dueAt < at, status: r.status, repeat: r.repeat }));
       }
 
       case "add_reminder": {
@@ -365,9 +366,10 @@ export class Assistant {
         if (dueAt.getTime() < at.getTime() - 60_000 || dueAt.getTime() > at.getTime() + 400 * 86_400_000) {
           return { error: "That time is in the past or more than 400 days away." };
         }
-        const r = await reminderRepo.create({ userId, title, notes: null, dueAt, threadId: null });
-        actions.push({ tool: name, summary: `Reminder: ${r.title}` });
-        return { ok: true, title: r.title, due: iso(r.dueAt) };
+        const repeat = REPEATS.find((x) => x === str(args.repeat)) ?? null;
+        const r = await reminderRepo.create({ userId, title, notes: null, dueAt, threadId: null, repeat, timeZone: repeat ? validTimeZone(out.timeZone) : null });
+        actions.push({ tool: name, summary: `Reminder: ${r.title}${repeat ? `, ${repeat}` : ""}` });
+        return { ok: true, title: r.title, due: iso(r.dueAt), repeat };
       }
 
       case "pc_machines":

@@ -1,3 +1,4 @@
+import type { ScheduledSendRepository } from "./modules/mail/scheduled.js";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -62,6 +63,8 @@ export interface AppDependencies {
   assistant?: Assistant;
   control?: RemoteControl;
   reminderRepo?: ReminderRepository;
+  scheduledSendRepo?: ScheduledSendRepository;
+  scheduledSendIntervalMs?: number;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
@@ -188,7 +191,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       mailRepo: deps.mailRepo,
       syncService: deps.mailSyncService,
       ...(deps.mailOAuthExchanger ? { oauthExchanger: deps.mailOAuthExchanger } : {}),
-      ...(deps.enqueueAccountSync ? { enqueueAccountSync: deps.enqueueAccountSync } : {})
+      ...(deps.enqueueAccountSync ? { enqueueAccountSync: deps.enqueueAccountSync } : {}),
+      ...(deps.scheduledSendRepo ? { scheduledSendRepo: deps.scheduledSendRepo } : {}),
+      ...(deps.scheduledSendIntervalMs ? { scheduledSendIntervalMs: deps.scheduledSendIntervalMs } : {})
     });
   }
 

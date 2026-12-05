@@ -37,7 +37,9 @@ import type {
   StatusComponentKey,
   XccAlertThresholds,
   PcAlertLevel,
+  ReminderRepeat,
   ReminderStatus,
+  ScheduledSendStatus,
   PcAlertThresholds,
   XccNodeStatus
 } from "@nexus/shared-types";
@@ -565,7 +567,33 @@ export const reminders = pgTable(
     dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
     status: text("status").$type<ReminderStatus>().notNull().default("pending"),
     threadId: uuid("thread_id").references(() => emailThreads.id, { onDelete: "set null" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    repeat: text("repeat").$type<ReminderRepeat>(),
+    // IANA zone the repeat follows, so "every day at 9" stays 9 across DST
+    timeZone: text("time_zone")
   },
   (table) => [index("reminders_status_due_idx").on(table.status, table.dueAt), index("reminders_user_idx").on(table.userId)]
+);
+
+export const scheduledSends = pgTable(
+  "scheduled_sends",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => emailAccounts.id, { onDelete: "cascade" }),
+    replyToThreadId: uuid("reply_to_thread_id").references(() => emailThreads.id, { onDelete: "set null" }),
+    to: jsonb("to_addrs").$type<string[]>().notNull(),
+    cc: jsonb("cc_addrs").$type<string[]>().notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
+    status: text("status").$type<ScheduledSendStatus>().notNull().default("pending"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("scheduled_sends_status_idx").on(table.status, table.sendAt), index("scheduled_sends_user_idx").on(table.userId)]
 );

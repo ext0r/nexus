@@ -30,6 +30,7 @@ import type { MailSyncService } from "./sync.service.js";
 import { createThreadSummarizer, type ThreadSummarizer } from "./summary.js";
 import { parseUnsubscribe } from "./unsubscribe.js";
 import { createMailWriter, type MailWriter } from "./writer.js";
+import { toScheduledSendItem, type ScheduledSendRepository } from "./scheduled.js";
 
 const UuidRegex = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
@@ -100,7 +101,9 @@ const SendBodySchema = Type.Object({
   to: Type.Array(Address, { minItems: 1, maxItems: 50 }),
   cc: Type.Optional(Type.Array(Address, { maxItems: 50 })),
   subject: Type.String({ maxLength: 500 }),
-  body: Type.String({ maxLength: 200_000 })
+  body: Type.String({ maxLength: 200_000 }),
+  // set to send later: the server holds it and sends it at this time
+  sendAt: Type.Optional(Type.String({ format: "date-time" }))
 });
 
 const OAuthCallbackQuerySchema = Type.Object({
@@ -155,6 +158,9 @@ export interface MailRoutesDeps {
   enqueueAccountSync?: (accountId: string) => Promise<void>;
   summarizeThread?: ThreadSummarizer;
   mailWriter?: MailWriter;
+  scheduledSendRepo?: ScheduledSendRepository;
+  /** how often due scheduled sends are checked (tests shorten it) */
+  scheduledSendIntervalMs?: number;
 }
 
 const SenderAvatarQuerySchema = Type.Object({
@@ -739,6 +745,34 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
     }
   );
 
+  type Outgoing = { accountId?: string | undefined; replyToThreadId?: string | undefined; to: string[]; cc: string[]; subject: string; body: string };
+
+  /** Which account sends it and, for a reply, what it answers. */
+  const resolveSender = async (userId: string, msg: Pick<Outgoing, "accountId" | "replyToThreadId">) => {
+    if (msg.replyToThreadId) {
+      const detail = await mailRepo.getThreadDetail(msg.replyToThreadId, userId);
+      const last = detail?.messages.at(-1);
+      if (!detail || !last) throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
+      return { account: detail.account, reply: { providerThreadId: detail.thread.providerThreadId, providerMessageId: last.providerMessageId } };
+    }
+    const account = msg.accountId ? await mailRepo.findAccountById(msg.accountId, userId) : null;
+    if (!account) throw new AppHttpError(400, "ACCOUNT_REQUIRED", "Choose which account to send from.");
+    return { account, reply: undefined };
+  };
+
+  const deliver = async (userId: string, msg: Outgoing): Promise<void> => {
+    const { account, reply } = await resolveSender(userId, msg);
+    const from = account.displayName && account.displayName !== account.emailAddress
+      ? `${account.displayName.replace(/["\r\n]/g, "")} <${account.emailAddress}>`
+      : account.emailAddress;
+    await withProvider(account, async (adapter, creds) => {
+      if (!adapter.send) throw new AppHttpError(501, "PROVIDER_UNSUPPORTED", "This account type cannot send from Nexus.");
+      return adapter.send(creds, { from, to: msg.to, cc: msg.cc, subject: msg.subject, body: msg.body, ...(reply ? { reply } : {}) });
+    });
+    // the sent copy arrives through the next sync; ask for it now
+    void triggerAccountSync(account.id).catch(() => {});
+  };
+
   // the owner's own send: only a person pressing Send reaches this, the assistant has no tool for it
   app.post(
     "/api/v1/mail/send",
@@ -749,43 +783,69 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
     },
     async (request) => {
       const userId = request.auth!.userId;
-      const body = request.body as { accountId?: string; replyToThreadId?: string; to: string[]; cc?: string[]; subject: string; body: string };
+      const body = request.body as { accountId?: string; replyToThreadId?: string; to: string[]; cc?: string[]; subject: string; body: string; sendAt?: string };
       const bad = [...body.to, ...(body.cc ?? [])].find((a) => !EMAIL_ADDRESS.test(a.trim()));
       if (bad !== undefined) throw new AppHttpError(400, "BAD_ADDRESS", `"${bad}" is not an email address.`);
-      const subject = body.subject.replace(/[\r\n]+/g, " ").trim();
+      const msg: Outgoing = {
+        accountId: body.accountId,
+        replyToThreadId: body.replyToThreadId,
+        to: body.to.map((a) => a.trim()),
+        cc: (body.cc ?? []).map((a) => a.trim()),
+        subject: body.subject.replace(/[\r\n]+/g, " ").trim(),
+        body: body.body
+      };
 
-      let account: EmailAccountRecord | null;
-      let reply: { providerThreadId: string; providerMessageId: string } | undefined;
-      if (body.replyToThreadId) {
-        const detail = await mailRepo.getThreadDetail(body.replyToThreadId, userId);
-        const last = detail?.messages.at(-1);
-        if (!detail || !last) throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
-        account = detail.account;
-        reply = { providerThreadId: detail.thread.providerThreadId, providerMessageId: last.providerMessageId };
-      } else {
-        account = body.accountId ? await mailRepo.findAccountById(body.accountId, userId) : null;
-        if (!account) throw new AppHttpError(400, "ACCOUNT_REQUIRED", "Choose which account to send from.");
+      if (body.sendAt !== undefined) {
+        const repo = deps.scheduledSendRepo;
+        if (!repo) throw new AppHttpError(501, "SCHEDULE_UNAVAILABLE", "Send later is not set up on this server.");
+        const sendAt = new Date(body.sendAt);
+        if (Number.isNaN(sendAt.getTime()) || sendAt.getTime() > Date.now() + 366 * 86_400_000) {
+          throw new AppHttpError(400, "INVALID_SEND_AT", "Pick a time within the next year.");
+        }
+        const { account } = await resolveSender(userId, msg); // fail now, not at send time, for a wrong account or thread
+        const scheduled = await repo.create({
+          userId, accountId: account.id, replyToThreadId: msg.replyToThreadId ?? null,
+          to: msg.to, cc: msg.cc, subject: msg.subject, body: msg.body, sendAt
+        });
+        return { ok: true, scheduled: toScheduledSendItem(scheduled) };
       }
 
-      const from = account.displayName && account.displayName !== account.emailAddress
-        ? `${account.displayName.replace(/["\r\n]/g, "")} <${account.emailAddress}>`
-        : account.emailAddress;
-      await withProvider(account, async (adapter, creds) => {
-        if (!adapter.send) throw new AppHttpError(501, "PROVIDER_UNSUPPORTED", "This account type cannot send from Nexus.");
-        return adapter.send(creds, {
-          from,
-          to: body.to.map((a) => a.trim()),
-          cc: (body.cc ?? []).map((a) => a.trim()),
-          subject,
-          body: body.body,
-          ...(reply ? { reply } : {})
-        });
-      });
-      // the sent copy arrives through the next sync; ask for it now
-      void triggerAccountSync(account.id).catch(() => {});
+      await deliver(userId, msg);
       return { ok: true };
     }
   );
+
+  if (deps.scheduledSendRepo) {
+    const repo = deps.scheduledSendRepo;
+    const drain = async (): Promise<void> => {
+      for (const due of await repo.claimDue(new Date())) {
+        try {
+          await deliver(due.userId, {
+            accountId: due.accountId, replyToThreadId: due.replyToThreadId ?? undefined,
+            to: due.to, cc: due.cc, subject: due.subject, body: due.body
+          });
+          await repo.finish(due.id, "sent", null);
+        } catch (err) {
+          app.log.warn({ err, scheduledSendId: due.id }, "scheduled send failed");
+          await repo.finish(due.id, "failed", err instanceof Error ? err.message.slice(0, 500) : "Sending failed.");
+        }
+      }
+    };
+    const timer = setInterval(() => void drain().catch((err) => app.log.warn({ err }, "scheduled send loop failed")), deps.scheduledSendIntervalMs ?? 30_000);
+    timer.unref();
+    app.addHook("onClose", async () => clearInterval(timer));
+
+    app.get("/api/v1/mail/scheduled", { preHandler: requireClient }, async (request) => ({
+      scheduled: (await repo.list(request.auth!.userId, new Date())).map(toScheduledSendItem)
+    }));
+
+    app.delete("/api/v1/mail/scheduled/:id", { preHandler: requireClient, schema: { params: UuidParamsSchema } }, async (request) => {
+      if (!(await repo.cancel((request.params as { id: string }).id, request.auth!.userId))) {
+        throw new AppHttpError(404, "SCHEDULED_NOT_FOUND", "That email has already gone out or was cancelled.");
+      }
+      return { ok: true };
+    });
+  }
 
   // Public Google Cloud Pub/Sub push webhook for Gmail
   app.post("/api/v1/webhooks/gmail", async (request, reply) => {

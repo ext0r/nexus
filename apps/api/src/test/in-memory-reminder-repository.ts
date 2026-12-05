@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ReminderRecord, ReminderRepository } from "../modules/reminders/reminders.js";
+import type { NewReminder, ReminderRecord, ReminderRepository } from "../modules/reminders/reminders.js";
 
 export class InMemoryReminderRepository implements ReminderRepository {
   rows: ReminderRecord[] = [];
@@ -8,13 +8,13 @@ export class InMemoryReminderRepository implements ReminderRepository {
     return this.rows.filter((r) => r.userId === userId && (includeDone || r.status !== "done")).sort((a, b) => +a.dueAt - +b.dueAt);
   }
 
-  async create(input: { userId: string; title: string; notes: string | null; dueAt: Date; threadId: string | null }) {
-    const row: ReminderRecord = { id: randomUUID(), status: "pending", createdAt: new Date(), ...input };
+  async create(input: NewReminder) {
+    const row: ReminderRecord = { id: randomUUID(), status: "pending", createdAt: new Date(), ...input, repeat: input.repeat ?? null, timeZone: input.timeZone ?? null };
     this.rows.push(row);
     return row;
   }
 
-  async update(id: string, userId: string, patch: Partial<Pick<ReminderRecord, "title" | "notes" | "dueAt" | "status">>) {
+  async update(id: string, userId: string, patch: Partial<ReminderRecord>) {
     const row = this.rows.find((r) => r.id === id && r.userId === userId);
     if (!row) return null;
     Object.assign(row, patch);

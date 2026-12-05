@@ -12,6 +12,7 @@ import { loadConfig } from "../../../config/env.js";
 import { InMemoryAuthRepository } from "../../../test/in-memory-auth-repository.js";
 import { InMemoryMailRepository } from "../../../test/in-memory-mail-repository.js";
 import { InMemoryNotificationRepository } from "../../../test/in-memory-notification-repository.js";
+import { InMemoryScheduledSendRepository } from "../../../test/in-memory-scheduled-send-repository.js";
 import { NotificationDispatcher } from "../../notifications/dispatcher.js";
 import { RealtimeHub } from "../../realtime/hub.js";
 import { GmailAdapter } from "../providers/gmail.adapter.js";
@@ -255,6 +256,7 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
       }
     };
 
+    const scheduledSendRepo = new InMemoryScheduledSendRepository();
     const app = await buildApp({
       config,
       authRepo,
@@ -263,6 +265,8 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
       mailRepo,
       mailSyncService: syncService,
       mailOAuthExchanger: mockOAuthExchanger,
+      scheduledSendRepo,
+      scheduledSendIntervalMs: 20,
       healthChecker: {
         async checkDatabase() {
           return "ok";
@@ -456,6 +460,25 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
         payload: { accountId: imapRes.json<{ account: { id: string } }>().account.id, to: ["a@b.com"], subject: "x", body: "x" }
       });
       expect(imapSend.statusCode).toBe(501);
+
+      // 6b2. Send later: held by the server, sent by the loop once due; a future one can be cancelled
+      const later = await app.inject({
+        method: "POST", url: "/api/v1/mail/send", headers: authHeader,
+        payload: { replyToThreadId: stripeThreadId, to: ["receipts@stripe.com"], subject: "Re: later", body: "Later.", sendAt: new Date(Date.now() - 1000).toISOString() }
+      });
+      expect(later.statusCode).toBe(200);
+      expect(gmailSendSpy).toHaveBeenCalledTimes(1); // not sent inline
+      await vi.waitFor(() => expect(gmailSendSpy).toHaveBeenCalledTimes(2), { timeout: 2000 });
+      await vi.waitFor(() => expect(scheduledSendRepo.rows[0]?.status).toBe("sent"));
+      const future = await app.inject({
+        method: "POST", url: "/api/v1/mail/send", headers: authHeader,
+        payload: { accountId: gmailAccount.id, to: ["a@b.com"], subject: "Tomorrow", body: "x", sendAt: new Date(Date.now() + 86_400_000).toISOString() }
+      });
+      const futureId = future.json<{ scheduled: { id: string } }>().scheduled.id;
+      const listed = await app.inject({ method: "GET", url: "/api/v1/mail/scheduled", headers: authHeader });
+      expect(listed.json<{ scheduled: Array<{ id: string; status: string }> }>().scheduled.map((x) => x.status)).toEqual(["sent", "pending"]);
+      expect((await app.inject({ method: "DELETE", url: `/api/v1/mail/scheduled/${futureId}`, headers: authHeader })).statusCode).toBe(200);
+      expect((await app.inject({ method: "DELETE", url: `/api/v1/mail/scheduled/${scheduledSendRepo.rows[0]!.id}`, headers: authHeader })).statusCode).toBe(404);
 
       // 6c. Delete moves the Outlook thread to Deleted Items, then it leaves Nexus
       const upsThread = allThreads.find((t) => t.subject.includes("UPS"))!;

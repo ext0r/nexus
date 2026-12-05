@@ -1,3 +1,4 @@
+import { DrizzleScheduledSendRepository } from "./modules/mail/scheduled.js";
 import "dotenv/config";
 import { Redis } from "ioredis";
 import { buildApp } from "./app.js";
@@ -55,6 +56,7 @@ async function main(): Promise<void> {
   const xccRepo = new DrizzleXccRepository(dbClient.db);
   const statusRepo = new DrizzleStatusRepository(dbClient.db);
   const reminderRepo = new DrizzleReminderRepository(dbClient.db);
+  const scheduledSendRepo = new DrizzleScheduledSendRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
 
   const healthChecker = {
@@ -166,6 +168,7 @@ async function main(): Promise<void> {
     statusRepo,
     statusService,
     reminderRepo,
+    scheduledSendRepo,
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },
