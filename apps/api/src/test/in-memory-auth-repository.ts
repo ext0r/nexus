@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DevicePlatform, DeviceScope } from "@nexus/shared-types";
 import type {
   AuthRepository,
+  AvatarRecord,
   DeviceRecord,
   PairingCodeRecord,
   SecurityEventRecord,
@@ -43,6 +44,22 @@ export class InMemoryAuthRepository implements AuthRepository {
 
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     return this.users.find((u) => u.username === username) ?? null;
+  }
+
+  private avatars = new Map<string, AvatarRecord>();
+
+  async updateDisplayName(userId: string, displayName: string): Promise<void> {
+    const user = this.users.find((u) => u.id === userId);
+    if (user) user.displayName = displayName;
+  }
+
+  async getAvatar(userId: string): Promise<AvatarRecord | null> {
+    return this.avatars.get(userId) ?? null;
+  }
+
+  async setAvatar(userId: string, avatar: { mime: string; data: string } | null): Promise<void> {
+    if (avatar) this.avatars.set(userId, { ...avatar, updatedAt: new Date() });
+    else this.avatars.delete(userId);
   }
 
   async updateUserTotp(

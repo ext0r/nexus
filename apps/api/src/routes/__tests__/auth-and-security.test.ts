@@ -315,4 +315,42 @@ describe("Auth, TOTP 2FA, Session Rotation, Pairing, and Security Center", () =>
       await app.close();
     }
   });
+
+  it("updates the display name and stores only real PNG/JPEG/WebP profile pictures", async () => {
+    const { app } = await createTestApp();
+    try {
+      await app.inject({ method: "POST", url: "/api/v1/auth/bootstrap", payload: { username: "xtor", displayName: "XTor", password: "StrongNexusPassword!2026" } });
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { username: "xtor", password: "StrongNexusPassword!2026", deviceName: "Desk", platform: "windows_desktop", deviceFingerprint: "p1" }
+      });
+      const tokens = login.json<LoginResponse>();
+      if (tokens.requires2fa) throw new Error("unexpected 2fa");
+      const headers = { authorization: `Bearer ${tokens.accessToken}` };
+
+      expect((await app.inject({ method: "GET", url: "/api/v1/profile" })).statusCode).toBe(401);
+      const renamed = await app.inject({ method: "PATCH", url: "/api/v1/profile", headers, payload: { displayName: "  Alex  " } });
+      expect(renamed.json()).toEqual({ displayName: "Alex" });
+      expect((await app.inject({ method: "PATCH", url: "/api/v1/profile", headers, payload: { displayName: "   " } })).statusCode).toBe(400);
+
+      const fake = Buffer.from("<svg onload=alert(1)>").toString("base64");
+      expect((await app.inject({ method: "PUT", url: "/api/v1/profile/avatar", headers, payload: { data: fake } })).statusCode).toBe(415);
+      const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(600 * 1024)]).toString("base64");
+      expect((await app.inject({ method: "PUT", url: "/api/v1/profile/avatar", headers, payload: { data: big } })).statusCode).toBeGreaterThanOrEqual(400);
+
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString("base64");
+      expect((await app.inject({ method: "PUT", url: "/api/v1/profile/avatar", headers, payload: { data: png } })).statusCode).toBe(200);
+      const profile = (await app.inject({ method: "GET", url: "/api/v1/profile", headers })).json();
+      expect(profile.displayName).toBe("Alex");
+      expect(profile.avatarUpdatedAt).toEqual(expect.any(String));
+      const avatar = (await app.inject({ method: "GET", url: "/api/v1/profile/avatar", headers })).json();
+      expect(avatar).toMatchObject({ mime: "image/png", data: png });
+
+      await app.inject({ method: "DELETE", url: "/api/v1/profile/avatar", headers });
+      expect((await app.inject({ method: "GET", url: "/api/v1/profile/avatar", headers })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
 });

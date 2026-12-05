@@ -46,6 +46,10 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   totpSecretEnc: text("totp_secret_enc").notNull(),
   totpEnabled: boolean("totp_enabled").notNull().default(false),
+  // profile picture: a client-cropped square image, base64, at most 512 KB decoded
+  avatarMime: text("avatar_mime"),
+  avatarData: text("avatar_data"),
+  avatarUpdatedAt: timestamp("avatar_updated_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
 });
 

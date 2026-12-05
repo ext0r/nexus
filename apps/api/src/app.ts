@@ -38,6 +38,7 @@ import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
 import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
 import { registerSecurityRoutes } from "./routes/security.routes.js";
+import { registerProfileRoutes } from "./routes/profile.routes.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -171,6 +172,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerAuthRoutes(app, config, authRepo);
   registerDeviceRoutes(app, config, authRepo);
   registerSecurityRoutes(app, config, authRepo);
+  registerProfileRoutes(app, config, authRepo);
   registerNotificationRoutes(app, config, authRepo, notificationRepo);
   registerRealtimeRoutes(app, config, authRepo, realtimeHub);
 

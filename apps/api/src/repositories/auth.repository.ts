@@ -19,6 +19,12 @@ export interface UserRecord {
   createdAt: Date;
 }
 
+export interface AvatarRecord {
+  mime: string;
+  data: string;
+  updatedAt: Date;
+}
+
 export interface DeviceRecord {
   id: string;
   userId: string;
@@ -82,6 +88,9 @@ export interface AuthRepository {
   findUserById(userId: string): Promise<UserRecord | null>;
   findUserByUsername(username: string): Promise<UserRecord | null>;
   updateUserTotp(userId: string, totpSecretEnc: string, totpEnabled: boolean): Promise<void>;
+  updateDisplayName(userId: string, displayName: string): Promise<void>;
+  getAvatar(userId: string): Promise<AvatarRecord | null>;
+  setAvatar(userId: string, avatar: { mime: string; data: string } | null): Promise<void>;
 
   createDevice(input: {
     userId: string;
@@ -171,6 +180,27 @@ export class DrizzleAuthRepository implements AuthRepository {
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     const [row] = await this.db.select().from(users).where(eq(users.username, username)).limit(1);
     return row ?? null;
+  }
+
+  async updateDisplayName(userId: string, displayName: string): Promise<void> {
+    await this.db.update(users).set({ displayName }).where(eq(users.id, userId));
+  }
+
+  async getAvatar(userId: string): Promise<AvatarRecord | null> {
+    const [row] = await this.db
+      .select({ mime: users.avatarMime, data: users.avatarData, updatedAt: users.avatarUpdatedAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!row?.mime || !row.data || !row.updatedAt) return null;
+    return { mime: row.mime, data: row.data, updatedAt: row.updatedAt };
+  }
+
+  async setAvatar(userId: string, avatar: { mime: string; data: string } | null): Promise<void> {
+    await this.db
+      .update(users)
+      .set(avatar ? { avatarMime: avatar.mime, avatarData: avatar.data, avatarUpdatedAt: new Date() } : { avatarMime: null, avatarData: null, avatarUpdatedAt: null })
+      .where(eq(users.id, userId));
   }
 
   async updateUserTotp(
