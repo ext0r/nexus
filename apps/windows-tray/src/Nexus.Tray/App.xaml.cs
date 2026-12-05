@@ -16,6 +16,12 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // a bug in one view must not close the app: remote control and alerts live in this process
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+            _window?.ShowError("Something went wrong on this screen: " + args.Exception.Message);
+        };
 
         _instanceMutex = new Mutex(true, InstanceName, out var isFirst);
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");

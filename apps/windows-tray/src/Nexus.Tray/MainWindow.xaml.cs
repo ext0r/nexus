@@ -245,6 +245,8 @@ public partial class MainWindow : Window
         catch (NexusApiException ex) when (ex.Status is 403 or 404) { return null; }
     }
 
+    public void ShowError(string message) => CheckedLine.Text = message;
+
     public async Task RefreshNowAsync()
     {
         if (_api is null || _refreshing) return;
@@ -501,7 +503,7 @@ public partial class MainWindow : Window
         _packageDetail = null;
         RenderView();
         try { _packageDetail = await _api!.GetPackageAsync(id); }
-        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Could not load the tracking history."; }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { CheckedLine.Text = "Could not load the tracking history."; }
         if (_expandedPackage == id && NavPackages.IsChecked == true) RenderView();
     }
 

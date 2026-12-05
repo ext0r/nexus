@@ -13,6 +13,14 @@ public class TrackingTests
         new(id, "1Z999", "UPS", null, status, null, null, null, false, null);
 
     [Fact]
+    public void Package_detail_reads_numeric_event_ids()
+    {
+        const string body = """{"package":{"id":"p1","trackingNumber":"9400","carrierName":"USPS","customLabel":null,"status":"in_transit","estimatedDeliveryAt":null,"deliveredAt":null,"trackingUrl":null,"isArchived":false,"lastCheckedAt":null},"events":[{"id":42,"occurredAt":"2026-12-04T17:00:00.000Z","status":"in_transit","description":"Arrived at facility","location":"DALLAS, TX"}]}""";
+        var detail = System.Text.Json.JsonSerializer.Deserialize<PackageDetail>(body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        Assert.Equal(42, detail.Events[0].Id);
+    }
+
+    [Fact]
     public void Green_only_for_delivered()
     {
         Assert.Equal(Tone.Ok, Tracking.PackageState("delivered").Tone);
