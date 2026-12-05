@@ -18,10 +18,17 @@ internal static class ChartPaint
     public static readonly Brush Lilac = Frozen(new LinearGradientBrush(Color.FromRgb(0xC8, 0x9B, 0xF5), Color.FromRgb(0xEE, 0xE6, 0xFB), 90));
     public static readonly Brush Wave = Frozen(new LinearGradientBrush(Pink, Violet, 90));
 
+    /// <summary>The donut's largest slice: magenta into lavender along the arc.</summary>
+    public static readonly Brush PrimaryArc = Frozen(new LinearGradientBrush(Color.FromRgb(0xD9, 0x46, 0xEF), Color.FromRgb(0xC4, 0xB5, 0xFD), 45));
+    /// <summary>Mail bars: lilac at the top running into violet at the base.</summary>
+    public static readonly Brush BarFill = Frozen(new LinearGradientBrush(Color.FromRgb(0xC4, 0xB5, 0xFD), Color.FromRgb(0x7C, 0x5C, 0xE6), 90));
+    public static readonly Brush BarPeak = Frozen(new LinearGradientBrush(Color.FromRgb(0xE9, 0xD5, 0xFF), Color.FromRgb(0xA7, 0x8B, 0xFA), 90));
+    public static readonly Pen Grid = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF)), 1));
+
     /// <summary>Thin diagonal lines, the reference's "remainder" texture.</summary>
     public static Brush Hatch(Color line)
     {
-        var pen = new Pen(new SolidColorBrush(line), 1.1);
+        var pen = new Pen(new SolidColorBrush(line), 0.8);
         var g = new GeometryGroup();
         g.Children.Add(new LineGeometry(new Point(0, 6), new Point(6, 0)));
         g.Children.Add(new LineGeometry(new Point(-1, 1), new Point(1, -1)));
@@ -38,11 +45,12 @@ internal static class ChartPaint
 
     public static readonly Brush HatchMint = Hatch(Color.FromRgb(0x9F, 0xB8, 0xB0));
     public static readonly Brush HatchGrey = Hatch(Color.FromRgb(0x6E, 0x6B, 0x76));
+    public static readonly Brush HatchSoft = Hatch(Color.FromArgb(0x8C, 0xC4, 0xB5, 0xFD));
 
     public static T Frozen<T>(T f) where T : Freezable { f.Freeze(); return f; }
 
     public static FormattedText Text(Visual v, string s, double size, Brush brush) =>
-        new(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), size, brush, VisualTreeHelper.GetDpi(v).PixelsPerDip);
+        new(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface((FontFamily)Application.Current.FindResource("Sans"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), size, brush, VisualTreeHelper.GetDpi(v).PixelsPerDip);
 }
 
 /// <summary>A ring of segments; a null brush index draws the hatch.</summary>
@@ -101,7 +109,14 @@ internal sealed class WaveChart : FrameworkElement
         if (Bars.Count == 0 || ActualWidth < 20) return;
         var mid = ActualHeight / 2;
         var step = ActualWidth / Bars.Count;
-        var pen = new Pen(ChartPaint.Wave, Math.Clamp(step * 0.45, 1.2, 3));
+        // fine bars that fade out toward their tips: full colour at the centre line, nearly clear at the edges
+        var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, ActualHeight), MappingMode = BrushMappingMode.Absolute };
+        fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 0xA8, 0x55, 0xF7), 0));
+        fade.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xB9, 0x8C, 0xFA), 0.42));
+        fade.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xE8, 0x6B, 0xD8), 0.5));
+        fade.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xB9, 0x8C, 0xFA), 0.58));
+        fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 0xA8, 0x55, 0xF7), 1));
+        var pen = new Pen(fade, Math.Clamp(step * 0.32, 1, 2)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         for (var i = 0; i < Bars.Count; i++)
         {
             if (Bars[i] is not { } v) continue;
@@ -160,10 +175,16 @@ internal sealed class StackBarChart : FrameworkElement
             dc.DrawText(t, new Point(axisW - 8 - t.Width, 8 + plotH * (1 - i / 4.0) - t.Height / 2));
         }
 
+        for (var i = 0; i <= 4; i++)
+        {
+            var y = Math.Round(8 + plotH * (1 - i / 4.0)) + 0.5;
+            dc.DrawLine(ChartPaint.Grid, new Point(axisW, y), new Point(ActualWidth, y));
+        }
+
         var slot = (ActualWidth - axisW) / Bars.Count;
-        var w = Math.Min(64, slot * 0.78);
+        var w = Math.Min(56, slot * 0.62);
         var tallest = Bars.Select((b, i) => (b.Value + b.Read, i)).Max().i;
-        var edge = new Pen(new SolidColorBrush(ChartPaint.Violet), 1.5);
+        var edge = new Pen(new SolidColorBrush(Color.FromArgb(0xB0, 0xC4, 0xB5, 0xFD)), 1);
         for (var i = 0; i < Bars.Count; i++)
         {
             var (label, value, rest) = Bars[i];
@@ -171,16 +192,35 @@ internal sealed class StackBarChart : FrameworkElement
             var solidH = plotH * value / top;
             var restH = plotH * rest / top;
             var baseY = 8 + plotH;
+            // one bar: unread solid at the base, read hatched above it, rounded only at the very top
+            if (solidH > 0)
+                dc.DrawGeometry(i == tallest ? ChartPaint.BarPeak : ChartPaint.BarFill, null, TopRounded(new Rect(x, baseY - solidH, w, solidH), restH > 0 ? 0 : 6));
             if (restH > 0)
             {
                 var r = new Rect(x, baseY - solidH - restH, w, restH);
-                dc.DrawRoundedRectangle(ChartPaint.HatchGrey, null, r, 3, 3);
-                dc.DrawLine(edge, r.TopLeft, r.TopRight);
+                var g = TopRounded(r, 6);
+                dc.DrawGeometry(ChartPaint.HatchSoft, edge, g);
             }
-            if (solidH > 0)
-                dc.DrawRoundedRectangle(i == tallest ? ChartPaint.Lilac : ChartPaint.VioletFill, null, new Rect(x, baseY - solidH, w, solidH), 3, 3);
             var t = ChartPaint.Text(this, label, 12, ChartPaint.Axis);
             dc.DrawText(t, new Point(x + w / 2 - t.Width / 2, baseY + 10));
         }
+    }
+
+    /// <summary>A bar with its two top corners rounded and a square base.</summary>
+    internal static Geometry TopRounded(Rect r, double radius)
+    {
+        radius = Math.Min(radius, Math.Min(r.Width / 2, r.Height));
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            ctx.BeginFigure(new Point(r.Left, r.Bottom), true, true);
+            ctx.LineTo(new Point(r.Left, r.Top + radius), true, false);
+            if (radius > 0) ctx.ArcTo(new Point(r.Left + radius, r.Top), new Size(radius, radius), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(r.Right - radius, r.Top), true, false);
+            if (radius > 0) ctx.ArcTo(new Point(r.Right, r.Top + radius), new Size(radius, radius), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(r.Right, r.Bottom), true, false);
+        }
+        g.Freeze();
+        return g;
     }
 }

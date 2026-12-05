@@ -30,9 +30,9 @@ public partial class MainWindow
         // quick tiles are added only while they fit beside the title, so they never cover it
         var tiles = new[]
         {
-            QuickTile("", "Ask Nexus", "Questions across your data", () => NavAsk.IsChecked = true),
-            QuickTile("", "Remote control", "Screenshot, lock or restart", () => NavControl.IsChecked = true),
-            QuickTile("", "New email", "Write from any account", () => { NavInbox.IsChecked = true; ShowPane(MailPane.Compose); })
+            QuickTile("message-square", "Ask Nexus", "Questions across your data", () => NavAsk.IsChecked = true),
+            QuickTile("screen-share", "Remote control", "Screenshot, lock or restart", () => NavControl.IsChecked = true),
+            QuickTile("square-pen", "New email", "Write from any account", () => { NavInbox.IsChecked = true; ShowPane(MailPane.Compose); })
         };
         var inf = new Size(double.PositiveInfinity, double.PositiveInfinity);
         ViewTitle.Measure(inf);
@@ -103,7 +103,7 @@ public partial class MainWindow
 
     private Button ExpandButton(string label, Action open)
     {
-        var b = new Button { Style = (Style)FindResource("IconButton"), Content = "", ToolTip = label, Width = 40, Height = 40 };
+        var b = new Button { Style = (Style)FindResource("IconButton"), Content = "maximize-2", ToolTip = label, Width = 40, Height = 40 };
         System.Windows.Automation.AutomationProperties.SetName(b, label);
         b.Click += (_, _) => open();
         return b;
@@ -151,20 +151,20 @@ public partial class MainWindow
     {
         var icon = new Border
         {
-            Width = 38, Height = 38, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 12, 0),
-            Background = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x2A)),
-            Child = new TextBlock { Text = glyph, Style = (Style)FindResource("Icon"), FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("Text2") }
+            Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 12, 0),
+            Background = new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x28)), BorderBrush = (Brush)FindResource("Border"), BorderThickness = new Thickness(1),
+            Child = new LucideIcon { Icon = glyph, Size = 18, HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("Text2") }
         };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title, FontSize = 14 });
-        text.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = (Brush)FindResource("Muted") });
+        text.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.Medium });
+        text.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 1, 0, 0) });
         var content = new StackPanel { Orientation = Orientation.Horizontal };
         content.Children.Add(icon);
         content.Children.Add(text);
         var b = new Button
         {
-            Style = (Style)FindResource("GlassButton"), Content = content, Height = 52,
-            Padding = new Thickness(6, 0, 22, 0), Margin = new Thickness(12, 0, 0, 0),
+            Style = (Style)FindResource("GlassButton"), Content = content, Height = 50,
+            Padding = new Thickness(8, 0, 18, 0), Margin = new Thickness(10, 0, 0, 0),
             Background = (Brush)FindResource("Surface"), BorderBrush = (Brush)FindResource("Border")
         };
         b.Click += (_, _) => open();
@@ -177,7 +177,7 @@ public partial class MainWindow
         var text = new StackPanel { VerticalAlignment = textAt };
         text.Children.Add(new TextBlock { Text = value, FontFamily = (FontFamily)FindResource("Display"), FontSize = 30, LineHeight = 32 });
         text.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = (Brush)FindResource("Text2") });
-        return new Border { BorderBrush = rule, BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(10, 0, 0, 0), Height = height, Child = text };
+        return new Border { BorderBrush = rule, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(12, 0, 0, 0), Height = height, Child = text, SnapsToDevicePixels = true };
     }
 
     private Ellipse Dot(Tone tone)
@@ -205,8 +205,8 @@ public partial class MainWindow
         // two named slices and the rest hatched, like the reference
         var slices = groups.Take(2).ToList();
         var rest = groups.Skip(2).Sum(g => g.Count);
-        var fills = new[] { ChartPaint.VioletFill, ChartPaint.MagentaFill };
-        var rules = new Brush[] { new SolidColorBrush(ChartPaint.Violet), new SolidColorBrush(ChartPaint.Magenta), new SolidColorBrush(Color.FromRgb(0x9F, 0xB8, 0xB0)) };
+        var fills = new[] { ChartPaint.PrimaryArc, ChartPaint.VioletFill };
+        var rules = new Brush[] { new SolidColorBrush(Color.FromRgb(0xD9, 0x46, 0xEF)), new SolidColorBrush(ChartPaint.Violet), new SolidColorBrush(Color.FromRgb(0x9F, 0xB8, 0xB0)) };
 
         var segments = new List<(double, Brush)>();
         if (rest > 0) segments.Add((rest, ChartPaint.HatchMint));
@@ -270,7 +270,8 @@ public partial class MainWindow
 
         var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         status.Children.Add(Dot(host.Status == "online" ? Tone.Ok : Tone.Off));
-        status.Children.Add(new TextBlock { Text = host.Hostname, Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+        status.Margin = new Thickness(12, 0, 0, 0);
+        status.Children.Add(new TextBlock { Text = host.Hostname, Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), MaxWidth = 96, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = host.Hostname });
         var right = new StackPanel { Orientation = Orientation.Horizontal };
         if (showHost) right.Children.Add(status);
         right.Children.Add(ExpandButton("Open This PC", () => NavPc.IsChecked = true));
@@ -294,9 +295,9 @@ public partial class MainWindow
         var chart = new StackBarChart { Bars = bars };
         System.Windows.Automation.AutomationProperties.SetName(chart, "Mail by day: " + string.Join(", ", bars.Select(b => $"{b.Label} {b.Value} unread, {b.Read} read")));
         var key = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        key.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = ChartPaint.VioletFill, Margin = new Thickness(0, 0, 6, 0) });
+        key.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = ChartPaint.BarFill, Margin = new Thickness(0, 0, 6, 0) });
         key.Children.Add(new TextBlock { Text = "Unread", FontSize = 12, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 0, 12, 0) });
-        key.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = ChartPaint.HatchGrey, Margin = new Thickness(0, 0, 6, 0) });
+        key.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = ChartPaint.HatchSoft, BorderBrush = new SolidColorBrush(Color.FromArgb(0xB0, 0xC4, 0xB5, 0xFD)), BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 0, 6, 0) });
         key.Children.Add(new TextBlock { Text = "Read", FontSize = 12, Foreground = (Brush)FindResource("Text2") });
         // shortcut: counts come from the 100 most recent threads, enough for five days of personal mail
         return HomeCard("Recent mail", chart, key, height: 330, margin: new Thickness(0));
@@ -312,7 +313,7 @@ public partial class MainWindow
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         var date = new StackPanel { Orientation = Orientation.Horizontal };
-        date.Children.Add(new TextBlock { Text = "", Style = (Style)FindResource("Icon"), FontSize = 14, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 0, 10, 0) });
+        date.Children.Add(new LucideIcon { Icon = "calendar", Size = 16, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 0, 10, 0) });
         date.Children.Add(new TextBlock { Text = DateTime.Today.ToString("dddd, d MMMM", CultureInfo.CurrentCulture), FontSize = 14, Foreground = (Brush)FindResource("Text2"), VerticalAlignment = VerticalAlignment.Center });
         tools.Children.Add(new Border
         {
@@ -321,7 +322,7 @@ public partial class MainWindow
         });
         var ask = new Button { Style = (Style)FindResource("PillButton"), Height = 44, Padding = new Thickness(16, 0, 20, 0), IsEnabled = !_summarizing };
         var askContent = new StackPanel { Orientation = Orientation.Horizontal };
-        askContent.Children.Add(new TextBlock { Text = "", Style = (Style)FindResource("Icon"), FontSize = 13, Foreground = Brushes.White, Margin = new Thickness(0, 0, 10, 0) });
+        askContent.Children.Add(new LucideIcon { Icon = "refresh-cw", Size = 15, Foreground = Brushes.White, Margin = new Thickness(0, 0, 10, 0) });
         askContent.Children.Add(new TextBlock { Text = _summarizing ? "Writing..." : "Summarize now", FontSize = 14, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
         ask.Content = askContent;
         System.Windows.Automation.AutomationProperties.SetName(ask, "Summarize now");
@@ -342,6 +343,13 @@ public partial class MainWindow
         AddColumn(board, 2, "Servers", needLook == 0 ? "all healthy" : needLook == 1 ? "1 needs a look" : $"{needLook} need a look", needLook > 0 ? needLook : null, servers, pink: true);
 
         var card = HomeCard("Today", board, tools);
+        // the one featured container gets ambient light along its top edge
+        var inner = card.Child;
+        card.Child = null;
+        var layered = new Grid();
+        layered.Children.Add(new Border { Background = (Brush)FindResource("AmbientGlow"), Height = 260, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(-22, -20, -22, 0), CornerRadius = new CornerRadius(20, 20, 0, 0), IsHitTestVisible = false });
+        layered.Children.Add(inner);
+        card.Child = layered;
         return card;
     }
 
@@ -373,7 +381,7 @@ public partial class MainWindow
             var badge = new Grid { Width = 40, Height = 40, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
             badge.Children.Add(new Ellipse { Fill = new SolidColorBrush(Color.FromRgb(0xEC, 0xE4, 0xF7)) });
             badge.Children.Add(badgeGlyph is not null
-                ? new TextBlock { Text = badgeGlyph, Style = (Style)FindResource("Icon"), FontSize = 16, Foreground = new SolidColorBrush(Color.FromRgb(0x2A, 0x22, 0x3A)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                ? new LucideIcon { Icon = badgeGlyph, Size = 18, Foreground = new SolidColorBrush(Color.FromRgb(0x2A, 0x22, 0x3A)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                 : new TextBlock { Text = badgeLetter, FontSize = 17, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0x2A, 0x22, 0x3A)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             DockPanel.SetDock(badge, Dock.Right);
             head.Children.Add(badge);
@@ -392,8 +400,9 @@ public partial class MainWindow
         return new Border
         {
             Child = stack,
-            Background = new LinearGradientBrush(Color.FromRgb(0x24, 0x20, 0x2B), Color.FromRgb(0x19, 0x18, 0x1D), 90),
-            BorderBrush = new LinearGradientBrush(Color.FromArgb(0xB0, 0xC8, 0x8E, 0xE8), Color.FromArgb(0x30, 0x2E, 0x2E, 0x35), 90) { EndPoint = new Point(0, 0.25) },
+            // nested card: one step up from its parent, a 5% hairline
+            Background = (Brush)FindResource("SurfaceRaised"),
+            BorderBrush = (Brush)FindResource("BorderNested"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(16, 16, 16, 14),
@@ -414,7 +423,7 @@ public partial class MainWindow
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (glyph, value, label) in items)
         {
-            row.Children.Add(new TextBlock { Text = glyph, Style = (Style)FindResource("Icon"), FontSize = 14, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(12, 0, 6, 0), ToolTip = label });
+            row.Children.Add(new LucideIcon { Icon = glyph, Size = 16, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(12, 0, 6, 0), ToolTip = label });
             row.Children.Add(new TextBlock { Text = value, FontSize = 13, Foreground = (Brush)FindResource("Text2"), VerticalAlignment = VerticalAlignment.Center, ToolTip = label });
         }
         return row;
@@ -427,8 +436,8 @@ public partial class MainWindow
         var moving = _packages.Count(p => p.Status != "delivered" && !p.IsArchived);
         return TaskCard("Nexus briefing", "Topic: what needs you today",
             BodyText(text?.Trim() ?? "The 8:00 briefing has not arrived yet. Press Summarize now for one."),
-            FooterCounts(("", unread.ToString(CultureInfo.CurrentCulture), "Unread emails"), ("", moving.ToString(CultureInfo.CurrentCulture), "Packages on the way")),
-            badgeGlyph: "");
+            FooterCounts(("mail", unread.ToString(CultureInfo.CurrentCulture), "Unread emails"), ("package", moving.ToString(CultureInfo.CurrentCulture), "Packages on the way")),
+            badgeGlyph: "message-square");
     }
 
     internal static int DeliveryProgress(string status) => status switch
@@ -477,7 +486,7 @@ public partial class MainWindow
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             var ring = new Grid { Width = 18, Height = 18, Margin = new Thickness(0, 0, 10, 0) };
             ring.Children.Add(new Ellipse { Stroke = ok ? (Brush)FindResource("Text2") : (Brush)FindResource("Warning"), StrokeThickness = 1.5 });
-            if (ok) ring.Children.Add(new TextBlock { Text = "", Style = (Style)FindResource("Icon"), FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("Text2") });
+            if (ok) ring.Children.Add(new LucideIcon { Icon = "check", Size = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("Text2") });
             row.Children.Add(ring);
             row.Children.Add(new TextBlock { Text = svc.UnitName.Replace(".service", "") + (ok ? "" : $" ({svc.SubState})"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             list.Children.Add(row);
@@ -490,7 +499,7 @@ public partial class MainWindow
             FontSize = 12, Foreground = (Brush)FindResource("Text2"), TextWrapping = TextWrapping.Wrap
         };
         var card = TaskCard(s.Name, s.Status == "online" ? "Topic: online" + (s.Location is { Length: > 0 } l ? $", {l}" : "") : "Topic: " + Cap(s.Status) + LastSeen(s.LastHeartbeatAt),
-            list, footer, badgeGlyph: "");
+            list, footer, badgeGlyph: "cloud");
         card.Cursor = System.Windows.Input.Cursors.Hand;
         card.MouseLeftButtonUp += (_, _) => NavServers.IsChecked = true;
         return card;
@@ -513,7 +522,7 @@ public partial class MainWindow
         }
         if (_security.Count == 0) list.Children.Add(Note("No sign-in or device activity yet."));
         var failed = _security.Count(e => SecurityLabel(e.EventType).Tone is Tone.Warn or Tone.Bad);
-        return TaskCard("Security", failed == 0 ? "Topic: nothing unusual" : $"Topic: {failed} failed attempt{(failed == 1 ? "" : "s")}", list, null, badgeGlyph: "");
+        return TaskCard("Security", failed == 0 ? "Topic: nothing unusual" : $"Topic: {failed} failed attempt{(failed == 1 ? "" : "s")}", list, null, badgeGlyph: "shield-check");
     }
 
     private async Task SummarizeNowAsync()
@@ -580,7 +589,7 @@ public partial class MainWindow
             await SearchMailAsync(q);
         };
         var searchRow = new DockPanel { Margin = new Thickness(14, 0, 14, 0) };
-        searchRow.Children.Add(new TextBlock { Text = "", Style = (Style)FindResource("Icon"), FontSize = 15, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 0, 12, 0) });
+        searchRow.Children.Add(new LucideIcon { Icon = "search", Size = 17, Foreground = (Brush)FindResource("Text2"), Margin = new Thickness(0, 0, 12, 0) });
         searchRow.Children.Add(new Grid { Children = { hint, box } });
         var search = new Border
         {
@@ -647,7 +656,7 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(12), Height = 40, Padding = new Thickness(12, 0, 12, 0),
             Child = new Grid { Children = { hint, box } }
         };
-        var send = new Button { Style = (Style)FindResource("IconButton"), Content = "", ToolTip = "Send reply to " + address, Margin = new Thickness(8, 0, 0, 0) };
+        var send = new Button { Style = (Style)FindResource("IconButton"), Content = "send-horizontal", ToolTip = "Send reply to " + address, Margin = new Thickness(8, 0, 0, 0) };
         System.Windows.Automation.AutomationProperties.SetName(send, "Send reply");
         send.Click += async (_, _) =>
         {

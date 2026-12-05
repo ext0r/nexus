@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\Fonts\LibreCaslonDisplay-Regular.ttf" />
-    <Resource Include="Assets\Fonts\Outfit-*.ttf" />
+    <Resource Include="Assets\Fonts\PlusJakartaSans-*.ttf" />
     <Resource Include="Assets\nexus.ico" />
     <Resource Include="Assets\wordmark.png" />
   </ItemGroup>

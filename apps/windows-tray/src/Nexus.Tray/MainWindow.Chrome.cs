@@ -39,7 +39,7 @@ public partial class MainWindow
         var max = WindowState == WindowState.Maximized;
         Frame.CornerRadius = new CornerRadius(max ? 0 : 26);
         Frame.BorderThickness = new Thickness(max ? 0 : 1);
-        MaxButton.Content = max ? "" : "";
+        MaxButton.Content = max ? "copy" : "square";
         MaxButton.ToolTip = max ? "Restore" : "Maximize";
         System.Windows.Automation.AutomationProperties.SetName(MaxButton, max ? "Restore" : "Maximize");
     }

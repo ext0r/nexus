@@ -16,6 +16,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Motion.InstallCardHover((Style)FindResource("Card"));
         // a bug in one view must not close the app: remote control and alerts live in this process
         DispatcherUnhandledException += (_, args) =>
         {

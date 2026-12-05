@@ -102,12 +102,12 @@ public partial class MainWindow
         var left = new DockPanel();
         var head = new DockPanel { Margin = new Thickness(4, 0, 0, 12) };
         var icons = new StackPanel { Orientation = Orientation.Horizontal };
-        var folders = ToolIcon("\uE8B7", "Folders", () => { });
+        var folders = ToolIcon("folder", "Folders", () => { });
         folders.ContextMenu = FolderMenu();
-        folders.Click += (_, _) => { folders.ContextMenu.PlacementTarget = folders; folders.ContextMenu.IsOpen = true; };
+        folders.Click += (_, _) => { folders.ContextMenu.PlacementTarget = folders; folders.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; folders.ContextMenu.IsOpen = true; };
         icons.Children.Add(folders);
-        icons.Children.Add(ToolIcon("\uE70F", "New email", () => ShowPane(MailPane.Compose)));
-        icons.Children.Add(ToolIcon("\uE77B", "Mail accounts", () => ShowPane(MailPane.Accounts)));
+        icons.Children.Add(ToolIcon("square-pen", "New email", () => ShowPane(MailPane.Compose)));
+        icons.Children.Add(ToolIcon("user-round", "Mail accounts", () => ShowPane(MailPane.Accounts)));
         DockPanel.SetDock(icons, Dock.Right);
         head.Children.Add(icons);
         _listTitle = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -146,7 +146,7 @@ public partial class MainWindow
             else if (e.Key == System.Windows.Input.Key.Escape) { _mailSearch.Clear(); await SearchMailAsync(""); }
         };
         var searchRow = new DockPanel { Margin = new Thickness(10, 0, 10, 0) };
-        searchRow.Children.Add(new TextBlock { Text = "\uE721", Style = (Style)FindResource("Icon"), FontSize = 12, Foreground = Res("Muted"), Margin = new Thickness(0, 0, 8, 0) });
+        searchRow.Children.Add(new LucideIcon { Icon = "search", Size = 14, Foreground = Res("Muted"), Margin = new Thickness(0, 0, 8, 0) });
         searchRow.Children.Add(new Grid { Children = { hint, _mailSearch } });
         var searchFrame = new Border
         {
@@ -156,7 +156,7 @@ public partial class MainWindow
         _mailSearch.GotKeyboardFocus += (_, _) => searchFrame.BorderBrush = Res("AccentText");
         _mailSearch.LostKeyboardFocus += (_, _) => searchFrame.BorderBrush = Res("InputBorder");
         tail.Children.Add(searchFrame);
-        _listToggle = ToolIcon("\uE89F", "Hide the list", ToggleList);
+        _listToggle = ToolIcon("panel-left-close", "Hide the list", ToggleList);
         _listToggle.Margin = new Thickness(0);
         tail.Children.Add(_listToggle);
         DockPanel.SetDock(tail, Dock.Right);
@@ -173,13 +173,26 @@ public partial class MainWindow
         grid.Children.Add(rightCard);
     }
 
+    /// <summary>A menu row's icon; it follows the row's text colour so it brightens on hover too.</summary>
+    internal static LucideIcon? MenuIcon(string? icon)
+    {
+        if (icon is null) return null;
+        return new LucideIcon { Icon = icon, Size = 16 };
+    }
+
+    private static readonly Dictionary<string, string> FolderIcons = new()
+    {
+        ["starred"] = "star", ["archived"] = "archive", ["delivery"] = "package", ["finance"] = "wallet",
+        ["infrastructure"] = "server", ["newsletters"] = "newspaper"
+    };
+
     private ContextMenu FolderMenu()
     {
         var menu = new ContextMenu();
         foreach (var f in Folders.Where(f => !f.Chip))
         {
             var key = f.Key;
-            var item = new MenuItem { Header = f.Label };
+            var item = new MenuItem { Header = f.Label, Icon = MenuIcon(FolderIcons.GetValueOrDefault(key, "folder")) };
             item.Click += async (_, _) => await OpenFolderAsync(key);
             menu.Items.Add(item);
         }
@@ -194,7 +207,7 @@ public partial class MainWindow
         cols[0].Width = _listHidden ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         cols[1].Width = new GridLength(_listHidden ? 0 : 14);
         _listCard!.Visibility = _listHidden ? Visibility.Collapsed : Visibility.Visible;
-        _listToggle!.Content = _listHidden ? "\uE8A0" : "\uE89F";
+        _listToggle!.Content = _listHidden ? "panel-left-open" : "panel-left-close";
         _listToggle.ToolTip = _listHidden ? "Show the list" : "Hide the list";
         System.Windows.Automation.AutomationProperties.SetName(_listToggle, (string)_listToggle.ToolTip);
     }
@@ -359,7 +372,7 @@ public partial class MainWindow
         var side = new StackPanel { Margin = new Thickness(10, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
         side.Children.Add(new TextBlock { Text = time, FontSize = 11.5, Foreground = unread ? Res("Text") : Res("Muted"), HorizontalAlignment = HorizontalAlignment.Right });
         var marks = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
-        if (t.IsStarred) marks.Children.Add(new TextBlock { Text = "\uE735", Style = (Style)FindResource("Icon"), FontSize = 11, Foreground = new SolidColorBrush(ChartPaint.Pink), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Starred" });
+        if (t.IsStarred) marks.Children.Add(new LucideIcon { Icon = "star:fill", Size = 13, Foreground = new SolidColorBrush(ChartPaint.Pink), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Starred" });
         if (t.MessageCount > 1)
             marks.Children.Add(new Border
             {
@@ -443,7 +456,7 @@ public partial class MainWindow
     private UIElement EmptyPane()
     {
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 360 };
-        stack.Children.Add(new TextBlock { Text = "\uE715", Style = (Style)FindResource("Icon"), FontSize = 40, Foreground = Res("Muted"), HorizontalAlignment = HorizontalAlignment.Center });
+        stack.Children.Add(new LucideIcon { Icon = "mail", Size = 40, Foreground = Res("Muted"), HorizontalAlignment = HorizontalAlignment.Center });
         stack.Children.Add(new TextBlock { Text = "Pick an email to read it", FontFamily = (FontFamily)FindResource("Display"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 6) });
         stack.Children.Add(new TextBlock
         {
@@ -462,17 +475,17 @@ public partial class MainWindow
 
         // toolbar actions for this thread
         var archived = _folder == "archived" && _search is null;
-        _toolActions!.Children.Add(ToolIcon(archived ? "\uE7A7" : "\uE7B8", archived ? "Move to inbox" : "Archive", () => _ = FlagAsync(new { isArchived = !archived }, reopen: false)));
-        _toolActions.Children.Add(ToolIcon(detail.Thread.IsStarred ? "\uE735" : "\uE734", detail.Thread.IsStarred ? "Unstar" : "Star", () => _ = FlagAsync(new { isStarred = !detail.Thread.IsStarred }, reopen: true)));
+        _toolActions!.Children.Add(ToolIcon(archived ? "archive-restore" : "archive", archived ? "Move to inbox" : "Archive", () => _ = FlagAsync(new { isArchived = !archived }, reopen: false)));
+        _toolActions.Children.Add(ToolIcon(detail.Thread.IsStarred ? "star:fill" : "star", detail.Thread.IsStarred ? "Unstar" : "Star", () => _ = FlagAsync(new { isStarred = !detail.Thread.IsStarred }, reopen: true)));
         _toolActions.Children.Add(new Border { Width = 1, Height = 18, Background = Res("Border"), Margin = new Thickness(4, 0, 8, 0) });
-        _toolActions.Children.Add(ToolIcon("\uE8CA", "Reply", () => StartReply(all: false)));
-        if (ReplyAllAddresses(detail).Count > 1) _toolActions.Children.Add(ToolIcon("\uE8C2", "Reply all", () => StartReply(all: true)));
-        _toolActions.Children.Add(ToolIcon("\uE89C", "Forward", () => Forward(detail)));
-        var more = ToolIcon("\uE712", "More", () => { });
+        _toolActions.Children.Add(ToolIcon("reply", "Reply", () => StartReply(all: false)));
+        if (ReplyAllAddresses(detail).Count > 1) _toolActions.Children.Add(ToolIcon("reply-all", "Reply all", () => StartReply(all: true)));
+        _toolActions.Children.Add(ToolIcon("forward", "Forward", () => Forward(detail)));
+        var more = ToolIcon("ellipsis", "More", () => { });
         more.ContextMenu = new ContextMenu();
-        AddMenu(more.ContextMenu, "Mark unread", () => _ = FlagAsync(new { isRead = false }, reopen: false));
-        AddMenu(more.ContextMenu, "Delete", () => _ = DeleteSelectedAsync());
-        more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; };
+        AddMenu(more.ContextMenu, "Mark unread", () => _ = FlagAsync(new { isRead = false }, reopen: false), "mail");
+        AddMenu(more.ContextMenu, "Delete", () => _ = DeleteSelectedAsync(), "trash-2");
+        more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; more.ContextMenu.IsOpen = true; };
         _toolActions.Children.Add(more);
 
         var dock = new DockPanel();
@@ -513,9 +526,9 @@ public partial class MainWindow
         return dock;
     }
 
-    private static void AddMenu(ContextMenu menu, string label, Action run)
+    private static void AddMenu(ContextMenu menu, string label, Action run, string? icon = null)
     {
-        var item = new MenuItem { Header = label };
+        var item = new MenuItem { Header = label, Icon = MenuIcon(icon) };
         item.Click += (_, _) => run();
         menu.Items.Add(item);
     }
@@ -526,7 +539,7 @@ public partial class MainWindow
     private Border SummaryCard(EmailThreadDetail detail)
     {
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        head.Children.Add(new TextBlock { Text = "\uE8BD", Style = (Style)FindResource("Icon"), FontSize = 13, Foreground = Res("AccentText"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new LucideIcon { Icon = "message-square", Size = 15, Foreground = Res("AccentText"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(new TextBlock { Text = "Conversation Summary", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         _summaryBody = new Border();
         var stack = new StackPanel { Children = { head, _summaryBody } };
@@ -681,7 +694,7 @@ public partial class MainWindow
             foreach (var a in m.Attachments)
             {
                 var att = a;
-                files.Children.Add(ActionButton("\uE723", $"{att.Filename} ({SizeLabel(att.SizeBytes)})", async () => await SaveAttachmentAsync(att)));
+                files.Children.Add(ActionButton("paperclip", $"{att.Filename} ({SizeLabel(att.SizeBytes)})", async () => await SaveAttachmentAsync(att)));
             }
             stack.Children.Add(files);
         }
@@ -690,12 +703,12 @@ public partial class MainWindow
         var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         if (address is not null && !IsMine(address))
-            tools.Children.Add(ToolIcon("\uE8CA", "Reply to " + name, () => StartReply(all: false)));
-        var more = ToolIcon("\uE712", "More for this message", () => { });
+            tools.Children.Add(ToolIcon("reply", "Reply to " + name, () => StartReply(all: false)));
+        var more = ToolIcon("ellipsis", "More for this message", () => { });
         more.ContextMenu = new ContextMenu();
-        if (m.BodyHtmlSanitized is { Length: > 0 } h2) AddMenu(more.ContextMenu, "Open in browser", () => OpenHtml(m.Id, h2));
-        AddMenu(more.ContextMenu, "Copy text", () => Clipboard.SetText(CleanBody(m.BodyText)));
-        more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; };
+        if (m.BodyHtmlSanitized is { Length: > 0 } h2) AddMenu(more.ContextMenu, "Open in browser", () => OpenHtml(m.Id, h2), "external-link");
+        AddMenu(more.ContextMenu, "Copy text", () => Clipboard.SetText(CleanBody(m.BodyText)), "copy");
+        more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; more.ContextMenu.IsOpen = true; };
         tools.Children.Add(more);
         DockPanel.SetDock(tools, Dock.Right);
         footer.Children.Add(tools);
@@ -731,7 +744,7 @@ public partial class MainWindow
     private Button ActionButton(string glyph, string label, Func<Task> run)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal };
-        content.Children.Add(new TextBlock { Text = glyph, Style = (Style)FindResource("Icon"), FontSize = 13, Margin = new Thickness(0, 0, 8, 0) });
+        content.Children.Add(new LucideIcon { Icon = glyph, Size = 15, Margin = new Thickness(0, 0, 8, 0) });
         content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         var b = new Button { Style = (Style)FindResource("GlassButton"), Content = content, Margin = new Thickness(0, 0, 8, 8), Height = 34, Padding = new Thickness(12, 0, 14, 0) };
         System.Windows.Automation.AutomationProperties.SetName(b, label);

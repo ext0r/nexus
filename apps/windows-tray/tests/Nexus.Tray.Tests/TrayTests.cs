@@ -10,6 +10,17 @@ namespace Nexus.Tray.Tests;
 public class MailHelperTests
 {
     [Fact]
+    public void Every_lucide_icon_parses_inside_a_24_unit_box()
+    {
+        foreach (var (name, data) in LucidePaths.All)
+        {
+            var g = System.Windows.Media.Geometry.Parse(data);
+            Assert.False(g.IsEmpty(), name);
+            Assert.True(g.Bounds.Right <= 24.5 && g.Bounds.Bottom <= 24.5 && g.Bounds.Left >= -0.5 && g.Bounds.Top >= -0.5, name + " " + g.Bounds);
+        }
+    }
+
+    [Fact]
     public void Snippets_lose_leftover_css_but_keep_words()
     {
         Assert.Equal("Hello\n\nBye", MainWindow.CleanBody("Hello\nspan.a:hover,\nspan.a:active,\nspan.b{color:red}\n\nBye"));

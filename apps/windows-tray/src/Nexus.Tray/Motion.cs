@@ -16,6 +16,19 @@ public static class Motion
 
     public static bool Enabled => SystemParameters.ClientAreaAnimation;
 
+    /// <summary>Cards (Style "Card") brighten their hairline from 6% to 12% white over 150 ms while hovered.</summary>
+    public static void InstallCardHover(Style card)
+    {
+        void Fade(object sender, byte alpha)
+        {
+            if (sender is not System.Windows.Controls.Border b || b.Style != card) return;
+            if (b.BorderBrush is not SolidColorBrush { IsFrozen: false } brush) b.BorderBrush = brush = new SolidColorBrush(Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF));
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF), TimeSpan.FromMilliseconds(150)));
+        }
+        EventManager.RegisterClassHandler(typeof(System.Windows.Controls.Border), UIElement.MouseEnterEvent, new System.Windows.Input.MouseEventHandler((s, _) => Fade(s, 0x1F)));
+        EventManager.RegisterClassHandler(typeof(System.Windows.Controls.Border), UIElement.MouseLeaveEvent, new System.Windows.Input.MouseEventHandler((s, _) => Fade(s, 0x0F)));
+    }
+
     /// <summary>The reduced-motion stand-in for any arrival: opacity only.</summary>
     public static void Fade(UIElement element, int delayMs = 0, int durationMs = 200)
     {

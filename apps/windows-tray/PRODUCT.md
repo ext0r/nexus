@@ -39,6 +39,7 @@ Self-hosted and owner-only: the data stays on the owner's VPS, the assistant run
 - Name: Nexus. Logo: the "N" ribbon, periwinkle #8F7FFF to pink #E8AAC4 diagonal, with a pink dot (assets in the repo and the owner's Downloads).
 - Visual reference the owner made binding for the app shell and Home (2026-12-04): a dark purple dashboard reference (sidebar with workspace block, search with shortcut chip, MAIN MENU sections, user footer, "Welcome, <name>" title, quick-action tiles, donut / waveform / stacked-bar chart cards, a task board, an Inboxes column with quick reply). The owner asked for it to be copied as closely as possible, with a Nexus twist.
 - Inbox reference the owner made binding (2026-12-04): a Canary-Mail-style reader (filter chips, sectioned list, toolbar, gradient-bordered AI Conversation Summary card, message cards with See more).
+- Written visual spec the owner made binding (2026-12-05): layered charcoal surfaces, Plus Jakarta Sans, Lucide icons only, violet gradient pill buttons, accent theme presets (Violet, Emerald, Amber, Ice Blue), dark popover menus, and the four-phase feature plan (profile sync, command palette, alerts, server actions, package timeline, snooze, AI drafts, reminders, focus mode, scratchpad).
 
 ## Evidence on Hand
 
