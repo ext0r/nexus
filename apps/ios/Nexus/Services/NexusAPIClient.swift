@@ -145,8 +145,10 @@ actor NexusAPIClient {
     /// Gmail or Outlook: the server returns the provider's sign-in page; after consent it lands on the web console.
     /// The Nexus assistant: it can read mail, packages, PC and servers and take small actions (see the server's tool list).
     func chat(_ turns: [ChatTurn]) async throws -> AssistantReply {
-        struct Body: Encodable { let messages: [ChatTurn] }
-        return try await request(path: "/api/v1/ai/chat", method: "POST", body: Body(messages: turns), authenticated: true, timeout: 120)
+        struct Body: Encodable { let messages: [ChatTurn]; let timeZone: String }
+        // the server turns "remind me at 9" into 9 in this zone
+        return try await request(path: "/api/v1/ai/chat", method: "POST",
+                                 body: Body(messages: turns, timeZone: TimeZone.current.identifier), authenticated: true, timeout: 120)
     }
 
     /// Read-only AI briefing: the server runs the assistant with write tools removed.
