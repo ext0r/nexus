@@ -1,5 +1,6 @@
 import type { AppConfig } from "../../../config/env.js";
 import type { EmailAccountRecord } from "../mail.repository.js";
+import { htmlToText } from "../sanitizer.js";
 import type {
   GmailOAuthCredentials,
   MailProviderAdapter,
@@ -152,7 +153,7 @@ export class GmailAdapter implements MailProviderAdapter {
       toAddrs: splitAddresses(headerMap.get("to")),
       ccAddrs: splitAddresses(headerMap.get("cc")),
       subject: headerMap.get("subject") ?? "(No subject)",
-      bodyText: bodyAcc.text || (bodyAcc.html ? bodyAcc.html.replace(/<[^>]+>/g, " ") : ""),
+      bodyText: bodyAcc.text || (bodyAcc.html ? htmlToText(bodyAcc.html) : ""),
       bodyHtml: bodyAcc.html,
       receivedAt: new Date(Number.isFinite(receivedMs) ? receivedMs : Date.now()),
       isRead: !labels.includes("UNREAD"),

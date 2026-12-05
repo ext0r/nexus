@@ -1,5 +1,6 @@
 import type { AppConfig } from "../../../config/env.js";
 import type { EmailAccountRecord } from "../mail.repository.js";
+import { htmlToText } from "../sanitizer.js";
 import type {
   MailProviderAdapter,
   MsGraphOAuthCredentials,
@@ -175,7 +176,7 @@ export class MsGraphAdapter implements MailProviderAdapter {
         }
         const isHtml = item.body?.contentType?.toLowerCase() === "html";
         const rawBody = item.body?.content ?? item.bodyPreview ?? "";
-        const bodyText = isHtml ? rawBody.replace(/<[^>]+>/g, " ").trim() : rawBody;
+        const bodyText = isHtml ? htmlToText(rawBody) : rawBody;
         const attachments = item.hasAttachments
           ? await this.fetchAttachments(creds.accessToken, item.id)
           : [];

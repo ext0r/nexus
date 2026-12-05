@@ -27,6 +27,33 @@ export function sanitizeEmailHtml(rawHtml: string): string {
   return clean.trim();
 }
 
+const ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", zwnj: "", zwj: "", shy: "",
+  reg: "®", copy: "©", trade: "™", hellip: "…", mdash: "—", ndash: "–", bull: "•", middot: "·",
+  rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", euro: "€", pound: "£"
+};
+
+/** Readable text from an HTML-only email: drops style/script/head blocks and comments, keeps line breaks, decodes entities. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(style|script|head|title)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(br|\/p|\/div|\/tr|\/h[1-6]|\/li)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code: string) => {
+      if (code[0] === "#") {
+        const n = code[1]?.toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+        // invisible preheader padding (zero-width and soft-hyphen characters) is dropped
+        return Number.isFinite(n) && n > 31 && ![0x200b, 0x200c, 0x200d, 0xad, 0x34f, 0xfeff].includes(n) ? String.fromCodePoint(n) : "";
+      }
+      return ENTITIES[code.toLowerCase()] ?? m;
+    })
+    .replace(/[​-‍­͏﻿]/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .trim();
+}
+
 export function buildPreviewSnippet(bodyText: string, maxLen = 180): string {
   const normalized = bodyText.replace(/\s+/g, " ").trim();
   if (normalized.length <= maxLen) {
