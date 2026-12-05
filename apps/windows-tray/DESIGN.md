@@ -29,6 +29,7 @@ One accent, violet `#8F7BFE` (text `#A99BFF`), from the logo's ribbon. The statu
 - Primary button: gradient `#7A5CE6` to `#5F40CF` at 95%, white text (4.67:1 at the light stop), a white 25% top line, and a `#A855F7` glow on hover.
 - Ambient glow: `#A855F7` at 8%, radial, along the top of the Today board only.
 - AI-written text: the Conversation Summary border `#6E8BFF` to `#E86BD8`.
+- Accent presets (Settings, per PC, `Accents.cs`): Violet (default), Emerald, Amber, Ice Blue. Each swaps the accent, accent text, badge solid, primary gradient and glow; the button solid carries white text at 4.67 / 5.48 / 5.02 / 5.93 :1. Charts and the avatar ribbon stay in the brand violet-magenta.
 
 ## Icons
 
