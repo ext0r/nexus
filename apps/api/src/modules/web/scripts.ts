@@ -56,7 +56,7 @@ var STATES = {
   outage: ["Outage", "is-bad"],
   not_monitored: ["Not monitored", "is-off"]
 };
-var CHECK = '<svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>';
+var CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
 function overallClass(overall) {
   if (overall === "operational") return "is-ok";

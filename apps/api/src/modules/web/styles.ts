@@ -1,20 +1,20 @@
 export const NEXUS_CSS = `:root {
   color-scheme: dark;
-  --nx-bg-canvas: #080708;
-  --nx-bg-rail: #070608;
-  --nx-bg-surface: #120F13;
-  --nx-bg-surface-elevated: #1A161B;
-  --nx-border: #262128;
-  --nx-border-strong: #362E39;
+  --nx-bg-canvas: #0F0F12;
+  --nx-bg-rail: #0F0F12;
+  --nx-bg-surface: #16161A;
+  --nx-bg-surface-elevated: #1D1D22;
+  --nx-border: rgba(255, 255, 255, 0.06);
+  --nx-border-strong: rgba(255, 255, 255, 0.1);
 
-  --nx-text-primary: #F4EFF3;
-  --nx-text-secondary: #ADA4B0;
-  --nx-text-muted: #A99FAC;
+  --nx-text-primary: #F4F4F6;
+  --nx-text-secondary: #B4B4BC;
+  --nx-text-muted: #8A8A93;
 
-  --nx-pill-active-bg: #F4EFF3;
-  --nx-pill-active-fg: #0B090B;
+  --nx-pill-active-bg: #F4F4F6;
+  --nx-pill-active-fg: #0F0F12;
   --nx-ink: #121014;
-  --nx-paper: #F4EFF3;
+  --nx-paper: #F4F4F6;
   --nx-peri: #8F7BFE;
   --nx-pink: #E8A9C4;
   --nx-accent: #8F7BFE;
@@ -37,7 +37,7 @@ export const NEXUS_CSS = `:root {
   --nx-border-critical: #421E23;
 
   --nx-dot-offline: #7B6A81;
-  --nx-text-offline: #A99FAC;
+  --nx-text-offline: #8A8A93;
   --nx-text-info: #60A5FA;
 
   --nx-radius-sm: 6px;
@@ -59,7 +59,7 @@ body {
   min-height: 100vh;
   background: var(--nx-bg-canvas);
   color: var(--nx-text-primary);
-  font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-family: "Plus Jakarta Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -123,7 +123,7 @@ button {
   padding: 0 16px;
   border-radius: 8px;
   border: 1px solid var(--nx-border-strong);
-  background: #161217;
+  background: #16161A;
   color: var(--nx-text-primary);
   font-size: 13px;
   font-weight: 500;
@@ -132,7 +132,7 @@ button {
 
 .btn:hover {
   background: var(--nx-bg-surface-elevated);
-  border-color: #493F4C;
+  border-color: rgba(255, 255, 255, 0.12);
   text-decoration: none;
 }
 
@@ -161,11 +161,12 @@ button {
    public status API, a short loader and one authored entrance.
    Green, amber and red only ever mark a real service state.
    ========================================================================= */
+/* Plus Jakarta Sans (SIL OFL), the same face as the desktop app; one variable file covers 400 to 600 */
 @font-face {
-  font-family: "Inter";
-  font-weight: 100 900;
+  font-family: "Plus Jakarta Sans";
+  font-weight: 200 800;
   font-display: swap;
-  src: url("/assets/fonts/inter-latin.woff2") format("woff2");
+  src: url("/assets/fonts/plus-jakarta-sans-latin.woff2") format("woff2");
 }
 
 @font-face {
@@ -983,7 +984,7 @@ button {
 
 .fleet-nav-link:hover {
   color: var(--nx-text-primary);
-  background: #1A161B;
+  background: #1D1D22;
   text-decoration: none;
 }
 
@@ -1001,8 +1002,8 @@ button {
 
 .fleet-hero-card {
   padding: 22px 24px;
-  background: #141115;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 14px;
   display: flex;
   align-items: flex-start;
@@ -1045,8 +1046,8 @@ button {
 .fleet-kpi-card {
   padding: 16px 18px;
   border-radius: 12px;
-  border: 1px solid #262028;
-  background: #141215;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: #16161A;
 }
 
 .fleet-kpi-card.kpi-healthy {
@@ -1100,7 +1101,7 @@ button {
   padding: 18px;
   border-radius: 14px;
   border: 1px solid #272229;
-  background: #141215;
+  background: #16161A;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1347,15 +1348,15 @@ button {
 }
 
 .incident-panel {
-  background: #141215;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   overflow: hidden;
 }
 
 .incident-panel-head {
   padding: 14px 18px;
-  border-bottom: 1px solid #262028;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1406,12 +1407,12 @@ button {
   min-height: 100vh;
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
-  background: #0C0A0C;
+  background: #0F0F12;
 }
 
 .console-rail {
-  background: #070607;
-  border-right: 1px solid #1E1A20;
+  background: #0F0F12;
+  border-right: 1px solid #1D1D22;
   padding: 20px 14px;
   display: flex;
   flex-direction: column;
@@ -1453,7 +1454,7 @@ button {
 }
 
 .rail-item:hover {
-  background: #161217;
+  background: #16161A;
   color: var(--nx-text-primary);
   text-decoration: none;
 }
@@ -1467,7 +1468,7 @@ button {
 .rail-footer-card {
   padding: 14px;
   border-radius: 12px;
-  border: 1px solid #2B252D;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   background: #151216;
   display: flex;
   flex-direction: column;
@@ -1516,7 +1517,7 @@ button {
   min-height: 60px;
   padding: 10px 28px;
   border-bottom: 1px solid #1B171D;
-  background: #0C0A0C;
+  background: #0F0F12;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1530,8 +1531,8 @@ button {
   gap: 8px;
   padding: 7px 14px;
   border-radius: 8px;
-  border: 1px solid #262128;
-  background: #141215;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: #16161A;
   font-size: 12px;
   color: var(--nx-text-secondary);
 }
@@ -1540,7 +1541,7 @@ button {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 1px solid #372F39;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   background: #161922;
   color: var(--nx-text-primary);
   display: inline-flex;
@@ -1580,8 +1581,8 @@ button {
   max-width: 460px;
   width: 100%;
   margin: 24px auto;
-  background: #141115;
-  border: 1px solid #262128;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   overflow: hidden;
 }
@@ -1589,7 +1590,7 @@ button {
 .tab-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  border-bottom: 1px solid #262128;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .tab-btn {
@@ -1604,7 +1605,7 @@ button {
 }
 
 .tab-btn[aria-selected="true"] {
-  background: #141115;
+  background: #16161A;
   color: var(--nx-text-primary);
   border-bottom-color: var(--nx-pill-active-bg);
 }
@@ -1634,7 +1635,7 @@ button {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid #302932;
-  background: #0B090B;
+  background: #0F0F12;
   color: var(--nx-text-primary);
   font-size: 14px;
 }
@@ -1647,8 +1648,8 @@ button {
 
 .totp-box {
   padding: 12px;
-  background: #0B090B;
-  border: 1px solid #372F39;
+  background: #0F0F12;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
   word-break: break-all;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1663,8 +1664,8 @@ button {
 
 .flow-kpi-card {
   padding: 16px 18px;
-  background: #131014;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   display: flex;
   align-items: center;
@@ -1708,15 +1709,15 @@ button {
 }
 
 .flow-table-card {
-  background: #131014;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   overflow: hidden;
 }
 
 .flow-table-header {
   padding: 16px 18px;
-  border-bottom: 1px solid #262028;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1748,7 +1749,7 @@ button {
   font-size: 12px;
   font-weight: 500;
   color: var(--nx-text-muted);
-  border-bottom: 1px solid #221D24;
+  border-bottom: 1px solid #1D1D22;
 }
 
 .flow-table td {
@@ -1799,8 +1800,8 @@ button {
   align-items: center;
   padding: 4px 12px;
   border-radius: 999px;
-  border: 1px solid #372F39;
-  background: #1E1A20;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1D1D22;
   color: var(--nx-text-muted);
   font-size: 11px;
   font-weight: 500;
@@ -1821,7 +1822,7 @@ button {
 
   .console-rail {
     border-right: 0;
-    border-bottom: 1px solid #1E1A20;
+    border-bottom: 1px solid #1D1D22;
     padding: 14px 16px;
   }
 
@@ -1891,7 +1892,7 @@ button {
 .fleet-frame {
   border-radius: 18px;
   background: #0F0D10;
-  border-color: #2B252D;
+  border-color: rgba(255, 255, 255, 0.06);
 }
 
 .fleet-hero-card {
@@ -1940,11 +1941,11 @@ button {
 }
 
 .fleet-kpi-card.kpi-healthy {
-  background: linear-gradient(135deg, rgba(34, 197, 94, 0.11), rgba(14, 26, 20, 0.5) 55%, #141215);
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.11), rgba(14, 26, 20, 0.5) 55%, #16161A);
 }
 
 .fleet-kpi-card.kpi-warning {
-  background: linear-gradient(135deg, rgba(234, 179, 8, 0.11), rgba(27, 22, 13, 0.5) 55%, #141215);
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.11), rgba(27, 22, 13, 0.5) 55%, #16161A);
 }
 
 .fleet-node-card {
@@ -1963,7 +1964,7 @@ button {
 
 .fleet-node-card.state-outage,
 .fleet-node-card.state-critical {
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.10), #120F13 58%);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.10), #16161A 58%);
 }
 
 .fleet-icon-box {
@@ -1999,7 +2000,7 @@ button {
 
 /* ---- FlowFin console ---- */
 .console-body {
-  background: #09080A;
+  background: #0F0F12;
   padding: 0;
 }
 
@@ -2009,11 +2010,11 @@ button {
   margin: 0;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
-  background: #09080A;
+  background: #0F0F12;
 }
 
 .console-rail {
-  background: #0B090B;
+  background: #0F0F12;
   border-right: 1px solid #201B21;
 }
 
@@ -2069,8 +2070,8 @@ button.rail-item {
   gap: 7px;
   padding: 6px 12px;
   border-radius: 8px;
-  border: 1px solid #262128;
-  background: #141215;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: #16161A;
   font-size: 12px;
   color: var(--nx-text-secondary);
 }
@@ -2118,8 +2119,8 @@ button.rail-item {
 
 .inline-form-card {
   padding: 18px;
-  background: #131014;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -2156,7 +2157,7 @@ button.rail-item {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid #2C262E;
-  background: #070607;
+  background: #0F0F12;
   color: #E9E6EA;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
@@ -2167,8 +2168,8 @@ button.rail-item {
 
 .chart-card {
   padding: 18px;
-  background: #131014;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -2222,14 +2223,14 @@ button.rail-item {
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid #312A34;
-  background: #161217;
+  background: #16161A;
   color: var(--nx-text-secondary);
   font-size: 12px;
   font-weight: 500;
 }
 
 .range-pill:hover {
-  background: #221D24;
+  background: #1D1D22;
   color: var(--nx-text-primary);
 }
 
@@ -2255,8 +2256,8 @@ canvas.telemetry-canvas {
 
 .detail-card {
   padding: 18px;
-  background: #131014;
-  border: 1px solid #262028;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -2266,7 +2267,7 @@ canvas.telemetry-canvas {
 .detail-message-item {
   padding: 14px;
   border-radius: 10px;
-  border: 1px solid #262128;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   background: #0E0C0F;
   display: flex;
   flex-direction: column;
@@ -2331,8 +2332,8 @@ canvas.telemetry-canvas {
 
 .chat-msg.from-nexus {
   align-self: flex-start;
-  background: #120F13;
-  border: 1px solid #262128;
+  background: #16161A;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   color: var(--nx-text-primary);
 }
 
@@ -2372,7 +2373,7 @@ canvas.telemetry-canvas {
 .chat-meta {
   margin-top: 8px;
   font-size: 11px;
-  color: var(--nx-text-muted, #A99FAC);
+  color: var(--nx-text-muted, #8A8A93);
 }
 
 .chat-form {
@@ -2380,7 +2381,7 @@ canvas.telemetry-canvas {
   gap: 10px;
   align-items: flex-end;
   padding: 14px 20px 18px;
-  border-top: 1px solid #262128;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .chat-form textarea {
@@ -2391,7 +2392,7 @@ canvas.telemetry-canvas {
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid #2E2830;
-  background: #0B090B;
+  background: #0F0F12;
   color: var(--nx-text-primary);
   font: inherit;
   font-size: 14px;
@@ -2469,7 +2470,7 @@ canvas.telemetry-canvas {
 
 .console-topbar {
   gap: 14px;
-  background: #09080A;
+  background: #0F0F12;
   border-bottom-color: #241F25;
 }
 
@@ -2555,8 +2556,8 @@ canvas.telemetry-canvas {
 
 .flow-kpi-card {
   border-radius: 10px;
-  background: #0C0A0C;
-  border-color: #28222A;
+  background: #0F0F12;
+  border-color: rgba(255, 255, 255, 0.06);
 }
 
 .flow-circle-icon svg {
@@ -2583,8 +2584,8 @@ canvas.telemetry-canvas {
 .flow-kpi-value.kpi-violet { color: #A99BFF; }
 
 .flow-table-card {
-  background: #0C0A0C;
-  border-color: #28222A;
+  background: #0F0F12;
+  border-color: rgba(255, 255, 255, 0.06);
 }
 
 .flow-table-title {
@@ -2632,7 +2633,7 @@ canvas.telemetry-canvas {
 
 .flow-status-muted {
   border-radius: 6px;
-  background: #28222A;
+  background: rgba(255, 255, 255, 0.06);
   border: 0;
   color: var(--nx-text-primary);
 }
@@ -2961,4 +2962,53 @@ export const LANDING_NOSCRIPT_CSS = `.lx-loader { display: none !important; }
 .lx-loading .lx-main,
 .lx-loading .lx-foot { visibility: visible !important; animation: none !important; }
 .lx-list, .lx-chip, .lx-note { display: none; }
+
+/* =========================================================================
+   OWNER SPEC LAYER (2026-12-05): the same layered charcoal, icons, active
+   pill and primary button as the desktop app, scoped to the console shell.
+   ========================================================================= */
+.console-body {
+  --nx-icon: #7C7C85;
+  --nx-primary-a: rgba(122, 92, 230, 0.95);
+  --nx-primary-b: rgba(95, 64, 207, 0.95);
+  --nx-glow: rgba(168, 85, 247, 0.45);
+}
+.console-body .ic { color: var(--nx-icon); flex: none; transition: color 150ms ease; }
+.console-body a:hover .ic, .console-body button:hover .ic, .console-body [aria-current="page"] .ic { color: var(--nx-text-primary); }
+.console-rail { background: #16161A; border-right: 1px solid rgba(255, 255, 255, 0.06); }
+.console-body .rail-item { color: #8A8A93; transition: background-color 150ms ease, color 150ms ease; }
+.console-body .rail-item:hover { background: rgba(255, 255, 255, 0.04); color: var(--nx-text-primary); }
+/* active page: a soft raised pill with light on its top edge, not a bright fill */
+.console-body .rail-item[aria-current="page"] {
+  background: #242429;
+  color: var(--nx-text-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* primary action: the violet pill, white text at 4.67:1 or better on both stops */
+.console-body .btn-white {
+  border: 0;
+  background: linear-gradient(135deg, var(--nx-primary-a), var(--nx-primary-b));
+  color: #FFFFFF;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transition: box-shadow 150ms ease, transform 150ms ease;
+}
+.console-body .btn-white::before { display: none; }
+.console-body .btn-white:hover { background: linear-gradient(135deg, var(--nx-primary-a), var(--nx-primary-b)); color: #FFFFFF; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 18px var(--nx-glow); }
+.console-body .btn:active { transform: scale(0.98); }
+.console-body .btn:focus-visible { outline: 2px solid #A99BFF; outline-offset: 2px; }
+/* cards: hairline that brightens on hover */
+.console-body .fleet-node-card, .console-body .fleet-kpi-card, .console-body .flow-kpi-card, .console-body .flow-table-card, .console-body .inline-form-card, .console-body .incident-panel {
+  background: #16161A;
+  border-color: rgba(255, 255, 255, 0.06);
+  transition: border-color 150ms ease;
+}
+.console-body .fleet-node-card:hover, .console-body .fleet-kpi-card:hover, .console-body .flow-kpi-card:hover, .console-body .flow-table-card:hover, .console-body .inline-form-card:hover, .console-body .incident-panel:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.console-body input, .console-body select, .console-body textarea { background: #1D1D22; border-color: rgba(255, 255, 255, 0.05); }
+@media (prefers-reduced-motion: reduce) {
+  .console-body .btn:active { transform: none; }
+}
 `;

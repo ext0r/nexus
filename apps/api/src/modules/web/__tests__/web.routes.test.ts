@@ -72,7 +72,7 @@ describe("Nexus public web routes and design hygiene", () => {
       expect(noscriptRes.statusCode).toBe(200);
       expect(noscriptRes.headers["content-type"]).toContain("text/css");
 
-      for (const font of ["/assets/fonts/inter-latin.woff2", "/assets/fonts/libre-caslon-display-latin.woff2"]) {
+      for (const font of ["/assets/fonts/plus-jakarta-sans-latin.woff2", "/assets/fonts/libre-caslon-display-latin.woff2"]) {
         const fontRes = await app.inject({ method: "GET", url: font });
         expect(fontRes.statusCode).toBe(200);
         expect(fontRes.headers["content-type"]).toContain("font/woff2");
