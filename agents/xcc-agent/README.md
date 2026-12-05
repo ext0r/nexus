@@ -26,3 +26,21 @@ sudo cp nexus-xcc-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now nexus-xcc-agent
 ```
+
+## Quick actions (logs and restart)
+
+The Nexus apps can show a watched service's last 200 journal lines and restart it after a confirm.
+The agent polls for these every 5 seconds and checks its own config before running anything:
+
+- logs: any unit listed under `services`
+- restart: only a unit listed under both `services` and `actions`
+
+New pairings write `"actions": ["nginx", "php8.3-fpm", "mariadb"]`. An older config has no `actions` field,
+which allows logs only; add the field to `/etc/nexus-xcc-agent/config.json` to allow restarts.
+
+### Update an installed agent
+
+```bash
+sudo install -m 0755 nexus-xcc-agent /usr/local/bin/nexus-xcc-agent
+sudo systemctl restart nexus-xcc-agent
+```
