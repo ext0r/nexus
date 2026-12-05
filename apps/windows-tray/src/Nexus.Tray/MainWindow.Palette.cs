@@ -110,6 +110,9 @@ public partial class MainWindow
 
         if (q.Length == 0) return items;
 
+        if (TryCalc(q, out var answer))
+            items.Insert(0, new("Calculator", "calculator", "= " + answer, "Enter copies it", () => { Clipboard.SetText(answer); CheckedLine.Text = "Copied " + answer; return Task.CompletedTask; }));
+
         items.AddRange(_threads.Where(t => Hit(t.Subject, SenderName(t), t.Snippet)).Take(5)
             .Select(t => new PaletteItem("Mail", "mail", t.Subject.Length == 0 ? "(no subject)" : t.Subject, SenderName(t), () => OpenFromHomeAsync(t.Id))));
         items.Add(new("Mail", "search", $"Search all mail for \u201c{q}\u201d", "Every account, every folder", async () => { NavInbox.IsChecked = true; await SearchMailAsync(q); }));

@@ -141,9 +141,15 @@ public partial class MainWindow
         try { fresh = (await _api.GetRemindersAsync()).Reminders; }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return; }
         // the phone gets ntfy; this PC shows its own pop-up the first time it sees a reminder go off
-        var wasPending = _reminders.Where(r => r.Status == "pending").Select(r => r.Id).ToHashSet();
-        foreach (var r in fresh.Where(r => r.Status == "sent" && wasPending.Contains(r.Id)))
-            Alert("Reminder", r.Title);
+        var now = DateTimeOffset.Now;
+        var wasPending = _reminders.Where(r => r.Status == "pending").ToDictionary(r => r.Id, r => r.DueAt);
+        foreach (var r in fresh)
+        {
+            if (!wasPending.TryGetValue(r.Id, out var oldDue)) continue;
+            // a one-off turns "sent"; a repeating one jumps to its next time once its old time has passed
+            var fired = r.Status == "sent" || (r.DueAt != oldDue && DateTimeOffset.TryParse(oldDue, CultureInfo.InvariantCulture, DateTimeStyles.None, out var old) && old <= now);
+            if (fired) Alert("Reminder", r.Title);
+        }
         var changed = !fresh.Select(r => r.Id + r.Status + r.DueAt).SequenceEqual(_reminders.Select(r => r.Id + r.Status + r.DueAt));
         _reminders = fresh;
         // Home shows today's reminders too; redraw it only when they changed, so a refresh doesn't replay its entrance
@@ -182,9 +188,10 @@ public partial class MainWindow
             if (b is not null) b.IsEnabled = false;
             try
             {
-                await _api!.CreateReminderAsync(title, choices[_newTaskWhen].At);
+                await _api!.CreateReminderAsync(title, choices[_newTaskWhen].At, repeat: _newTaskRepeat);
                 _newTask = "";
-                CheckedLine.Text = "Reminder set: " + choices[_newTaskWhen].Label + ".";
+                CheckedLine.Text = "Reminder set: " + choices[_newTaskWhen].Label + (_newTaskRepeat is null ? "." : ", then " + RepeatLabel(_newTaskRepeat).ToLowerInvariant() + ".");
+                _newTaskRepeat = null;
                 await LoadRemindersAsync();
             }
             catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; }
@@ -195,7 +202,11 @@ public partial class MainWindow
         addButton.Margin = new Thickness(0);
         DockPanel.SetDock(addButton, Dock.Right);
         DockPanel.SetDock(when, Dock.Right);
+        var repeat = RepeatTool();
+        repeat.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(repeat, Dock.Right);
         row.Children.Add(addButton);
+        row.Children.Add(repeat);
         row.Children.Add(when);
         row.Children.Add(box);
         add.Children.Add(row);
@@ -227,6 +238,7 @@ public partial class MainWindow
             foreach (var (r, at) in items) card.Children.Add(ReminderRow(r, at));
             Rows.Children.Add((UIElement)card.Parent);
         }
+        if (ScheduledSection() is { } scheduled) Rows.Children.Add(scheduled);
     }
 
     private UIElement ReminderRow(ReminderItem r, DateTimeOffset at)
@@ -254,12 +266,19 @@ public partial class MainWindow
         });
         later.Click += (_, _) => { later.ContextMenu.PlacementTarget = later; later.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; later.ContextMenu.IsOpen = true; };
         tools.Children.Add(later);
-        tools.Children.Add(ToolIcon("trash-2", "Delete reminder", () => _ = DeleteReminderAsync(r)));
+        if (r.Repeat is not null)
+            tools.Children.Add(ToolIcon("repeat", RepeatLabel(r.Repeat) + ". Click to stop repeating", async () =>
+            {
+                try { await _api!.StopRepeatingAsync(r.Id); CheckedLine.Text = "It won't repeat after this one."; await LoadRemindersAsync(); }
+                catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = ex.Message; }
+            }));
+        tools.Children.Add(ToolIcon("trash-2", r.Repeat is null ? "Delete reminder" : "Delete (stops repeating)", () => _ = DeleteReminderAsync(r)));
         row.Children.Add(tools);
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = r.Title, FontSize = 14, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
-        var meta = (at.Date == DateTimeOffset.Now.Date ? at.ToString("t", CultureInfo.CurrentCulture) : LocalWhen(at)) + (r.Status == "sent" ? "  ·  sent to your phone" : "");
+        var meta = (at.Date == DateTimeOffset.Now.Date ? at.ToString("t", CultureInfo.CurrentCulture) : LocalWhen(at)) + (r.Status == "sent" ? "  ·  sent to your phone" : "")
+            + (r.Repeat is null ? "" : "  ·  " + RepeatLabel(r.Repeat).ToLowerInvariant());
         if (r.Notes is { Length: > 0 } notes) meta += "  ·  " + notes;
         text.Children.Add(new TextBlock { Text = meta, FontSize = 12, Foreground = Res("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
         row.Children.Add(text);

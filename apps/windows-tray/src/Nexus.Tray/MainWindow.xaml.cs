@@ -303,6 +303,7 @@ public partial class MainWindow : Window
             Motion.Scan(ScanStreak, Panel.ActualWidth);
             _ = LoadSenderPicturesAsync();
             _ = LoadRemindersAsync();
+            _ = LoadScheduledAsync();
             _ = ReloadSheetAsync();
         }
         catch (NexusApiException ex) when (ex.Status == 401)

@@ -199,10 +199,22 @@ public sealed class NexusApiClient : IDisposable
     public Task<ReminderList> GetRemindersAsync(CancellationToken ct = default) =>
         SendAsync<ReminderList>(HttpMethod.Get, "api/v1/reminders", null, authorized: true, ct);
 
-    public Task<ReminderEnvelope> CreateReminderAsync(string title, DateTimeOffset dueAt, string? threadId = null, string? notes = null, CancellationToken ct = default) =>
-        SendAsync<ReminderEnvelope>(HttpMethod.Post, "api/v1/reminders", threadId is null
-            ? new { title, dueAt = dueAt.ToUniversalTime().ToString("o"), notes }
-            : new { title, dueAt = dueAt.ToUniversalTime().ToString("o"), notes, threadId }, authorized: true, ct);
+    public Task<ReminderEnvelope> CreateReminderAsync(string title, DateTimeOffset dueAt, string? threadId = null, string? notes = null, string? repeat = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?> { ["title"] = title, ["dueAt"] = dueAt.ToUniversalTime().ToString("o"), ["notes"] = notes };
+        if (threadId is not null) body["threadId"] = threadId;
+        if (repeat is not null) { body["repeat"] = repeat; body["timeZone"] = IanaZone(); }
+        return SendAsync<ReminderEnvelope>(HttpMethod.Post, "api/v1/reminders", body, authorized: true, ct);
+    }
+
+    public Task<ReminderEnvelope> StopRepeatingAsync(string id, CancellationToken ct = default) =>
+        SendAsync<ReminderEnvelope>(HttpMethod.Patch, $"api/v1/reminders/{Uri.EscapeDataString(id)}", new Dictionary<string, object?> { ["repeat"] = null }, authorized: true, ct);
+
+    public Task<ScheduledSendList> GetScheduledAsync(CancellationToken ct = default) =>
+        SendAsync<ScheduledSendList>(HttpMethod.Get, "api/v1/mail/scheduled", null, authorized: true, ct);
+
+    public Task<JsonElement> CancelScheduledAsync(string id, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Delete, $"api/v1/mail/scheduled/{Uri.EscapeDataString(id)}", null, authorized: true, ct);
 
     public Task<ReminderEnvelope> UpdateReminderAsync(string id, object patch, CancellationToken ct = default) =>
         SendAsync<ReminderEnvelope>(HttpMethod.Patch, $"api/v1/reminders/{Uri.EscapeDataString(id)}", patch, authorized: true, ct);

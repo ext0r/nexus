@@ -359,4 +359,26 @@ public class RemoteControlTests
         Assert.Equal("Your package from Amazon arrives today. Track it at a link",
             MainWindow.SpeakableText("**Your package** from [Amazon](https://amazon.com) arrives _today_.\n- Track it at https://example.com/t?x=1"));
     }
+
+    [Theory]
+    [InlineData("12*4+3", true)]
+    [InlineData("(1500 - 200) / 4", true)]
+    [InlineData("1,250 * 2", true)]
+    [InlineData("10 / 0", false)]
+    [InlineData("2026", false)]
+    [InlineData("invoice 42", false)]
+    [InlineData("1-800-555", false)]
+    [InlineData("2026-12-05", false)]
+    public void CalculatorOnlyTakesArithmetic(string q, bool ok)
+    {
+        Assert.Equal(ok, MainWindow.TryCalc(q, out var result));
+        if (q == "12*4+3") Assert.Equal("51", result);
+    }
+
+    [Fact]
+    public void TemplateNameIsTheFirstLineCutShort()
+    {
+        Assert.Equal("Thanks, got it", MainWindow.TemplateName("  Thanks, got it  \nI'll reply by Friday."));
+        Assert.Equal(new string('a', 40) + "...", MainWindow.TemplateName(new string('a', 60)));
+    }
 }

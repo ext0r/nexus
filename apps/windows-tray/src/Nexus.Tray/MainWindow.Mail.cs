@@ -511,8 +511,16 @@ public partial class MainWindow
             draft.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new LucideIcon { Icon = "sparkles", Size = 15, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Res("AccentText") }, new TextBlock { Text = "Draft with AI", VerticalAlignment = VerticalAlignment.Center } } };
             System.Windows.Automation.AutomationProperties.SetName(draft, "Draft with AI");
             draft.Margin = new Thickness(0, 0, 8, 0);
+            var later = MenuTool("clock", "Send later", SendLaterMenu((at, label) => SendReplyAsync(send, detail, to, at, label)));
+            later.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(later, Dock.Right);
+            row.Children.Add(later);
             DockPanel.SetDock(draft, Dock.Right);
             row.Children.Add(draft);
+            var templates = TemplatesTool(() => _replyText, text => { _replyText = string.IsNullOrWhiteSpace(_replyText) ? text : _replyText.TrimEnd() + "\n\n" + text; RenderPane(); });
+            templates.Margin = new Thickness(0, 0, 8, 0);
+            DockPanel.SetDock(templates, Dock.Right);
+            row.Children.Add(templates);
             row.Children.Add(new TextBlock { Text = "To " + string.Join(", ", to), Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             replyArea.Children.Add(row);
         }
@@ -871,6 +879,12 @@ public partial class MainWindow
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         var send = Glass("Send", async b => await SendNewAsync(b), primary: true);
         buttons.Children.Add(send);
+        var later = MenuTool("clock", "Send later", SendLaterMenu((at, label) => SendNewAsync(send, at, label)));
+        later.Margin = new Thickness(0, 0, 8, 0);
+        buttons.Children.Add(later);
+        var templates = TemplatesTool(() => _composeBody, text => { _composeBody = string.IsNullOrWhiteSpace(_composeBody) ? text : _composeBody.TrimEnd() + "\n\n" + text; RenderPane(); });
+        templates.Margin = new Thickness(0, 0, 8, 0);
+        buttons.Children.Add(templates);
         var discard = new Button { Style = (Style)FindResource("GhostButton"), Content = "Discard" };
         discard.Click += (_, _) => { _composeTo = _composeCc = _composeSubject = _composeBody = ""; ShowPane(MailPane.Empty); };
         buttons.Children.Add(discard);
@@ -978,15 +992,18 @@ public partial class MainWindow
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Not deleted: " + ex.Message; }
     }
 
-    private async Task SendReplyAsync(Button button, EmailThreadDetail detail, IReadOnlyList<string> to)
+    private async Task SendReplyAsync(Button button, EmailThreadDetail detail, IReadOnlyList<string> to, DateTimeOffset? at = null, string? when = null)
     {
         if (string.IsNullOrWhiteSpace(_replyText)) { CheckedLine.Text = "Write a reply first."; _replyBox?.Focus(); return; }
         button.IsEnabled = false;
         try
         {
-            await _api!.SendMailAsync(new { replyToThreadId = detail.Thread.Id, to, subject = ReplySubject(detail.Thread.Subject), body = _replyText.Trim() });
+            await _api!.SendMailAsync(at is { } sendAt
+                ? new { replyToThreadId = detail.Thread.Id, to, subject = ReplySubject(detail.Thread.Subject), body = _replyText.Trim(), sendAt = sendAt.ToUniversalTime().ToString("o") }
+                : new { replyToThreadId = detail.Thread.Id, to, subject = ReplySubject(detail.Thread.Subject), body = _replyText.Trim() } as object);
             _replyText = "";
-            CheckedLine.Text = "Reply sent to " + string.Join(", ", to);
+            CheckedLine.Text = at is null ? "Reply sent to " + string.Join(", ", to) : "Reply scheduled: " + when + ". Cancel it in Tasks.";
+            if (at is not null) _ = LoadScheduledAsync();
             RenderPane();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Not sent: " + ex.Message; }
@@ -996,7 +1013,7 @@ public partial class MainWindow
     internal static IReadOnlyList<string> SplitAddresses(string text) =>
         text.Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries).Select(a => a.Trim('<', '>')).ToList();
 
-    private async Task SendNewAsync(Button button)
+    private async Task SendNewAsync(Button button, DateTimeOffset? at = null, string? when = null)
     {
         var to = SplitAddresses(_composeTo);
         var cc = SplitAddresses(_composeCc);
@@ -1006,8 +1023,12 @@ public partial class MainWindow
         button.IsEnabled = false;
         try
         {
-            await _api!.SendMailAsync(new { accountId = _composeAccount, to, cc, subject = _composeSubject.Trim(), body = _composeBody });
-            CheckedLine.Text = "Sent to " + string.Join(", ", to);
+            // sendAt is left out entirely for Send now: the server refuses a null
+            await _api!.SendMailAsync(at is { } sendAt
+                ? new { accountId = _composeAccount, to, cc, subject = _composeSubject.Trim(), body = _composeBody, sendAt = sendAt.ToUniversalTime().ToString("o") }
+                : new { accountId = _composeAccount, to, cc, subject = _composeSubject.Trim(), body = _composeBody } as object);
+            CheckedLine.Text = at is null ? "Sent to " + string.Join(", ", to) : "Scheduled: " + when + ". Cancel it in Tasks.";
+            if (at is not null) _ = LoadScheduledAsync();
             _composeTo = _composeCc = _composeSubject = _composeBody = "";
             ShowPane(MailPane.Empty);
         }
