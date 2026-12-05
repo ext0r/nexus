@@ -137,8 +137,14 @@ public partial class MainWindow
     private async Task LoadRemindersAsync()
     {
         if (_api is null) return;
-        try { _reminders = (await _api.GetRemindersAsync()).Reminders; }
+        IReadOnlyList<ReminderItem> fresh;
+        try { fresh = (await _api.GetRemindersAsync()).Reminders; }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return; }
+        // the phone gets ntfy; this PC shows its own pop-up the first time it sees a reminder go off
+        var wasPending = _reminders.Where(r => r.Status == "pending").Select(r => r.Id).ToHashSet();
+        foreach (var r in fresh.Where(r => r.Status == "sent" && wasPending.Contains(r.Id)))
+            Alert("Reminder", r.Title);
+        _reminders = fresh;
         if (NavTasks.IsChecked == true) RenderView();
     }
 
