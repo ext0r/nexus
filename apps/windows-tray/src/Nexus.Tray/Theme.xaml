@@ -212,6 +212,18 @@
         </Setter>
     </Style>
 
+    <!-- a whole row that acts as a button: no chrome of its own, but focusable and announced -->
+    <Style x:Key="BareButton" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- secondary action: a quiet raised button -->
     <Style x:Key="GlassButton" TargetType="Button">
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>

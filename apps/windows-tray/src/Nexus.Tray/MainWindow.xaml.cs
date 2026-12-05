@@ -302,6 +302,7 @@ public partial class MainWindow : Window
             RenderView();
             Motion.Scan(ScanStreak, Panel.ActualWidth);
             _ = LoadSenderPicturesAsync();
+            _ = ReloadSheetAsync();
         }
         catch (NexusApiException ex) when (ex.Status == 401)
         {
@@ -355,8 +356,7 @@ public partial class MainWindow : Window
         var ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
         if (ctrl && e.Key == System.Windows.Input.Key.K && DashboardView.Visibility == Visibility.Visible)
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
+            OpenPalette();
             e.Handled = true;
         }
     }
@@ -364,11 +364,16 @@ public partial class MainWindow : Window
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    // the sidebar box is the palette's front door: it opens Ctrl+K, which searches mail and everything else
+    private void SearchBox_GotFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+    {
+        if (DashboardView.Visibility == Visibility.Visible && Palette.Visibility != Visibility.Visible) OpenPalette();
+    }
+
     private async void SearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == System.Windows.Input.Key.Escape) { SearchBox.Clear(); Keyboard_ClearFocus(); return; }
         if (e.Key != System.Windows.Input.Key.Enter || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
-        // shortcut: searches mail only; the Phase 3 launcher widens this to packages, servers and actions
         await SearchMailAsync(SearchBox.Text);
         NavInbox.IsChecked = true;
     }
@@ -439,8 +444,8 @@ public partial class MainWindow : Window
             var eta = p.EstimatedDeliveryAt is not null && DateTime.TryParse(p.EstimatedDeliveryAt, out var when)
                 ? ", due " + when.ToLocalTime().ToString("ddd d MMM", CultureInfo.CurrentCulture) : "";
             var open = _expandedPackage == p.Id;
-            list.Children.Add(Row(tone, Tracking.PackageTitle(p), $"{p.CarrierName}, {state}{eta}  ·  {(open ? "Hide" : "Show")} history", null,
-                open: async () => await TogglePackageAsync(p.Id)));
+            list.Children.Add(Row(tone, Tracking.PackageTitle(p), $"{p.CarrierName}, {state}{eta}  ·  Details", null,
+                open: async () => await OpenPackageAsync(p.Id)));
             if (open) list.Children.Add(PackageHistory(p));
         }
         Rows.Children.Add((UIElement)list.Parent);
@@ -505,7 +510,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Every scan, newest first: the dot is filled for the latest step only.</summary>
-    private UIElement PackageHistory(PackageSummary p)
+    private UIElement PackageHistory(PackageSummary p, bool withLink = true)
     {
         var stack = new StackPanel { Margin = new Thickness(40, 0, 16, 14) };
         var detail = _packageDetail?.Package.Id == p.Id ? _packageDetail : null;
@@ -536,7 +541,7 @@ public partial class MainWindow : Window
                 first = false;
             }
         }
-        if (p.TrackingUrl is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+        if (withLink && p.TrackingUrl is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
         {
             var link = new Button { Content = "Open carrier page", Style = (Style)FindResource("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left };
             link.Click += (_, _) => Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
@@ -979,8 +984,10 @@ public partial class MainWindow : Window
         row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
         if (open is not null)
         {
-            row.Cursor = System.Windows.Input.Cursors.Hand;
-            row.MouseLeftButtonUp += (_, _) => open();
+            var button = new Button { Style = (Style)FindResource("BareButton"), Content = row };
+            System.Windows.Automation.AutomationProperties.SetName(button, title);
+            button.Click += (_, _) => open();
+            return button;
         }
         else if (link is not null && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
         {

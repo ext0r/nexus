@@ -324,4 +324,18 @@ public class RemoteControlTests
         }
         finally { System.IO.Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void Package_countdown_reads_today_tomorrow_days_late_and_delivered()
+    {
+        var today = new DateTime(2026, 12, 5, 9, 0, 0, DateTimeKind.Local);
+        Nexus.Tray.Models.PackageSummary P(string status, DateTime? eta) =>
+            new("id", "1Z", "UPS", null, status, eta?.ToUniversalTime().ToString("o"), null, null, false, null);
+        Assert.Equal("Arriving today", MainWindow.Countdown(P("in_transit", today.AddHours(8)), today));
+        Assert.Equal("Arriving tomorrow", MainWindow.Countdown(P("in_transit", today.AddDays(1)), today));
+        Assert.Equal("Arriving in 3 days", MainWindow.Countdown(P("in_transit", today.AddDays(3)), today));
+        Assert.StartsWith("Running late", MainWindow.Countdown(P("in_transit", today.AddDays(-2)), today));
+        Assert.Equal("No delivery date yet", MainWindow.Countdown(P("in_transit", null), today));
+        Assert.Equal("Delivered", MainWindow.Countdown(P("delivered", null), today));
+    }
 }

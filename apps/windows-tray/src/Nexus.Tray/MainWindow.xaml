@@ -103,7 +103,7 @@
                                 <TextBlock x:Name="SearchHint" Text="Search mail" Foreground="{StaticResource Muted}" FontSize="14"
                                            VerticalAlignment="Center" IsHitTestVisible="False"/>
                                 <TextBox x:Name="SearchBox" Style="{StaticResource BareBox}" KeyDown="SearchBox_KeyDown"
-                                         TextChanged="SearchBox_TextChanged" AutomationProperties.Name="Search mail"/>
+                                         TextChanged="SearchBox_TextChanged" GotKeyboardFocus="SearchBox_GotFocus" AutomationProperties.Name="Search mail"/>
                             </Grid>
                         </DockPanel>
                     </Border>
@@ -208,6 +208,44 @@
             </Grid>
         </Grid>
         <!-- ============ LAUNCH: the N ribbon draws itself while the session resumes ============ -->
+        <!-- package timeline: slides over from the right, closes on Esc or a click outside -->
+        <Grid x:Name="Sheet" Visibility="Collapsed" Panel.ZIndex="4" Background="#80000000" MouseLeftButtonDown="Sheet_Backdrop" KeyDown="Sheet_KeyDown">
+            <Border x:Name="SheetPanel" Width="420" HorizontalAlignment="Right" Margin="0,44,10,10" Background="{StaticResource Popover}"
+                    BorderBrush="{StaticResource PopoverBorder}" BorderThickness="1" CornerRadius="18" MouseLeftButtonDown="Palette_Inside">
+                <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel x:Name="SheetBody" Margin="24,22,24,24"/>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Ctrl+K: one box for views, actions, mail, packages and Ask Nexus -->
+        <Grid x:Name="Palette" Visibility="Collapsed" Panel.ZIndex="4" Background="#A6000000" MouseLeftButtonDown="Palette_Backdrop">
+            <Border Width="640" VerticalAlignment="Top" Margin="0,96,0,0" Background="{StaticResource Popover}" BorderBrush="{StaticResource PopoverBorder}"
+                    BorderThickness="1" CornerRadius="16" MouseLeftButtonDown="Palette_Inside">
+                <Border.Effect><DropShadowEffect Color="#000000" BlurRadius="40" ShadowDepth="12" Direction="270" Opacity="0.55"/></Border.Effect>
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1" Padding="18,0,18,0" Height="56">
+                        <DockPanel>
+                            <local:LucideIcon Icon="search" Size="18" Foreground="{StaticResource IconDefault}" Margin="0,0,12,0"/>
+                            <Border DockPanel.Dock="Right" Background="#0FFFFFFF" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
+                                <TextBlock Text="Esc" FontSize="11" Foreground="{StaticResource Muted}"/>
+                            </Border>
+                            <Grid>
+                                <TextBlock x:Name="PaletteHint" Text="Search mail and packages, jump anywhere, run an action, or ask Nexus" Foreground="{StaticResource Muted}"
+                                           FontSize="15" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                <TextBox x:Name="PaletteBox" Style="{StaticResource BareBox}" FontSize="15" VerticalAlignment="Center"
+                                         TextChanged="PaletteBox_TextChanged" PreviewKeyDown="PaletteBox_PreviewKeyDown" AutomationProperties.Name="Command palette"/>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                    <ScrollViewer x:Name="PaletteScroll" MaxHeight="440" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <StackPanel x:Name="PaletteRows" Margin="8,8,8,10"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
         <Grid x:Name="Loader" Background="{StaticResource StageBrush}" Panel.ZIndex="5">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Viewbox x:Name="LoaderMark" Width="92" Height="92" AutomationProperties.Name="Nexus is loading">

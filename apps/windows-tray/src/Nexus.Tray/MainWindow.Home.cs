@@ -511,6 +511,10 @@ public partial class MainWindow
             badgeLetter: p.CarrierName.Length > 0 ? p.CarrierName[..1].ToUpperInvariant() : "?");
         card.Cursor = System.Windows.Input.Cursors.Hand;
         card.MouseLeftButtonUp += (_, _) => NavPackages.IsChecked = true;
+        // the whole card opens the package's timeline
+        card.Cursor = System.Windows.Input.Cursors.Hand;
+        card.ToolTip = "Open timeline";
+        card.MouseLeftButtonUp += async (_, _) => await OpenPackageAsync(p.Id);
         return card;
     }
 
