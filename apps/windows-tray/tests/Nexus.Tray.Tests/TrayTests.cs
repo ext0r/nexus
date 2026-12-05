@@ -28,6 +28,18 @@ public class MailHelperTests
         Assert.Equal(("Failed sign-in", Tone.Warn), MainWindow.SecurityLabel("login_failed"));
         Assert.Equal("Hi\n\nBye", MainWindow.CleanBody("Hi\n͏ ‌ \n\n\n​\nBye\n"));
     }
+
+    [Fact]
+    public void Mail_by_day_counts_unread_and_read_over_five_days()
+    {
+        var today = DateTime.Today;
+        string At(int daysAgo) => today.AddDays(-daysAgo).AddHours(12).ToUniversalTime().ToString("o");
+        EmailThreadSummary T(int daysAgo, int unread) => new("x", "s", "", [], At(daysAgo), unread, false, "primary");
+        var days = MainWindow.MailByDay([T(0, 1), T(0, 0), T(0, 2), T(4, 0), T(5, 1)], today);
+        Assert.Equal(5, days.Count);
+        Assert.Equal((2, 1), (days[4].Value, days[4].Read)); // today
+        Assert.Equal((0, 1), (days[0].Value, days[0].Read)); // four days ago; five days ago is left out
+    }
 }
 
 public class TrackingTests

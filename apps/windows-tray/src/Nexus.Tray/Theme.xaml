@@ -51,8 +51,9 @@
     </LinearGradientBrush>
 
     <FontFamily x:Key="Serif">pack://application:,,,/Assets/Fonts/#Libre Caslon Display</FontFamily>
-    <FontFamily x:Key="Sans">Segoe UI Variable Text, Segoe UI</FontFamily>
-    <FontFamily x:Key="Display">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <!-- Outfit (SIL OFL, Assets/Fonts/Outfit-OFL.txt): the geometric sans of the reference design -->
+    <FontFamily x:Key="Sans">pack://application:,,,/Nexus.Tray;component/Assets/Fonts/#Outfit, Segoe UI</FontFamily>
+    <FontFamily x:Key="Display">pack://application:,,,/Nexus.Tray;component/Assets/Fonts/#Outfit, Segoe UI</FontFamily>
     <!-- Windows' own icon font: native to the platform, one consistent stroke -->
     <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 

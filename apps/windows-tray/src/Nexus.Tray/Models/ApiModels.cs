@@ -73,6 +73,12 @@ public sealed record SecurityEventList(IReadOnlyList<SecurityEvent> Events);
 
 public sealed record NotificationItem(string Id, string Title, string Body, string CreatedAt);
 
+public sealed record Briefing(string Summary, string CreatedAt);
+
+public sealed record PcAnalyticsBucket(string BucketAt, double? CpuPctAvg, double? GpuPctAvg, double? RamUsedMbAvg, double? RamTotalMbAvg, bool IsOfflineGap);
+
+public sealed record PcAnalytics(IReadOnlyList<PcAnalyticsBucket> Points);
+
 public sealed record NotificationList(IReadOnlyList<NotificationItem> Notifications);
 
 public sealed record EmailAccountSummary(

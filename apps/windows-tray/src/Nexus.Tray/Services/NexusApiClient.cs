@@ -119,6 +119,18 @@ public sealed class NexusApiClient : IDisposable
     public Task<NotificationList> GetLatestSummaryAsync(CancellationToken ct = default) =>
         SendAsync<NotificationList>(HttpMethod.Get, "api/v1/notifications?category=ai_summary&limit=1", null, authorized: true, ct);
 
+    /// <summary>A short briefing written now; the server runs it read-only, so it can never act on anything.</summary>
+    public async Task<Briefing> GetBriefingAsync(CancellationToken ct = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        return await SendAsync<Briefing>(HttpMethod.Post, "api/v1/ai/briefing", new { }, authorized: true, timeout.Token);
+    }
+
+    /// <summary>Bucketed history of the first PC, for the Home load chart.</summary>
+    public Task<PcAnalytics> GetPcAnalyticsAsync(string range = "1h", CancellationToken ct = default) =>
+        SendAsync<PcAnalytics>(HttpMethod.Get, "api/v1/pc/analytics?range=" + range, null, authorized: true, ct);
+
     public Task<EmailThreadDetail> GetThreadAsync(string id, CancellationToken ct = default) =>
         SendAsync<EmailThreadDetail>(HttpMethod.Get, "api/v1/mail/threads/" + Uri.EscapeDataString(id), null, authorized: true, ct);
 

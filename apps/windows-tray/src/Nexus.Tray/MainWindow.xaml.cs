@@ -275,6 +275,8 @@ public partial class MainWindow : Window
             // Home extras: a failure here only empties its card
             _summary = (await Soft(_api.GetLatestSummaryAsync()))?.Notifications.FirstOrDefault() ?? _summary;
             _security = (await Soft(_api.GetSecurityEventsAsync()))?.Events ?? _security;
+            _pcHistory = _hosts.Count == 0 ? [] : (await Soft(_api.GetPcAnalyticsAsync()))?.Points ?? _pcHistory;
+            UserSub.Text = _accounts.FirstOrDefault()?.EmailAddress ?? "Owner";
             _mailDirty = true;
 
             foreach (var p in Tracking.PackageChanges(_lastPackageStatus, _packages))
@@ -830,6 +832,7 @@ public partial class MainWindow : Window
     {
         ViewTitle.Text = title;
         ViewSub.Text = sub;
+        ViewSub.Visibility = sub.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..].Replace('_', ' ');
