@@ -149,7 +149,8 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
               headers: [
                 { name: "From", value: "receipts@stripe.com" },
                 { name: "To", value: "xtor@gmail.com" },
-                { name: "Subject", value: "Your Stripe receipt #4242" }
+                { name: "Subject", value: "Your Stripe receipt #4242" },
+                { name: "Message-ID", value: "<r4242@stripe.com>" }
               ],
               parts: [
                 {
@@ -179,11 +180,18 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
         gmailModifySpy(JSON.parse(String(init?.body ?? "{}")));
         return new Response("", { status: 204 });
       }
+      if (url.endsWith("/messages/send")) {
+        gmailSendSpy(JSON.parse(String(init?.body ?? "{}")));
+        return Response.json({ id: "sent-1" });
+      }
       return new Response("not found", { status: 404 });
     });
+    const gmailSendSpy = vi.fn();
+    const graphMoveSpy = vi.fn();
 
-    const graphFetchMock = vi.fn(async (input: string | URL) => {
+    const graphFetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
       const url = input.toString();
+      if (url.endsWith("/move")) graphMoveSpy(url, JSON.parse(String(init?.body ?? "{}")));
       if (url.includes("/messages/delta")) {
         return new Response(
           JSON.stringify({
@@ -420,6 +428,42 @@ describe("Unified Inbox routes, providers, sync service, and webhooks", () => {
         addLabelIds: ["STARRED"],
         removeLabelIds: ["UNREAD", "INBOX"]
       });
+
+      // 6b. Reply stays in the Gmail thread with the original's Message-ID; header injection is refused
+      const sent = await app.inject({
+        method: "POST",
+        url: "/api/v1/mail/send",
+        headers: authHeader,
+        payload: { replyToThreadId: stripeThreadId, to: ["receipts@stripe.com"], subject: "Re: Your Stripe receipt #4242", body: "Thanks, got it." }
+      });
+      expect(sent.statusCode).toBe(200);
+      const sentBody = gmailSendSpy.mock.calls[0]![0] as { raw: string; threadId: string };
+      expect(sentBody.threadId).toBe("gth-1");
+      const raw = Buffer.from(sentBody.raw, "base64url").toString("utf8");
+      expect(raw).toContain("In-Reply-To: <r4242@stripe.com>");
+      expect(raw).toContain("From: Personal Gmail <xtor@gmail.com>");
+      const injected = await app.inject({
+        method: "POST",
+        url: "/api/v1/mail/send",
+        headers: authHeader,
+        payload: { accountId: gmailAccount.id, to: ["a@b.com\r\nBcc: evil@x.com"], subject: "x", body: "x" }
+      });
+      expect(injected.statusCode).toBe(400);
+      const imapSend = await app.inject({
+        method: "POST",
+        url: "/api/v1/mail/send",
+        headers: authHeader,
+        payload: { accountId: imapRes.json<{ account: { id: string } }>().account.id, to: ["a@b.com"], subject: "x", body: "x" }
+      });
+      expect(imapSend.statusCode).toBe(501);
+
+      // 6c. Delete moves the Outlook thread to Deleted Items, then it leaves Nexus
+      const upsThread = allThreads.find((t) => t.subject.includes("UPS"))!;
+      const del = await app.inject({ method: "DELETE", url: `/api/v1/mail/threads/${upsThread.id}`, headers: authHeader });
+      expect(del.statusCode).toBe(200);
+      expect(graphMoveSpy).toHaveBeenCalledWith(expect.stringContaining("/messages/ms-1/move"), { destinationId: "deleteditems" });
+      const gone = await app.inject({ method: "GET", url: `/api/v1/mail/threads/${upsThread.id}`, headers: authHeader });
+      expect(gone.statusCode).toBe(404);
 
       // 7. Notifications were emitted for important incoming messages
       const notifRes = await app.inject({

@@ -3,6 +3,7 @@ import type { EmailAccountRecord } from "../mail.repository.js";
 import type {
   MailProviderAdapter,
   MsGraphOAuthCredentials,
+  OutgoingMessage,
   ProviderCredentials,
   ProviderSyncResult,
   SyncedAttachment,
@@ -84,7 +85,7 @@ export class MsGraphAdapter implements MailProviderAdapter {
           client_secret: this.config.MSGRAPH_CLIENT_SECRET,
           refresh_token: creds.refreshToken,
           grant_type: "refresh_token",
-          scope: "offline_access Mail.ReadWrite User.Read"
+          scope: "offline_access Mail.ReadWrite Mail.Send User.Read"
         })
       }
     );
@@ -265,6 +266,56 @@ export class MsGraphAdapter implements MailProviderAdapter {
     }
 
     return tokenState.refreshed ? tokenState.creds : null;
+  }
+
+  private async freshOrThrow(rawCreds: ProviderCredentials) {
+    if (rawCreds.provider !== "outlook") throw new Error("Invalid credential type for MsGraphAdapter.");
+    const state = await this.ensureFreshCredentials(rawCreds);
+    if (state.needsReauth) throw new Error("Outlook needs you to reconnect this account.");
+    return state;
+  }
+
+  async send(rawCreds: ProviderCredentials, msg: OutgoingMessage): Promise<ProviderCredentials | null> {
+    const state = await this.freshOrThrow(rawCreds);
+    const recipients = (list: string[]) => list.map((address) => ({ emailAddress: { address } }));
+    const [url, body] = msg.reply
+      ? [
+          `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(msg.reply.providerMessageId)}/reply`,
+          { message: { toRecipients: recipients(msg.to), ccRecipients: recipients(msg.cc) }, comment: msg.body }
+        ]
+      : [
+          "https://graph.microsoft.com/v1.0/me/sendMail",
+          {
+            message: {
+              subject: msg.subject,
+              body: { contentType: "Text", content: msg.body },
+              toRecipients: recipients(msg.to),
+              ccRecipients: recipients(msg.cc)
+            }
+          }
+        ];
+    const res = await this.fetchImpl(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${state.creds.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    // accounts connected before Mail.Send was requested get 403 until they reconnect
+    if (res.status === 403) throw new Error("Reconnect this Outlook account to allow sending.");
+    if (!res.ok) throw new Error(`Outlook did not send the email (${res.status}).`);
+    return state.refreshed ? state.creds : null;
+  }
+
+  async trash(rawCreds: ProviderCredentials, providerMessageIds: string[]): Promise<ProviderCredentials | null> {
+    const state = await this.freshOrThrow(rawCreds);
+    for (const id of providerMessageIds) {
+      const res = await this.fetchImpl(`https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(id)}/move`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${state.creds.accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ destinationId: "deleteditems" })
+      });
+      if (!res.ok && res.status !== 404) throw new Error(`Outlook did not move the email to Deleted Items (${res.status}).`);
+    }
+    return state.refreshed ? state.creds : null;
   }
 
   async downloadAttachment(

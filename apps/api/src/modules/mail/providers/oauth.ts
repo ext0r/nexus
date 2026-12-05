@@ -90,7 +90,7 @@ export function buildOutlookAuthUrl(config: AppConfig, state: string): string {
     redirect_uri: getCallbackUrl(config, "outlook"),
     response_type: "code",
     response_mode: "query",
-    scope: "offline_access Mail.ReadWrite User.Read",
+    scope: "offline_access Mail.ReadWrite Mail.Send User.Read",
     state
   });
   return `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?${params.toString()}`;

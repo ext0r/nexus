@@ -66,7 +66,21 @@ export interface DownloadedAttachment {
   data: Buffer;
 }
 
+export interface OutgoingMessage {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  /** set when replying: the provider ids of the thread and of the message answered */
+  reply?: { providerThreadId: string; providerMessageId: string };
+}
+
 export interface MailProviderAdapter {
+  /** Sends as the account. Optional: IMAP accounts are read-only in Nexus. */
+  send?(credentials: ProviderCredentials, message: OutgoingMessage): Promise<ProviderCredentials | null>;
+  /** Moves messages to the provider's trash (recoverable there), never a permanent delete. */
+  trash?(credentials: ProviderCredentials, providerMessageIds: string[]): Promise<ProviderCredentials | null>;
   readonly provider: EmailProvider;
   sync(account: EmailAccountRecord, credentials: ProviderCredentials): Promise<ProviderSyncResult>;
   updateFlags(

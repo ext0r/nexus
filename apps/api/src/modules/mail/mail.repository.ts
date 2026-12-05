@@ -174,6 +174,12 @@ export interface MailRepository {
     providerMessageIds: string[];
   } | null>;
 
+  /** Removes the thread from Nexus (messages and attachments cascade); returns what the provider must trash. */
+  deleteThread(
+    threadId: string,
+    userId: string
+  ): Promise<{ account: EmailAccountRecord; providerMessageIds: string[] } | null>;
+
   findAttachmentWithAccount(
     attachmentId: string,
     userId: string
@@ -640,6 +646,13 @@ export class DrizzleMailRepository implements MailRepository {
       account: updated.account,
       providerMessageIds: detail.messages.map((m) => m.providerMessageId)
     };
+  }
+
+  async deleteThread(threadId: string, userId: string) {
+    const detail = await this.getThreadDetail(threadId, userId);
+    if (!detail) return null;
+    await this.db.delete(emailThreads).where(eq(emailThreads.id, threadId));
+    return { account: detail.account, providerMessageIds: detail.messages.map((m) => m.providerMessageId) };
   }
 
   async findAttachmentWithAccount(attachmentId: string, userId: string) {

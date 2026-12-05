@@ -347,6 +347,17 @@ export class InMemoryMailRepository implements MailRepository {
     };
   }
 
+  async deleteThread(threadId: string, userId: string) {
+    const detail = await this.getThreadDetail(threadId, userId);
+    if (!detail) return null;
+    const ids = new Set(this.messages.filter((m) => m.threadId === threadId).map((m) => m.id));
+    const providerMessageIds = this.messages.filter((m) => ids.has(m.id)).map((m) => m.providerMessageId);
+    this.attachments = this.attachments.filter((a) => !ids.has(a.messageId));
+    this.messages = this.messages.filter((m) => !ids.has(m.id));
+    this.threads = this.threads.filter((t) => t.id !== threadId);
+    return { account: detail.account, providerMessageIds };
+  }
+
   async findAttachmentWithAccount(attachmentId: string, userId: string) {
     const attachment = this.attachments.find((a) => a.id === attachmentId);
     if (!attachment) return null;

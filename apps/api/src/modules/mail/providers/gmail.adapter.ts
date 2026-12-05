@@ -3,11 +3,17 @@ import type { EmailAccountRecord } from "../mail.repository.js";
 import type {
   GmailOAuthCredentials,
   MailProviderAdapter,
+  OutgoingMessage,
   ProviderCredentials,
   ProviderSyncResult,
   SyncedAttachment,
   SyncedMessage
 } from "./types.js";
+
+/** RFC 2047 encoded-word, so any subject (accents, emoji) survives the header. */
+function encodeHeader(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
 
 interface GmailMessagePart {
   mimeType?: string;
@@ -279,6 +285,63 @@ export class GmailAdapter implements MailProviderAdapter {
     }
 
     return tokenState.refreshed ? tokenState.creds : null;
+  }
+
+  private async freshOrThrow(rawCreds: ProviderCredentials) {
+    if (rawCreds.provider !== "gmail") throw new Error("Invalid credential type for GmailAdapter.");
+    const state = await this.ensureFreshCredentials(rawCreds);
+    if (state.needsReauth) throw new Error("Gmail needs you to reconnect this account.");
+    return state;
+  }
+
+  async send(rawCreds: ProviderCredentials, msg: OutgoingMessage): Promise<ProviderCredentials | null> {
+    const state = await this.freshOrThrow(rawCreds);
+    const auth = { Authorization: `Bearer ${state.creds.accessToken}` };
+    const headers = [
+      `From: ${msg.from}`,
+      `To: ${msg.to.join(", ")}`,
+      ...(msg.cc.length > 0 ? [`Cc: ${msg.cc.join(", ")}`] : []),
+      `Subject: ${encodeHeader(msg.subject)}`,
+      "MIME-Version: 1.0",
+      'Content-Type: text/plain; charset="UTF-8"',
+      "Content-Transfer-Encoding: base64"
+    ];
+    if (msg.reply) {
+      // threading headers come from the original, so Gmail and the recipient keep the conversation together
+      const res = await this.fetchImpl(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msg.reply.providerMessageId)}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References`,
+        { headers: auth }
+      );
+      if (res.ok) {
+        const meta = (await res.json()) as { payload?: { headers?: Array<{ name: string; value: string }> } };
+        const h = new Map((meta.payload?.headers ?? []).map((x) => [x.name.toLowerCase(), x.value]));
+        const id = h.get("message-id");
+        if (id) headers.push(`In-Reply-To: ${id}`, `References: ${[h.get("references"), id].filter(Boolean).join(" ")}`);
+      }
+    }
+    const raw = `${headers.join("\r\n")}\r\n\r\n${Buffer.from(msg.body, "utf8").toString("base64").replace(/.{76}/g, "$&\r\n")}`;
+    const res = await this.fetchImpl("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        raw: Buffer.from(raw, "utf8").toString("base64url"),
+        ...(msg.reply ? { threadId: msg.reply.providerThreadId } : {})
+      })
+    });
+    if (!res.ok) throw new Error(`Gmail did not send the email (${res.status}).`);
+    return state.refreshed ? state.creds : null;
+  }
+
+  async trash(rawCreds: ProviderCredentials, providerMessageIds: string[]): Promise<ProviderCredentials | null> {
+    const state = await this.freshOrThrow(rawCreds);
+    for (const id of providerMessageIds) {
+      const res = await this.fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}/trash`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${state.creds.accessToken}` }
+      });
+      if (!res.ok && res.status !== 404) throw new Error(`Gmail did not move the email to Trash (${res.status}).`);
+    }
+    return state.refreshed ? state.creds : null;
   }
 
   async downloadAttachment(

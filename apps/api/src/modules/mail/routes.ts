@@ -83,6 +83,19 @@ const UpdateThreadFlagsBodySchema = Type.Object({
   category: Type.Optional(CategorySchema)
 });
 
+// one address, no display name and no line breaks, so nothing can be smuggled into the headers
+const EMAIL_ADDRESS = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
+const Address = Type.String({ minLength: 3, maxLength: 254 });
+
+const SendBodySchema = Type.Object({
+  accountId: Type.Optional(Type.String({ pattern: UuidRegex })),
+  replyToThreadId: Type.Optional(Type.String({ pattern: UuidRegex })),
+  to: Type.Array(Address, { minItems: 1, maxItems: 50 }),
+  cc: Type.Optional(Type.Array(Address, { maxItems: 50 })),
+  subject: Type.String({ maxLength: 500 }),
+  body: Type.String({ maxLength: 200_000 })
+});
+
 const OAuthCallbackQuerySchema = Type.Object({
   code: Type.Optional(Type.String({ minLength: 1 })),
   state: Type.Optional(Type.String()),
@@ -538,6 +551,94 @@ export function registerMailRoutes(app: FastifyInstance, deps: MailRoutesDeps): 
       reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
       reply.header("X-Content-Type-Options", "nosniff");
       return reply.send(downloaded.data);
+    }
+  );
+
+  /** Runs a provider call with the account's decrypted credentials and stores refreshed tokens. */
+  const withProvider = async (
+    account: EmailAccountRecord,
+    run: (adapter: NonNullable<ReturnType<MailSyncService["getAdapter"]>>, creds: ProviderCredentials) => Promise<ProviderCredentials | null>
+  ): Promise<void> => {
+    const adapter = syncService.getAdapter(account.provider);
+    if (!adapter) throw new AppHttpError(501, "PROVIDER_UNSUPPORTED", "This account type is read-only in Nexus.");
+    const creds = JSON.parse(decryptSecret(account.credentialsEnc, config.NEXUS_ENCRYPTION_KEY)) as ProviderCredentials;
+    let refreshed: ProviderCredentials | null;
+    try {
+      refreshed = await run(adapter, creds);
+    } catch (err) {
+      if (err instanceof AppHttpError) throw err;
+      throw new AppHttpError(502, "PROVIDER_FAILED", err instanceof Error ? err.message : "The mail provider refused.");
+    }
+    if (refreshed) {
+      await mailRepo.updateAccountCredentials(
+        account.id,
+        encryptSecret(JSON.stringify(refreshed), config.NEXUS_ENCRYPTION_KEY, config.NEXUS_ENCRYPTION_KEY_VERSION)
+      );
+    }
+  };
+
+  // moves the thread to the provider's trash first, then forgets it locally; a provider error keeps it in Nexus
+  app.delete(
+    "/api/v1/mail/threads/:id",
+    { preHandler: requireClient, schema: { params: UuidParamsSchema } },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      const detail = await mailRepo.getThreadDetail(id, request.auth!.userId);
+      if (!detail) throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
+      await withProvider(detail.account, async (adapter, creds) => {
+        if (!adapter.trash) throw new AppHttpError(501, "PROVIDER_UNSUPPORTED", "This account type cannot delete from Nexus.");
+        return adapter.trash(creds, detail.messages.map((m) => m.providerMessageId));
+      });
+      await mailRepo.deleteThread(id, request.auth!.userId);
+      return { ok: true };
+    }
+  );
+
+  // the owner's own send: only a person pressing Send reaches this, the assistant has no tool for it
+  app.post(
+    "/api/v1/mail/send",
+    {
+      preHandler: requireClient,
+      schema: { body: SendBodySchema },
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } }
+    },
+    async (request) => {
+      const userId = request.auth!.userId;
+      const body = request.body as { accountId?: string; replyToThreadId?: string; to: string[]; cc?: string[]; subject: string; body: string };
+      const bad = [...body.to, ...(body.cc ?? [])].find((a) => !EMAIL_ADDRESS.test(a.trim()));
+      if (bad !== undefined) throw new AppHttpError(400, "BAD_ADDRESS", `"${bad}" is not an email address.`);
+      const subject = body.subject.replace(/[\r\n]+/g, " ").trim();
+
+      let account: EmailAccountRecord | null;
+      let reply: { providerThreadId: string; providerMessageId: string } | undefined;
+      if (body.replyToThreadId) {
+        const detail = await mailRepo.getThreadDetail(body.replyToThreadId, userId);
+        const last = detail?.messages.at(-1);
+        if (!detail || !last) throw new AppHttpError(404, "MAIL_THREAD_NOT_FOUND", "Email thread not found.");
+        account = detail.account;
+        reply = { providerThreadId: detail.thread.providerThreadId, providerMessageId: last.providerMessageId };
+      } else {
+        account = body.accountId ? await mailRepo.findAccountById(body.accountId, userId) : null;
+        if (!account) throw new AppHttpError(400, "ACCOUNT_REQUIRED", "Choose which account to send from.");
+      }
+
+      const from = account.displayName && account.displayName !== account.emailAddress
+        ? `${account.displayName.replace(/["\r\n]/g, "")} <${account.emailAddress}>`
+        : account.emailAddress;
+      await withProvider(account, async (adapter, creds) => {
+        if (!adapter.send) throw new AppHttpError(501, "PROVIDER_UNSUPPORTED", "This account type cannot send from Nexus.");
+        return adapter.send(creds, {
+          from,
+          to: body.to.map((a) => a.trim()),
+          cc: (body.cc ?? []).map((a) => a.trim()),
+          subject,
+          body: body.body,
+          ...(reply ? { reply } : {})
+        });
+      });
+      // the sent copy arrives through the next sync; ask for it now
+      void triggerAccountSync(account.id).catch(() => {});
+      return { ok: true };
     }
   );
 
