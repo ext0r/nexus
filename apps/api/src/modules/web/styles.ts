@@ -3011,4 +3011,6 @@ export const LANDING_NOSCRIPT_CSS = `.lx-loader { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .console-body .btn:active { transform: none; }
 }
+.topbar-avatar { overflow: hidden; }
+.topbar-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
 `;

@@ -2229,6 +2229,30 @@ function setActiveView(viewName) {
   void refreshActiveView();
 }
 
+// name and picture set in the desktop app's Profile settings; the picture is fetched only when its version moves
+var profileAvatarVersion = null;
+async function syncProfile() {
+  try {
+    const profile = await apiJson("/api/v1/profile");
+    const avatar = document.getElementById("user-avatar");
+    if (!avatar) return;
+    avatar.setAttribute("aria-label", "Signed in as " + profile.displayName);
+    if (profile.avatarUpdatedAt === profileAvatarVersion && avatar.querySelector("img")) return;
+    profileAvatarVersion = profile.avatarUpdatedAt;
+    avatar.textContent = (profile.displayName || profile.username || "XT").slice(0, 2).toUpperCase();
+    if (!profile.avatarUpdatedAt) return;
+    const picture = await apiJson("/api/v1/profile/avatar");
+    if (["image/png", "image/jpeg", "image/webp"].indexOf(picture.mime) < 0) return;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = "data:" + picture.mime + ";base64," + picture.data;
+    avatar.textContent = "";
+    avatar.appendChild(img);
+  } catch {
+    // the initials stay; the profile is decoration here
+  }
+}
+
 async function renderAuthenticatedSession(session) {
   document.body.classList.remove("is-signed-out");
   authCard?.classList.add("hidden");
@@ -2253,6 +2277,7 @@ async function renderAuthenticatedSession(session) {
       (session.user.totpEnabled ? "enabled" : "disabled");
   }
 
+  void syncProfile();
   void connectWebSocket();
   const requestedView = new URLSearchParams(window.location.search).get("view");
   setActiveView(requestedView && document.getElementById("view-" + requestedView) ? requestedView : activeView);
