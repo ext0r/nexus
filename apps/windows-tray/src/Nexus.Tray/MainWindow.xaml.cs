@@ -580,11 +580,14 @@ public partial class MainWindow : Window
                 meters.Children.Add(Meter("Disk", Pct(m.DiskUsedGb, m.DiskTotalGb), $"{m.DiskUsedGb:0} of {m.DiskTotalGb:0} GB", "", compact: true));
                 card.Children.Add(meters);
             }
-            var down = s.Services.Where(x => x.ActiveState != "active").ToList();
-            foreach (var svc in down)
-                card.Children.Add(Row(Tone.Bad, svc.UnitName, $"{svc.ActiveState} ({svc.SubState})", null));
-            if (s.Services.Count > 0 && down.Count == 0)
-                card.Children.Add(Row(Tone.Ok, $"{s.Services.Count} watched services", "All running", null));
+            // every watched service opens its log and restart in the slide-over
+            var node = s;
+            foreach (var svc in s.Services.OrderBy(x => x.ActiveState == "active").ThenBy(x => x.UnitName))
+            {
+                var unit = svc.UnitName;
+                card.Children.Add(Row(svc.ActiveState == "active" ? Tone.Ok : Tone.Bad, unit, $"{svc.ActiveState} ({svc.SubState})  ·  Logs", null,
+                    open: () => _ = OpenServiceAsync(node, unit)));
+            }
             Rows.Children.Add((UIElement)card.Parent);
         }
     }

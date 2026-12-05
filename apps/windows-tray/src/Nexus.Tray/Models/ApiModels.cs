@@ -165,7 +165,11 @@ public sealed record XccNodeSummary(
     string? LastHeartbeatAt,
     XccMetricPoint? LatestMetric,
     IReadOnlyList<XccServiceStatus> Services,
-    XccAlertThresholds? AlertThresholds = null);
+    XccAlertThresholds? AlertThresholds = null,
+    bool ActionsReady = false);
+
+public sealed record ServerActionInfo(string Id, string Status, string? Kind = null, string? Unit = null, string? Output = null);
+public sealed record ServerActionEnvelope(ServerActionInfo Action);
 
 public sealed record XccNodeList(IReadOnlyList<XccNodeSummary> Nodes);
 

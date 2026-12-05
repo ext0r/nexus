@@ -18,19 +18,26 @@ public partial class MainWindow
     private async Task OpenPackageAsync(string id)
     {
         _sheetPackage = id;
-        Sheet.Visibility = Visibility.Visible;
+        _sheetService = null;
         DrawSheet();
+        ShowSheet();
+        await ReloadSheetAsync();
+    }
+
+    private void ShowSheet()
+    {
+        Sheet.Visibility = Visibility.Visible;
         var t = (TranslateTransform)SheetPanel.RenderTransform;
         if (Motion.Enabled) t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(40, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         Motion.Fade(SheetPanel, 0, 180);
         SheetPanel.Focusable = true;
         SheetPanel.Focus();
-        await ReloadSheetAsync();
     }
 
     private void CloseSheet()
     {
         _sheetPackage = null;
+        _sheetService = null;
         Sheet.Visibility = Visibility.Collapsed;
     }
 
@@ -40,6 +47,7 @@ public partial class MainWindow
     /// <summary>Fetches the scans for the open package (also called after every refresh).</summary>
     private async Task ReloadSheetAsync()
     {
+        if (_sheetService is not null) { if (!_serviceBusy) DrawServiceSheet(); return; } // fresh service state after a refresh
         if (_sheetPackage is not { } id || _api is null) return;
         try { _packageDetail = await _api.GetPackageAsync(id); }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
