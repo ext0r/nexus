@@ -3,58 +3,90 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using Nexus.Tray.Models;
 using Nexus.Tray.Services;
 
 namespace Nexus.Tray;
 
 /// <summary>
-/// The mail workspace: folders and the thread list on the left, the open thread, a new email
-/// or the account list on the right. Only a press on Send ever sends; the assistant cannot.
+/// The mail workspace: the sectioned thread list on the left, and on the right a toolbar over the open
+/// thread (AI summary, then each message as the sender laid it out), a new email or the account list.
+/// Only a press on Send ever sends; the summary model has no tools.
 /// </summary>
 public partial class MainWindow
 {
     private enum MailPane { Empty, Reader, Compose, Accounts }
 
-    private static readonly (string Key, string Label, string Query)[] Folders =
+    // quick filters sit as chips; the rest of the folders live in the folder menu
+    private static readonly (string Key, string Label, string Query, bool Chip, string Tip)[] Folders =
     [
-        ("inbox", "Inbox", "archived=false"),
-        ("unread", "Unread", "archived=false&unreadOnly=true"),
-        ("starred", "Starred", "starredOnly=true"),
-        ("archived", "Archived", "archived=true"),
-        ("primary", "Primary", "archived=false&category=primary"),
-        ("delivery", "Delivery", "archived=false&category=delivery"),
-        ("finance", "Finance", "archived=false&category=finance"),
-        ("infrastructure", "Infrastructure", "archived=false&category=infrastructure"),
-        ("newsletters", "Newsletters", "archived=false&category=newsletters")
+        ("inbox", "All", "archived=false", true, "Everything in the inbox"),
+        ("foryou", "For You", "archived=false&category=primary", true, "Mail from people: no newsletters, deliveries or alerts"),
+        ("reply", "Needs Reply", "archived=false&needsReply=true", true, "Mail from people where the last word is not yours"),
+        ("unread", "Unread", "archived=false&unreadOnly=true", true, "Only unread conversations"),
+        ("starred", "Starred", "starredOnly=true", false, ""),
+        ("archived", "Archived", "archived=true", false, ""),
+        ("delivery", "Deliveries", "archived=false&category=delivery", false, ""),
+        ("finance", "Finance", "archived=false&category=finance", false, ""),
+        ("infrastructure", "Infrastructure", "archived=false&category=infrastructure", false, ""),
+        ("newsletters", "Newsletters", "archived=false&category=newsletters", false, "")
     ];
 
     private string _folder = "inbox";
     private string? _search;
     private IReadOnlyList<EmailThreadSummary> _wsThreads = [];
     private bool _mailDirty = true;
+    private bool _animateList;
     private int _loadVersion;
     private string? _selectedId;
     private EmailThreadDetail? _detail;
     private MailPane _pane = MailPane.Empty;
+    private bool _pinnedHidden;
+    private bool _listHidden;
 
     private StackPanel? _listPanel;
-    private Border? _paneHost;
+    private TextBlock? _listTitle;
     private WrapPanel? _chips;
+    private Border? _listCard;
+    private Border? _paneHost;
+    private StackPanel? _toolActions;
+    private Button? _listToggle;
+    private TextBox? _mailSearch;
+    private ScrollViewer? _readerScroll;
+    private TextBox? _replyBox;
+
+    // AI summaries: keyed by thread and its newest message, so a reply asks again
+    private readonly Dictionary<string, string> _summaries = [];
+    private readonly HashSet<string> _summarizingThreads = [];
+    private readonly HashSet<string> _summaryFailed = [];
+    private bool _summaryOff;
+    private Border? _summaryBody;
+    private string? _summaryKey;
 
     // drafts survive the minute refresh and switching panes
     private string _replyText = "";
+    private bool _replyAll;
     private string _composeTo = "", _composeCc = "", _composeSubject = "", _composeBody = "";
     private string? _composeAccount;
 
     private void RenderMailWorkspace(int unread)
     {
-        SetHeader("Inbox", _accounts.Count == 0 ? "Connect Gmail or Outlook to bring your mail here."
-            : unread > 0 ? $"{unread} unread across {_accounts.Count} account{(_accounts.Count == 1 ? "" : "s")}." : "Every connected account, in one place.");
+        SetHeader("Inbox", "");
         EnsureWorkspace();
         if (_mailDirty) _ = LoadFolderAsync();
         else RenderList();
         if (_paneHost!.Child is null) RenderPane();
+    }
+
+    private Brush Res(string key) => (Brush)FindResource(key);
+
+    private Button ToolIcon(string glyph, string label, Action click)
+    {
+        var b = new Button { Style = (Style)FindResource("IconButton"), Content = glyph, ToolTip = label, Width = 36, Height = 36, Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent, BorderBrush = Brushes.Transparent };
+        System.Windows.Automation.AutomationProperties.SetName(b, label);
+        b.Click += (_, _) => click();
+        return b;
     }
 
     private void EnsureWorkspace()
@@ -62,70 +94,118 @@ public partial class MainWindow
         if (_listPanel is not null) return;
         var grid = Workspace;
         // the list gives way first, so the reader keeps a readable width in a small window
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 280, MaxWidth = 400 });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star), MinWidth = 340 });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 300, MaxWidth = 420 });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star), MinWidth = 380 });
 
-        // ----- left: actions, search, folders, list -----
+        // ----- left: header, chips, sectioned list -----
         var left = new DockPanel();
-        var tools = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-        var accounts = new Button { Style = (Style)FindResource("IconButton"), Content = "\uE77B", ToolTip = "Mail accounts" };
-        System.Windows.Automation.AutomationProperties.SetName(accounts, "Mail accounts");
-        accounts.Click += (_, _) => ShowPane(MailPane.Accounts);
-        DockPanel.SetDock(accounts, Dock.Right);
-        tools.Children.Add(accounts);
-        var compose = Glass("New email", _ => { ShowPane(MailPane.Compose); return Task.CompletedTask; }, primary: true);
-        compose.HorizontalAlignment = HorizontalAlignment.Left;
-        tools.Children.Add(compose);
-        DockPanel.SetDock(tools, Dock.Top);
-        left.Children.Add(tools);
+        var head = new DockPanel { Margin = new Thickness(4, 0, 0, 12) };
+        var icons = new StackPanel { Orientation = Orientation.Horizontal };
+        var folders = ToolIcon("\uE8B7", "Folders", () => { });
+        folders.ContextMenu = FolderMenu();
+        folders.Click += (_, _) => { folders.ContextMenu.PlacementTarget = folders; folders.ContextMenu.IsOpen = true; };
+        icons.Children.Add(folders);
+        icons.Children.Add(ToolIcon("\uE70F", "New email", () => ShowPane(MailPane.Compose)));
+        icons.Children.Add(ToolIcon("\uE77B", "Mail accounts", () => ShowPane(MailPane.Accounts)));
+        DockPanel.SetDock(icons, Dock.Right);
+        head.Children.Add(icons);
+        _listTitle = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        head.Children.Add(_listTitle);
+        DockPanel.SetDock(head, Dock.Top);
+        left.Children.Add(head);
 
-        var searchBox = new TextBox { Style = (Style)FindResource("BareBox") };
-        System.Windows.Automation.AutomationProperties.SetName(searchBox, "Search every account");
-        var hint = new TextBlock { Text = "Search every account", Foreground = (Brush)FindResource("Muted"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        searchBox.TextChanged += (_, _) => hint.Visibility = searchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        searchBox.KeyDown += async (_, e) =>
+        _chips = new WrapPanel { Margin = new Thickness(4, 0, 0, 6) };
+        foreach (var f in Folders.Where(f => f.Chip))
         {
-            if (e.Key == System.Windows.Input.Key.Enter) await SearchMailAsync(searchBox.Text);
-            else if (e.Key == System.Windows.Input.Key.Escape) { searchBox.Clear(); await SearchMailAsync(""); }
-        };
-        var searchRow = new DockPanel { Margin = new Thickness(12, 0, 12, 0) };
-        searchRow.Children.Add(new TextBlock { Text = "\uE721", Style = (Style)FindResource("Icon"), FontSize = 14, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 10, 0) });
-        searchRow.Children.Add(new Grid { Children = { hint, searchBox } });
-        var search = new Border
-        {
-            Background = (Brush)FindResource("InputBg"), BorderBrush = (Brush)FindResource("InputBorder"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12), Height = 42, Margin = new Thickness(0, 0, 0, 12), Child = searchRow
-        };
-        DockPanel.SetDock(search, Dock.Top);
-        left.Children.Add(search);
-
-        _chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        foreach (var (key, label, _) in Folders)
-        {
-            var chip = new RadioButton { Style = (Style)FindResource("Chip"), Content = label, GroupName = "MailFolder", IsChecked = key == _folder, Tag = key };
-            chip.Checked += async (_, _) =>
-            {
-                if (_folder == key && _search is null) return;
-                _folder = key;
-                _search = null;
-                await LoadFolderAsync();
-            };
+            var key = f.Key;
+            var chip = new RadioButton { Style = (Style)FindResource("Chip"), Content = f.Label, GroupName = "MailFolder", Tag = key, ToolTip = f.Tip };
+            chip.Checked += async (_, _) => await OpenFolderAsync(key);
             _chips.Children.Add(chip);
         }
         DockPanel.SetDock(_chips, Dock.Top);
         left.Children.Add(_chips);
 
         _listPanel = new StackPanel();
-        left.Children.Add(new ScrollViewer { Content = _listPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Margin = new Thickness(-6, 0, -6, 0) });
+        left.Children.Add(new ScrollViewer { Content = _listPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Margin = new Thickness(-6, 0, -10, 0), Padding = new Thickness(0, 0, 4, 0) });
 
-        var leftCard = new Border { Style = (Style)FindResource("Card"), Child = left, Margin = new Thickness(0), Padding = new Thickness(16) };
-        grid.Children.Add(leftCard);
+        _listCard = new Border { Style = (Style)FindResource("Card"), Child = left, Margin = new Thickness(0), Padding = new Thickness(14, 16, 14, 8) };
+        grid.Children.Add(_listCard);
 
-        // ----- right: whatever is open -----
-        _paneHost = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0), Padding = new Thickness(24, 22, 24, 22) };
-        Grid.SetColumn(_paneHost, 2);
-        grid.Children.Add(_paneHost);
+        // ----- right: toolbar over whatever is open -----
+        var right = new DockPanel();
+        var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var tail = new StackPanel { Orientation = Orientation.Horizontal };
+        _mailSearch = new TextBox { Style = (Style)FindResource("BareBox") };
+        System.Windows.Automation.AutomationProperties.SetName(_mailSearch, "Search every account");
+        var hint = new TextBlock { Text = "Search", Foreground = Res("Muted"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        _mailSearch.TextChanged += (_, _) => hint.Visibility = _mailSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _mailSearch.KeyDown += async (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) await SearchMailAsync(_mailSearch.Text);
+            else if (e.Key == System.Windows.Input.Key.Escape) { _mailSearch.Clear(); await SearchMailAsync(""); }
+        };
+        var searchRow = new DockPanel { Margin = new Thickness(10, 0, 10, 0) };
+        searchRow.Children.Add(new TextBlock { Text = "\uE721", Style = (Style)FindResource("Icon"), FontSize = 12, Foreground = Res("Muted"), Margin = new Thickness(0, 0, 8, 0) });
+        searchRow.Children.Add(new Grid { Children = { hint, _mailSearch } });
+        var searchFrame = new Border
+        {
+            Background = Res("InputBg"), BorderBrush = Res("InputBorder"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Height = 34, Width = 210, Child = searchRow, Margin = new Thickness(6, 0, 4, 0)
+        };
+        _mailSearch.GotKeyboardFocus += (_, _) => searchFrame.BorderBrush = Res("AccentText");
+        _mailSearch.LostKeyboardFocus += (_, _) => searchFrame.BorderBrush = Res("InputBorder");
+        tail.Children.Add(searchFrame);
+        _listToggle = ToolIcon("\uE89F", "Hide the list", ToggleList);
+        _listToggle.Margin = new Thickness(0);
+        tail.Children.Add(_listToggle);
+        DockPanel.SetDock(tail, Dock.Right);
+        toolbar.Children.Add(tail);
+        _toolActions = new StackPanel { Orientation = Orientation.Horizontal };
+        toolbar.Children.Add(_toolActions);
+        DockPanel.SetDock(toolbar, Dock.Top);
+        right.Children.Add(toolbar);
+        _paneHost = new Border();
+        right.Children.Add(_paneHost);
+
+        var rightCard = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0), Padding = new Thickness(18, 12, 18, 18), Child = right };
+        Grid.SetColumn(rightCard, 2);
+        grid.Children.Add(rightCard);
+    }
+
+    private ContextMenu FolderMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var f in Folders.Where(f => !f.Chip))
+        {
+            var key = f.Key;
+            var item = new MenuItem { Header = f.Label };
+            item.Click += async (_, _) => await OpenFolderAsync(key);
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    private void ToggleList()
+    {
+        _listHidden = !_listHidden;
+        var cols = Workspace.ColumnDefinitions;
+        cols[0].MinWidth = _listHidden ? 0 : 300;
+        cols[0].Width = _listHidden ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+        cols[1].Width = new GridLength(_listHidden ? 0 : 14);
+        _listCard!.Visibility = _listHidden ? Visibility.Collapsed : Visibility.Visible;
+        _listToggle!.Content = _listHidden ? "\uE8A0" : "\uE89F";
+        _listToggle.ToolTip = _listHidden ? "Show the list" : "Hide the list";
+        System.Windows.Automation.AutomationProperties.SetName(_listToggle, (string)_listToggle.ToolTip);
+    }
+
+    private async Task OpenFolderAsync(string key)
+    {
+        if (_folder == key && _search is null) return;
+        _folder = key;
+        _search = null;
+        _mailSearch?.Clear();
+        await LoadFolderAsync();
     }
 
     private async Task LoadFolderAsync()
@@ -133,16 +213,20 @@ public partial class MainWindow
         if (_api is null) return;
         var version = ++_loadVersion;
         var folder = Folders.FirstOrDefault(f => f.Key == _folder).Query ?? "archived=false";
+        RenderList(loading: _wsThreads.Count == 0);
         try
         {
             var list = (await _api.GetThreadsAsync(_search, folder)).Threads;
             if (version != _loadVersion) return; // a newer folder or search won
             _wsThreads = list;
             _mailDirty = false;
+            _animateList = true;
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
+            if (version != _loadVersion) return;
             CheckedLine.Text = "Could not load mail: " + ex.Message;
+            if (_wsThreads.Count == 0) { RenderListMessage("Mail did not load. " + ex.Message + " Press Refresh at the top right to try again."); return; }
         }
         RenderList();
     }
@@ -151,37 +235,95 @@ public partial class MainWindow
     {
         _search = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         EnsureWorkspace();
+        if (_mailSearch is not null && _mailSearch.Text != (_search ?? "")) _mailSearch.Text = _search ?? "";
         await LoadFolderAsync();
     }
 
-    private void RenderList()
+    private void RenderListMessage(string text)
     {
-        if (_listPanel is null || _chips is null) return;
+        _listPanel!.Children.Clear();
+        _listPanel.Children.Add(EmptyRow(text));
+    }
+
+    private void RenderList(bool loading = false)
+    {
+        if (_listPanel is null || _chips is null || _listTitle is null) return;
+        var current = Folders.FirstOrDefault(f => f.Key == _folder);
+        _listTitle.Inlines.Clear();
+        _listTitle.Inlines.Add(new System.Windows.Documents.Run(_search is null ? current.Label ?? "All" : "Search"));
+        var unreadHere = _wsThreads.Count(t => t.UnreadCount > 0);
+        _listTitle.Inlines.Add(new System.Windows.Documents.Run(_search is not null ? $"  \u201C{_search}\u201D" : loading ? "" : unreadHere > 0 ? $"  {unreadHere} unread" : $"  {_wsThreads.Count}") { Foreground = Res("Muted"), FontWeight = FontWeights.Normal, FontSize = 13 });
         foreach (RadioButton chip in _chips.Children) chip.IsChecked = _search is null && (string)chip.Tag == _folder;
         _listPanel.Children.Clear();
+
+        if (loading)
+        {
+            _listPanel.Children.Add(EmptyRow("Loading your mail..."));
+            return;
+        }
 
         if (_search is not null)
         {
             var bar = new DockPanel { Margin = new Thickness(6, 0, 6, 8) };
-            var clear = new Button { Style = (Style)FindResource("GhostButton"), Content = "Clear" };
+            var clear = new Button { Style = (Style)FindResource("GhostButton"), Content = "Clear search" };
             clear.Click += async (_, _) => await SearchMailAsync("");
             DockPanel.SetDock(clear, Dock.Right);
             bar.Children.Add(clear);
-            bar.Children.Add(new TextBlock { Text = $"Results for \u201C{_search}\u201D, archived mail included", Foreground = (Brush)FindResource("Text2"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            bar.Children.Add(new TextBlock { Text = "Every account, archived mail included", Foreground = Res("Text2"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
             _listPanel.Children.Add(bar);
         }
 
         if (_wsThreads.Count == 0)
         {
-            var label = Folders.FirstOrDefault(f => f.Key == _folder).Label ?? "Inbox";
             _listPanel.Children.Add(EmptyRow(
                 _search is not null ? $"Nothing matches \u201C{_search}\u201D in any account."
                 : _accounts.Count == 0 ? "No mail account yet. Use the accounts button above to connect Gmail or Outlook."
-                : _folder == "inbox" ? "Your inbox is empty." : $"Nothing in {label}."));
+                : _folder == "reply" ? "Nobody is waiting on you."
+                : _folder == "inbox" ? "Your inbox is empty." : $"Nothing in {current.Label}."));
             return;
         }
 
-        foreach (var t in _wsThreads) _listPanel.Children.Add(ThreadItem(t));
+        var rows = new List<UIElement>();
+        var pinned = _folder != "starred" && _search is null ? _wsThreads.Where(t => t.IsStarred).ToList() : [];
+        if (pinned.Count > 0)
+        {
+            _listPanel.Children.Add(SectionHead("Pinned", _pinnedHidden ? "Show" : "Hide", () => { _pinnedHidden = !_pinnedHidden; _animateList = false; RenderList(); }));
+            if (!_pinnedHidden) foreach (var t in pinned) rows.Add(Add(ThreadItem(t)));
+        }
+        foreach (var group in _wsThreads.Where(t => !pinned.Contains(t)).GroupBy(t => DayGroup(t.LastMessageAt, DateTime.Today)))
+        {
+            _listPanel.Children.Add(SectionHead(group.Key, null, null));
+            foreach (var t in group) rows.Add(Add(ThreadItem(t)));
+        }
+
+        // a fresh list arrives as a list: the first rows settle in one after another, capped
+        if (_animateList)
+            for (var i = 0; i < Math.Min(rows.Count, 8); i++) Motion.RiseIn(rows[i], i * 35, 8, 420);
+        _animateList = false;
+
+        UIElement Add(UIElement e) { _listPanel.Children.Add(e); return e; }
+    }
+
+    internal static string DayGroup(string lastMessageAt, DateTime today)
+    {
+        if (!DateTime.TryParse(lastMessageAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)) return "Earlier";
+        var day = at.ToLocalTime().Date;
+        return day >= today ? "Today" : day == today.AddDays(-1) ? "Yesterday" : day > today.AddDays(-7) ? "This week" : "Earlier";
+    }
+
+    private UIElement SectionHead(string label, string? action, Action? run)
+    {
+        var row = new DockPanel { Margin = new Thickness(12, 10, 8, 4) };
+        if (action is not null && run is not null)
+        {
+            var b = new Button { Style = (Style)FindResource("GhostButton"), Content = action, MinHeight = 24, FontSize = 12 };
+            System.Windows.Automation.AutomationProperties.SetName(b, $"{action} {label}");
+            b.Click += (_, _) => run();
+            DockPanel.SetDock(b, Dock.Right);
+            row.Children.Add(b);
+        }
+        row.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Center });
+        return row;
     }
 
     private Button ThreadItem(EmailThreadSummary t)
@@ -190,25 +332,44 @@ public partial class MainWindow
         var name = SenderName(t);
         var time = DateTime.TryParse(t.LastMessageAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? ShortTime(at) : "";
 
-        var top = new DockPanel();
-        var right = new StackPanel { Orientation = Orientation.Horizontal };
-        if (t.IsStarred) right.Children.Add(new TextBlock { Text = "\uE735", Style = (Style)FindResource("Icon"), FontSize = 11, Foreground = (Brush)FindResource("AccentText"), Margin = new Thickness(0, 0, 6, 0) });
-        right.Children.Add(new TextBlock { Text = time, FontSize = 11, Foreground = unread ? (Brush)FindResource("Text") : (Brush)FindResource("Muted") });
-        DockPanel.SetDock(right, Dock.Right);
-        top.Children.Add(right);
-        if (unread) top.Children.Add(new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Fill = (Brush)FindResource("AccentText"), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Unread" });
-        top.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = unread ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis });
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // avatar with the unread dot on its shoulder
+        var avatar = Avatar(name, 38, emphasized: false);
+        if (unread)
+            avatar.Children.Add(new Ellipse
+            {
+                Width = 11, Height = 11, Fill = Res("AccentText"), Stroke = Res("CardFill"), StrokeThickness = 2,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -2, -2), ToolTip = "Unread"
+            });
+        grid.Children.Add(avatar);
 
         var text = new StackPanel();
-        text.Children.Add(top);
-        text.Children.Add(new TextBlock { Text = t.Subject, FontSize = 13, Margin = new Thickness(0, 3, 0, 0), Foreground = unread ? (Brush)FindResource("Text") : (Brush)FindResource("Text2"), TextTrimming = TextTrimming.CharacterEllipsis });
-        text.Children.Add(new TextBlock { Text = t.Snippet, FontSize = 12, Margin = new Thickness(0, 2, 0, 0), Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = unread ? FontWeights.SemiBold : FontWeights.Normal, Foreground = unread ? Res("Text") : Res("Text2"), TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = t.Subject, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 0), Foreground = unread ? Res("Text") : Res("Text2"), TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = SnippetText(t.Snippet), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0), Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 36, LineHeight = 18 });
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
 
-        var row = new DockPanel();
-        row.Children.Add(Avatar(name, 38, emphasized: unread));
-        row.Children.Add(text);
+        var side = new StackPanel { Margin = new Thickness(10, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        side.Children.Add(new TextBlock { Text = time, FontSize = 11.5, Foreground = unread ? Res("Text") : Res("Muted"), HorizontalAlignment = HorizontalAlignment.Right });
+        var marks = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        if (t.IsStarred) marks.Children.Add(new TextBlock { Text = "\uE735", Style = (Style)FindResource("Icon"), FontSize = 11, Foreground = new SolidColorBrush(ChartPaint.Pink), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Starred" });
+        if (t.MessageCount > 1)
+            marks.Children.Add(new Border
+            {
+                Background = Res("SurfaceRaised"), BorderBrush = Res("BorderStrong"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(6, 0, 6, 1), Margin = new Thickness(6, 0, 0, 0), ToolTip = $"{t.MessageCount} messages",
+                Child = new TextBlock { Text = t.MessageCount.ToString(CultureInfo.CurrentCulture), FontSize = 11, Foreground = Res("Text2") }
+            });
+        side.Children.Add(marks);
+        Grid.SetColumn(side, 2);
+        grid.Children.Add(side);
 
-        var b = new Button { Style = (Style)FindResource("ListItem"), Content = row, Tag = t.Id == _selectedId ? "selected" : null };
+        var b = new Button { Style = (Style)FindResource("ListItem"), Content = grid, Tag = t.Id == _selectedId ? "selected" : null };
         System.Windows.Automation.AutomationProperties.SetName(b, $"{(unread ? "Unread. " : "")}{name}: {t.Subject}");
         b.Click += async (_, _) => await SelectThreadAsync(t.Id);
         return b;
@@ -225,7 +386,7 @@ public partial class MainWindow
     private async Task SelectThreadAsync(string id)
     {
         EnsureWorkspace();
-        if (_selectedId != id) _replyText = "";
+        if (_selectedId != id) { _replyText = ""; _replyAll = false; }
         _selectedId = id;
         _detail = null;
         ShowPane(MailPane.Reader);
@@ -262,7 +423,9 @@ public partial class MainWindow
 
     private void RenderPane()
     {
-        if (_paneHost is null) return;
+        if (_paneHost is null || _toolActions is null) return;
+        _toolActions.Children.Clear();
+        _summaryBody = null;
         _paneHost.Child = _pane switch
         {
             MailPane.Reader => ReaderPane(),
@@ -278,12 +441,12 @@ public partial class MainWindow
     private UIElement EmptyPane()
     {
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 360 };
-        stack.Children.Add(new TextBlock { Text = "\uE715", Style = (Style)FindResource("Icon"), FontSize = 40, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center });
+        stack.Children.Add(new TextBlock { Text = "\uE715", Style = (Style)FindResource("Icon"), FontSize = 40, Foreground = Res("Muted"), HorizontalAlignment = HorizontalAlignment.Center });
         stack.Children.Add(new TextBlock { Text = "Pick an email to read it", FontFamily = (FontFamily)FindResource("Display"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 6) });
         stack.Children.Add(new TextBlock
         {
-            Text = "Search covers every connected account, archived mail included. Press Ctrl+K from anywhere to search.",
-            Foreground = (Brush)FindResource("Text2"), FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center
+            Text = "Nexus summarizes each conversation when you open it. Search covers every connected account, archived mail included.",
+            Foreground = Res("Text2"), FontSize = 13, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center
         });
         return stack;
     }
@@ -292,55 +455,275 @@ public partial class MainWindow
     {
         var thread = _wsThreads.FirstOrDefault(t => t.Id == _selectedId) ?? _detail?.Thread;
         if (_detail is null || thread is null)
-            return new TextBlock { Text = "Opening...", Foreground = (Brush)FindResource("Muted"), FontSize = 13 };
+            return new TextBlock { Text = "Opening...", Foreground = Res("Muted"), FontSize = 13, Margin = new Thickness(4, 8, 0, 0) };
         var detail = _detail;
+
+        // toolbar actions for this thread
+        var archived = _folder == "archived" && _search is null;
+        _toolActions!.Children.Add(ToolIcon(archived ? "\uE7A7" : "\uE7B8", archived ? "Move to inbox" : "Archive", () => _ = FlagAsync(new { isArchived = !archived }, reopen: false)));
+        _toolActions.Children.Add(ToolIcon(detail.Thread.IsStarred ? "\uE735" : "\uE734", detail.Thread.IsStarred ? "Unstar" : "Star", () => _ = FlagAsync(new { isStarred = !detail.Thread.IsStarred }, reopen: true)));
+        _toolActions.Children.Add(new Border { Width = 1, Height = 18, Background = Res("Border"), Margin = new Thickness(4, 0, 8, 0) });
+        _toolActions.Children.Add(ToolIcon("\uE8CA", "Reply", () => StartReply(all: false)));
+        if (ReplyAllAddresses(detail).Count > 1) _toolActions.Children.Add(ToolIcon("\uE8C2", "Reply all", () => StartReply(all: true)));
+        _toolActions.Children.Add(ToolIcon("\uE89C", "Forward", () => Forward(detail)));
+        var more = ToolIcon("\uE712", "More", () => { });
+        more.ContextMenu = new ContextMenu();
+        AddMenu(more.ContextMenu, "Mark unread", () => _ = FlagAsync(new { isRead = false }, reopen: false));
+        AddMenu(more.ContextMenu, "Delete", () => _ = DeleteSelectedAsync());
+        more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; };
+        _toolActions.Children.Add(more);
 
         var dock = new DockPanel();
 
-        // header
-        var head = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-        head.Children.Add(new TextBlock { Text = detail.Thread.Subject, FontFamily = (FontFamily)FindResource("Display"), FontSize = 24, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        var meta = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        var chip = CategoryChip(detail.Thread.Category);
-        chip.Margin = new Thickness(0, 0, 8, 0);
-        meta.Children.Add(chip);
-        meta.Children.Add(new TextBlock { Text = detail.Messages.Count == 1 ? "1 message" : $"{detail.Messages.Count} messages", Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(meta);
-
-        var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-        actions.Children.Add(ActionButton("\uE734", detail.Thread.IsStarred ? "Unstar" : "Star", async () => await FlagAsync(new { isStarred = !detail.Thread.IsStarred }, reopen: true)));
-        var archived = _folder == "archived" && _search is null;
-        actions.Children.Add(ActionButton("\uE7B8", archived ? "Move to inbox" : "Archive", async () => await FlagAsync(new { isArchived = !archived }, reopen: false)));
-        actions.Children.Add(ActionButton("\uE715", "Mark unread", async () => await FlagAsync(new { isRead = false }, reopen: false)));
-        actions.Children.Add(ActionButton("\uE74D", "Delete", DeleteSelectedAsync));
-        head.Children.Add(actions);
-        DockPanel.SetDock(head, Dock.Top);
-        dock.Children.Add(head);
-
         // reply box at the bottom
-        var to = ReplyAddress(detail);
-        var replyArea = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-        if (to is not null)
+        List<string> to = _replyAll ? ReplyAllAddresses(detail) : ReplyAddress(detail) is { } single ? [single] : [];
+        var replyArea = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        if (to.Count > 0)
         {
-            var box = MultiLine(_replyText, "Write a reply", 96, v => _replyText = v);
-            replyArea.Children.Add(box);
-            var send = Glass("Send reply", async b => await SendReplyAsync(b, detail, to), primary: true);
+            var frame = MultiLine(_replyText, _replyAll ? "Reply to everyone" : "Write a reply", 92, v => _replyText = v);
+            _replyBox = (TextBox)((Grid)frame.Child).Children[1];
+            replyArea.Children.Add(frame);
+            var send = Glass(_replyAll ? "Send to all" : "Send reply", async b => await SendReplyAsync(b, detail, to), primary: true);
             var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
             DockPanel.SetDock(send, Dock.Right);
             send.Margin = new Thickness(0);
             row.Children.Add(send);
-            row.Children.Add(new TextBlock { Text = "To " + to, Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            row.Children.Add(new TextBlock { Text = "To " + string.Join(", ", to), Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             replyArea.Children.Add(row);
         }
         else replyArea.Children.Add(Note("This email has no address to reply to."));
         DockPanel.SetDock(replyArea, Dock.Bottom);
         dock.Children.Add(replyArea);
 
-        // the conversation
-        var messages = new StackPanel();
-        foreach (var m in detail.Messages) messages.Children.Add(MessageCard(m));
-        dock.Children.Add(new ScrollViewer { Content = messages, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
+        // the conversation: subject, AI summary, then each message
+        var body = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
+        body.Children.Add(new TextBlock { Text = detail.Thread.Subject, FontFamily = (FontFamily)FindResource("Display"), FontSize = 28, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, LineHeight = 34, Margin = new Thickness(4, 6, 0, 0) });
+        var meta = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 10, 0, 16) };
+        var chip = CategoryChip(detail.Thread.Category);
+        chip.Margin = new Thickness(0, 0, 10, 0);
+        meta.Children.Add(chip);
+        meta.Children.Add(new TextBlock { Text = detail.Messages.Count == 1 ? "1 message" : $"{detail.Messages.Count} messages", Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        body.Children.Add(meta);
+        if (!_summaryOff) body.Children.Add(SummaryCard(detail));
+        foreach (var m in detail.Messages) body.Children.Add(MessageCard(m, detail));
+        _readerScroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        dock.Children.Add(_readerScroll);
         return dock;
+    }
+
+    private static void AddMenu(ContextMenu menu, string label, Action run)
+    {
+        var item = new MenuItem { Header = label };
+        item.Click += (_, _) => run();
+        menu.Items.Add(item);
+    }
+
+    // ---------- AI summary ----------
+
+    /// <summary>The one gradient in the reader: it marks words the AI wrote, not the sender.</summary>
+    private Border SummaryCard(EmailThreadDetail detail)
+    {
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        head.Children.Add(new TextBlock { Text = "\uE8BD", Style = (Style)FindResource("Icon"), FontSize = 13, Foreground = Res("AccentText"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock { Text = "Conversation Summary", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        _summaryBody = new Border();
+        var stack = new StackPanel { Children = { head, _summaryBody } };
+        var card = new Border
+        {
+            BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 14, 16, 14), Margin = new Thickness(0, 0, 0, 14),
+            Background = Res("Surface"),
+            BorderBrush = new LinearGradientBrush(Color.FromRgb(0x6E, 0x8B, 0xFF), ChartPaint.Pink, new Point(0, 0), new Point(1, 1)),
+            Child = stack
+        };
+        _summaryKey = detail.Thread.Id + "|" + detail.Thread.LastMessageAt;
+        ShowSummary();
+        if (!_summaries.ContainsKey(_summaryKey) && !_summaryFailed.Contains(_summaryKey)) _ = SummarizeAsync(detail.Thread.Id, _summaryKey);
+        return card;
+    }
+
+    private void ShowSummary()
+    {
+        if (_summaryBody is null || _summaryKey is null) return;
+        if (_summaries.TryGetValue(_summaryKey, out var text))
+        {
+            var t = new TextBlock { Text = text, FontSize = 14, LineHeight = 21, Foreground = Res("Text"), TextWrapping = TextWrapping.Wrap };
+            _summaryBody.Child = t;
+            Motion.RiseIn(t, 0, 4, 360);
+        }
+        else if (_summaryFailed.Contains(_summaryKey))
+        {
+            var row = new DockPanel();
+            var retry = new Button { Style = (Style)FindResource("GhostButton"), Content = "Try again", MinHeight = 28 };
+            var key = _summaryKey;
+            retry.Click += (_, _) => { _summaryFailed.Remove(key); ShowSummary(); _ = SummarizeAsync(key.Split('|')[0], key); };
+            DockPanel.SetDock(retry, Dock.Right);
+            row.Children.Add(retry);
+            row.Children.Add(new TextBlock { Text = "Summary unavailable right now. The emails below are complete.", FontSize = 13, Foreground = Res("Text2"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            _summaryBody.Child = row;
+        }
+        else
+        {
+            // reading lines while the model works; they say what is coming
+            var lines = new StackPanel { ToolTip = "Summarizing this conversation" };
+            System.Windows.Automation.AutomationProperties.SetName(lines, "Summarizing this conversation");
+            foreach (var w in new[] { 1.0, 0.92, 0.58 })
+                lines.Children.Add(new Border { Height = 9, CornerRadius = new CornerRadius(4.5), Background = Res("BorderStrong"), Margin = new Thickness(0, 5, 0, 5), HorizontalAlignment = HorizontalAlignment.Left, Width = 420 * w, MaxWidth = 9999 });
+            _summaryBody.Child = lines;
+            Motion.RiseIn(lines, 0, 0, 300);
+        }
+    }
+
+    private async Task SummarizeAsync(string threadId, string key)
+    {
+        if (_api is null || !_summarizingThreads.Add(key)) return;
+        try
+        {
+            var result = await _api.GetThreadSummaryAsync(threadId);
+            _summaries[key] = result.Summary;
+        }
+        catch (NexusApiException ex) when (ex.Status == 503)
+        {
+            _summaryOff = true; // no model configured on the server: stop asking this session
+            if (_summaryKey == key && _summaryBody?.Parent is StackPanel { Parent: Border card }) card.Visibility = Visibility.Collapsed;
+            return;
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            _summaryFailed.Add(key);
+        }
+        finally { _summarizingThreads.Remove(key); }
+        if (_summaryKey == key) ShowSummary(); // dropped when another thread is open by now
+    }
+
+    // ---------- one message ----------
+
+    private UIElement MessageCard(EmailMessage m, EmailThreadDetail detail)
+    {
+        var when = DateTime.TryParse(m.ReceivedAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at.ToLocalTime() : (DateTime?)null;
+        var name = DisplayName(m.FromAddr);
+        var address = Address(m.FromAddr);
+
+        // header: who, to whom (expands to the full addresses), when
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        head.Children.Add(Avatar(name, 36, emphasized: false));
+        var whenText = new TextBlock { Text = when is { } w ? ShortTime(w.ToUniversalTime()) : "", FontSize = 12, Foreground = Res("Muted"), VerticalAlignment = VerticalAlignment.Top, ToolTip = LongWhen(when) };
+        DockPanel.SetDock(whenText, Dock.Right);
+        head.Children.Add(whenText);
+        var who = new StackPanel();
+        who.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        var details = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+        void Line(string label, string value) { if (value.Length > 0) details.Children.Add(new TextBlock { Text = $"{label}  {value}", FontSize = 12, Foreground = Res("Text2"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) }); }
+        Line("From", m.FromAddr);
+        Line("To", string.Join(", ", m.ToAddrs));
+        Line("Cc", string.Join(", ", m.Cc));
+        Line("Date", LongWhen(when) ?? "");
+        var toLine = m.ToAddrs.Count == 0 ? "No recipients" : "To: " + string.Join(", ", m.ToAddrs.Take(2).Select(DisplayName)) + (m.ToAddrs.Count > 2 ? $" +{m.ToAddrs.Count - 2}" : "");
+        var toggle = new Button { Style = (Style)FindResource("GhostButton"), MinHeight = 22, Padding = new Thickness(0), Margin = new Thickness(-12, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, FontSize = 12 };
+        var toText = new TextBlock { Text = toLine + "  \u203A", FontSize = 12 };
+        toggle.Content = toText;
+        System.Windows.Automation.AutomationProperties.SetName(toggle, "Show sender and recipient details");
+        toggle.Click += (_, _) =>
+        {
+            var open = details.Visibility != Visibility.Visible;
+            details.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            toText.Text = toLine + (open ? "  \u2039" : "  \u203A");
+            if (open) Motion.RiseIn(details, 0, 4, 240);
+        };
+        who.Children.Add(toggle);
+        who.Children.Add(details);
+        head.Children.Add(who);
+
+        var stack = new StackPanel();
+        stack.Children.Add(head);
+
+        // body: the sender's own layout when there is HTML, the text otherwise; long ones fold
+        var seeMore = new Button { Style = (Style)FindResource("GhostButton"), Content = "See more", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-12, 6, 0, 0), Visibility = Visibility.Collapsed, FontSize = 13, Foreground = Res("AccentText") };
+        var expanded = false;
+        const double fold = 320;
+        if (m.BodyHtmlSanitized is { Length: > 0 } html && MailRenderer.CanRender(html))
+        {
+            double full = 0;
+            FrameworkElement? view = null;
+            var frame = new Border { CornerRadius = new CornerRadius(12), Background = Brushes.White, ClipToBounds = true };
+            void Fit()
+            {
+                if (view is null) return;
+                view.Height = expanded ? full : Math.Min(full, fold);
+                seeMore.Visibility = full > fold + 24 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            view = MailRenderer.Create(html, h => { full = h; Fit(); }, () => _readerScroll);
+            frame.Child = view;
+            frame.SizeChanged += (_, e) => frame.Clip = new RectangleGeometry(new Rect(e.NewSize), 12, 12);
+            seeMore.Click += (_, _) => { expanded = !expanded; seeMore.Content = expanded ? "See less" : "See more"; Fit(); };
+            stack.Children.Add(frame);
+        }
+        else
+        {
+            var text = CleanBody(m.BodyText);
+            var box = new TextBox
+            {
+                Text = text, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("BareBox"),
+                Foreground = Res("Text2"), FontSize = 14, Height = double.NaN, MaxHeight = fold
+            };
+            var lines = text.Count(c => c == '\n');
+            if (text.Length > 900 || lines > 12) seeMore.Visibility = Visibility.Visible;
+            seeMore.Click += (_, _) => { expanded = !expanded; seeMore.Content = expanded ? "See less" : "See more"; box.MaxHeight = expanded ? double.PositiveInfinity : fold; };
+            stack.Children.Add(box);
+        }
+        stack.Children.Add(seeMore);
+
+        if (m.Attachments.Count > 0)
+        {
+            var files = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            foreach (var a in m.Attachments)
+            {
+                var att = a;
+                files.Children.Add(ActionButton("\uE723", $"{att.Filename} ({SizeLabel(att.SizeBytes)})", async () => await SaveAttachmentAsync(att)));
+            }
+            stack.Children.Add(files);
+        }
+
+        // footer: everyone in the conversation, reply to this sender, more
+        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal };
+        if (address is not null && !IsMine(address))
+            tools.Children.Add(ToolIcon("\uE8CA", "Reply to " + name, () => StartReply(all: false)));
+        var more = ToolIcon("\uE712", "More for this message", () => { });
+        more.ContextMenu = new ContextMenu();
+        if (m.BodyHtmlSanitized is { Length: > 0 } h2) AddMenu(more.ContextMenu, "Open in browser", () => OpenHtml(m.Id, h2));
+        AddMenu(more.ContextMenu, "Copy text", () => Clipboard.SetText(CleanBody(m.BodyText)));
+        more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; };
+        tools.Children.Add(more);
+        DockPanel.SetDock(tools, Dock.Right);
+        footer.Children.Add(tools);
+        footer.Children.Add(Participants(detail));
+        stack.Children.Add(footer);
+
+        return new Border
+        {
+            Child = stack, Background = Res("SurfaceRaised"), BorderBrush = Res("Border"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16), Padding = new Thickness(18, 16, 14, 10), Margin = new Thickness(0, 0, 0, 12)
+        };
+    }
+
+    /// <summary>Up to four overlapping initials for the people in the thread.</summary>
+    private UIElement Participants(EmailThreadDetail detail)
+    {
+        var people = detail.Messages.SelectMany(m => m.ToAddrs.Prepend(m.FromAddr).Concat(m.Cc))
+            .Where(a => a.Length > 0).DistinctBy(a => Address(a) ?? a, StringComparer.OrdinalIgnoreCase).ToList();
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ToolTip = string.Join("\n", people) };
+        System.Windows.Automation.AutomationProperties.SetName(row, $"{people.Count} people in this conversation");
+        foreach (var (p, i) in people.Take(4).Select((p, i) => (p, i)))
+        {
+            var a = Avatar(DisplayName(p), 24, emphasized: false);
+            a.Margin = new Thickness(i == 0 ? 0 : -7, 0, 0, 0);
+            ((Ellipse)a.Children[0]).Stroke = Res("SurfaceRaised");
+            ((Ellipse)a.Children[0]).StrokeThickness = 2;
+            row.Children.Add(a);
+        }
+        row.Children.Add(new TextBlock { Text = people.Count == 1 ? "1 person" : $"{people.Count} people", FontSize = 12, Foreground = Res("Muted"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        return row;
     }
 
     private Button ActionButton(string glyph, string label, Func<Task> run)
@@ -348,7 +731,7 @@ public partial class MainWindow
         var content = new StackPanel { Orientation = Orientation.Horizontal };
         content.Children.Add(new TextBlock { Text = glyph, Style = (Style)FindResource("Icon"), FontSize = 13, Margin = new Thickness(0, 0, 8, 0) });
         content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        var b = new Button { Style = (Style)FindResource("GlassButton"), Content = content, Margin = new Thickness(0, 0, 8, 8), Height = 36, Padding = new Thickness(12, 0, 14, 0) };
+        var b = new Button { Style = (Style)FindResource("GlassButton"), Content = content, Margin = new Thickness(0, 0, 8, 8), Height = 34, Padding = new Thickness(12, 0, 14, 0) };
         System.Windows.Automation.AutomationProperties.SetName(b, label);
         b.Click += async (_, _) =>
         {
@@ -358,81 +741,72 @@ public partial class MainWindow
         return b;
     }
 
-    private UIElement MessageCard(EmailMessage m)
-    {
-        var when = DateTime.TryParse(m.ReceivedAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)
-            ? at.ToLocalTime().ToString("ddd d MMM yyyy, t", CultureInfo.CurrentCulture) : "";
-        var name = DisplayName(m.FromAddr);
-        var address = Address(m.FromAddr);
-
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-        head.Children.Add(Avatar(name, 36, emphasized: false));
-        var whenText = new TextBlock { Text = when, FontSize = 12, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Top };
-        DockPanel.SetDock(whenText, Dock.Right);
-        head.Children.Add(whenText);
-        var who = new StackPanel();
-        who.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        var sub = (address is not null && address != name ? address : "") + (m.ToAddrs.Count > 0 ? (address is not null && address != name ? "  \u00B7  " : "") + "to " + string.Join(", ", m.ToAddrs.Select(DisplayName)) : "");
-        who.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis });
-        head.Children.Add(who);
-
-        var stack = new StackPanel();
-        stack.Children.Add(head);
-        stack.Children.Add(new TextBox
-        {
-            Text = CleanBody(m.BodyText),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            IsReadOnly = true,
-            TextWrapping = TextWrapping.Wrap,
-            Style = (Style)FindResource("BareBox"),
-            Foreground = (Brush)FindResource("Text2"),
-            FontSize = 14,
-            Height = double.NaN
-        });
-        var extras = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-        if (m.BodyHtmlSanitized is { Length: > 0 } html)
-            extras.Children.Add(ActionButton("\uE8A7", "View formatted", () => { OpenHtml(m.Id, html); return Task.CompletedTask; }));
-        foreach (var a in m.Attachments)
-        {
-            var att = a;
-            extras.Children.Add(ActionButton("\uE723", $"{att.Filename} ({SizeLabel(att.SizeBytes)})", async () => await SaveAttachmentAsync(att)));
-        }
-        if (extras.Children.Count > 0) stack.Children.Add(extras);
-
-        return new Border
-        {
-            Child = stack,
-            Background = (Brush)FindResource("SurfaceRaised"),
-            BorderBrush = (Brush)FindResource("Border"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(18, 16, 18, 16),
-            Margin = new Thickness(0, 0, 6, 12)
-        };
-    }
+    // "t" inside a custom format is only the AM/PM letter, so date and time are formatted apart
+    private static string LongWhen(DateTime? local) => local is { } d
+        ? d.ToString("D", CultureInfo.CurrentCulture) + ", " + d.ToString("t", CultureInfo.CurrentCulture) : "";
 
     /// <summary>Drops newsletter preheader padding (invisible characters) and runs of blank lines.</summary>
     internal static string CleanBody(string text)
     {
-        var visible = System.Text.RegularExpressions.Regex.Replace(text, "[͏​-‍­﻿]", "");
-        visible = System.Text.RegularExpressions.Regex.Replace(visible, "[ \t ]+\r?\n", "\n");
+        var visible = System.Text.RegularExpressions.Regex.Replace(text, "[\u034F\u200B-\u200D\u00AD\uFEFF]", "");
+        visible = System.Text.RegularExpressions.Regex.Replace(visible, @"(?m)(?:^[^\s{}][^\n{}]*,[ \t]*\r?\n)*[^\n{}]*\{[^{}]*\}", ""); // selector lists span lines
+        visible = System.Text.RegularExpressions.Regex.Replace(visible, "[ \t\u00A0]+\r?\n", "\n");
         return System.Text.RegularExpressions.Regex.Replace(visible, "\n{3,}", "\n\n").Trim();
+    }
+
+    /// <summary>Snippets synced before the server learned to drop style blocks still carry CSS rules; show the words only.</summary>
+    internal static string SnippetText(string snippet)
+    {
+        var words = System.Text.RegularExpressions.Regex.Replace(snippet, @"[^{}]*\{[^{}]*(\}|$)", " ");
+        // a selector cut off by the snippet length (".Rea") is CSS too
+        if (words != snippet) words = System.Text.RegularExpressions.Regex.Replace(words, @"(^|\s)[.#@][\w.#:-]*", " ");
+        words = System.Text.RegularExpressions.Regex.Replace(CleanBody(words), @"\s+", " ").Trim();
+        return words.Length > 0 ? words : "(no preview)";
     }
 
     internal static string SizeLabel(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1048576.0:0.0} MB" : $"{Math.Max(1, bytes / 1024)} KB";
 
+    private bool IsMine(string address) => _accounts.Any(a => string.Equals(a.EmailAddress, address, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Who a reply goes to: the last sender, unless that was me, then whoever I last wrote to.</summary>
     private string? ReplyAddress(EmailThreadDetail detail)
     {
-        var mine = _accounts.Select(a => a.EmailAddress).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var m in detail.Messages.Reverse())
         {
             var from = Address(m.FromAddr);
-            if (from is not null && !mine.Contains(from)) return from;
-            var to = m.ToAddrs.Select(Address).FirstOrDefault(x => x is not null && !mine.Contains(x));
+            if (from is not null && !IsMine(from)) return from;
+            var to = m.ToAddrs.Select(Address).FirstOrDefault(x => x is not null && !IsMine(x));
             if (to is not null) return to;
         }
         return null;
+    }
+
+    /// <summary>Reply all: everyone on the newest message except my own addresses.</summary>
+    private List<string> ReplyAllAddresses(EmailThreadDetail detail)
+    {
+        var last = detail.Messages.LastOrDefault();
+        if (last is null) return [];
+        var all = last.ToAddrs.Prepend(last.FromAddr).Concat(last.Cc).Select(Address)
+            .Where(a => a is not null && !IsMine(a)).Select(a => a!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (ReplyAddress(detail) is { } first && !all.Contains(first, StringComparer.OrdinalIgnoreCase)) all.Insert(0, first);
+        return all;
+    }
+
+    private void StartReply(bool all)
+    {
+        if (_replyAll != all) { _replyAll = all; RenderPane(); }
+        _replyBox?.Focus();
+    }
+
+    private void Forward(EmailThreadDetail detail)
+    {
+        var last = detail.Messages.LastOrDefault();
+        if (last is null) return;
+        _composeTo = _composeCc = "";
+        _composeSubject = detail.Thread.Subject.StartsWith("fwd:", StringComparison.OrdinalIgnoreCase) ? detail.Thread.Subject : "Fwd: " + detail.Thread.Subject;
+        _composeBody = "\n\n---------- Forwarded message ----------\n" +
+            $"From: {last.FromAddr}\nDate: {LongWhen(DateTime.TryParse(last.ReceivedAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var sent) ? sent.ToLocalTime() : null)}\nSubject: {last.Subject}\nTo: {string.Join(", ", last.ToAddrs)}\n\n" + CleanBody(last.BodyText);
+        ShowPane(MailPane.Compose);
     }
 
     private UIElement ComposePane()
@@ -442,7 +816,7 @@ public partial class MainWindow
 
         var dock = new DockPanel();
         var head = new StackPanel();
-        head.Children.Add(new TextBlock { Text = "New email", FontFamily = (FontFamily)FindResource("Display"), FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) });
+        head.Children.Add(new TextBlock { Text = "New email", FontFamily = (FontFamily)FindResource("Display"), FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 14) });
         if (sendable.Count == 0)
         {
             head.Children.Add(Note("Connect a Gmail or Outlook account to send. IMAP accounts are read-only in Nexus."));
@@ -498,28 +872,28 @@ public partial class MainWindow
     {
         var box = new TextBox { Style = (Style)FindResource("BareArea"), Text = value };
         System.Windows.Automation.AutomationProperties.SetName(box, placeholder);
-        var hint = new TextBlock { Text = placeholder, Foreground = (Brush)FindResource("Muted"), FontSize = 14, IsHitTestVisible = false, Margin = new Thickness(3, 1, 0, 0), Visibility = value.Length == 0 ? Visibility.Visible : Visibility.Collapsed };
+        var hint = new TextBlock { Text = placeholder, Foreground = Res("Muted"), FontSize = 14, IsHitTestVisible = false, Margin = new Thickness(3, 1, 0, 0), Visibility = value.Length == 0 ? Visibility.Visible : Visibility.Collapsed };
         box.TextChanged += (_, _) => { changed(box.Text); hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
         var frame = new Border
         {
-            Background = (Brush)FindResource("InputBg"), BorderBrush = (Brush)FindResource("InputBorder"), BorderThickness = new Thickness(1),
+            Background = Res("InputBg"), BorderBrush = Res("InputBorder"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 10, 12, 10),
             Child = new Grid { Children = { hint, box } }
         };
         if (!double.IsNaN(height)) frame.Height = height;
-        box.GotKeyboardFocus += (_, _) => frame.BorderBrush = (Brush)FindResource("AccentText");
-        box.LostKeyboardFocus += (_, _) => frame.BorderBrush = (Brush)FindResource("InputBorder");
+        box.GotKeyboardFocus += (_, _) => frame.BorderBrush = Res("AccentText");
+        box.LostKeyboardFocus += (_, _) => frame.BorderBrush = Res("InputBorder");
         return frame;
     }
 
     private UIElement AccountsPane()
     {
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = "Mail accounts", FontFamily = (FontFamily)FindResource("Display"), FontSize = 24, FontWeight = FontWeights.SemiBold });
+        stack.Children.Add(new TextBlock { Text = "Mail accounts", FontFamily = (FontFamily)FindResource("Display"), FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) });
         stack.Children.Add(new TextBlock
         {
             Text = "Connect as many as you like. Your phone only gets a push for email the AI judges urgent.",
-            Foreground = (Brush)FindResource("Text2"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 16)
+            Foreground = Res("Text2"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 16)
         });
         var connect = new WrapPanel { Margin = new Thickness(0, 0, 0, 16) };
         connect.Children.Add(Glass("Connect Gmail", async b => await ConnectMailAsync(b, "gmail"), primary: true));
@@ -577,15 +951,15 @@ public partial class MainWindow
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Not deleted: " + ex.Message; }
     }
 
-    private async Task SendReplyAsync(Button button, EmailThreadDetail detail, string to)
+    private async Task SendReplyAsync(Button button, EmailThreadDetail detail, IReadOnlyList<string> to)
     {
-        if (string.IsNullOrWhiteSpace(_replyText)) { CheckedLine.Text = "Write a reply first."; return; }
+        if (string.IsNullOrWhiteSpace(_replyText)) { CheckedLine.Text = "Write a reply first."; _replyBox?.Focus(); return; }
         button.IsEnabled = false;
         try
         {
-            await _api!.SendMailAsync(new { replyToThreadId = detail.Thread.Id, to = new[] { to }, subject = ReplySubject(detail.Thread.Subject), body = _replyText.Trim() });
+            await _api!.SendMailAsync(new { replyToThreadId = detail.Thread.Id, to, subject = ReplySubject(detail.Thread.Subject), body = _replyText.Trim() });
             _replyText = "";
-            CheckedLine.Text = "Reply sent to " + to;
+            CheckedLine.Text = "Reply sent to " + string.Join(", ", to);
             RenderPane();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { CheckedLine.Text = "Not sent: " + ex.Message; }
@@ -617,7 +991,7 @@ public partial class MainWindow
     private static void OpenHtml(string messageId, string html)
     {
         var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"nexus-mail-{messageId}.html");
-        System.IO.File.WriteAllText(path, "<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">" + html);
+        System.IO.File.WriteAllText(path, MailRenderer.Document(html));
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 

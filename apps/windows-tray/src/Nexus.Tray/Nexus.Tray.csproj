@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <!-- WinForms only for the NotifyIcon tray; its global usings are removed so WPF types stay unambiguous -->
     <UseWindowsForms>true</UseWindowsForms>
@@ -24,5 +24,9 @@
     <Resource Include="Assets\Fonts\Outfit-*.ttf" />
     <Resource Include="Assets\nexus.ico" />
     <Resource Include="Assets\wordmark.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>
 </Project>

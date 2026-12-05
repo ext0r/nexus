@@ -49,7 +49,8 @@ public sealed record EmailThreadSummary(
     string LastMessageAt,
     int UnreadCount,
     bool IsStarred,
-    string Category);
+    string Category,
+    int MessageCount = 1);
 
 public sealed record ThreadList(IReadOnlyList<EmailThreadSummary> Threads);
 
@@ -63,7 +64,11 @@ public sealed record EmailMessage(
     string BodyText,
     string? BodyHtmlSanitized,
     string ReceivedAt,
-    IReadOnlyList<EmailAttachment> Attachments);
+    IReadOnlyList<EmailAttachment> Attachments,
+    IReadOnlyList<string>? CcAddrs = null)
+{
+    public IReadOnlyList<string> Cc => CcAddrs ?? [];
+}
 
 public sealed record EmailThreadDetail(EmailThreadSummary Thread, IReadOnlyList<EmailMessage> Messages);
 

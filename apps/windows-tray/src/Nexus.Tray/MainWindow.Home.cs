@@ -612,7 +612,7 @@ public partial class MainWindow
         who.Children.Add(new TextBlock { Text = "Topic: " + t.Subject, FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) });
         head.Children.Add(who);
         item.Children.Add(head);
-        item.Children.Add(new TextBlock { Text = t.Snippet, FontSize = 13, LineHeight = 19, Foreground = (Brush)FindResource("Text2"), TextWrapping = TextWrapping.Wrap, MaxHeight = 40, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 12, 0, 0) });
+        item.Children.Add(new TextBlock { Text = SnippetText(t.Snippet), FontSize = 13, LineHeight = 19, Foreground = (Brush)FindResource("Text2"), TextWrapping = TextWrapping.Wrap, MaxHeight = 40, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 12, 0, 0) });
         if (withReply && SenderAddress(t) is { } address) item.Children.Add(QuickReply(t, address));
 
         var card = new Border

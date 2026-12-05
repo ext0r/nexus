@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _poll.Tick += async (_, _) => await RefreshNowAsync();
         SourceInitialized += (_, _) => { UseDarkTitleBar(); SetUpChrome(); };
-        Loaded += async (_, _) => await ResumeOrShowSignInAsync();
+        Loaded += async (_, _) => { PlayLoader(); await ResumeOrShowSignInAsync(); };
     }
 
     // ---------- window behaviour: close hides to the tray ----------
@@ -67,7 +67,10 @@ public partial class MainWindow : Window
             {
                 var api = CreateClient(url);
                 api.UseRefreshToken(saved.RefreshToken);
-                var user = await api.ResumeAsync();
+                _ = LoaderStatusLaterAsync(url.Host);
+                // an unreachable server must not hold the launch forever
+                using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var user = await api.ResumeAsync(patience.Token);
                 if (user is not null)
                 {
                     _api = api;
@@ -102,8 +105,11 @@ public partial class MainWindow : Window
         SignInView.Visibility = Visibility.Visible;
         PasswordStep.Visibility = Visibility.Visible;
         CodeStep.Visibility = Visibility.Collapsed;
-        Motion.RiseIn(SignInHero, 100);
-        Motion.RiseIn(SignInCard, 300, 48, 900);
+        _ = HideLoaderAsync(() =>
+        {
+            Motion.RiseIn(SignInHero, 100);
+            Motion.RiseIn(SignInCard, 300, 48, 900);
+        });
     }
 
     private async void SignIn_Click(object sender, RoutedEventArgs e)
@@ -235,11 +241,13 @@ public partial class MainWindow : Window
         SignInView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Visible;
         RefreshButton.Visibility = Visibility.Visible;
-        Motion.RiseIn(DashboardView, 0, 24, 700);
         _poll.Start();
         _control?.Dispose();
         _control = new RemoteControlAgent(_api!, (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)));
+        var launching = !_loaderDone;
+        if (!launching) Motion.RiseIn(DashboardView, 0, 24, 700);
         await RefreshNowAsync();
+        if (launching) await HideLoaderAsync(() => Motion.RiseIn(DashboardView, 0, 24, 700));
     }
 
     /// <summary>Optional sections (no PC agent yet, no servers) must not take the whole refresh down.</summary>
@@ -513,7 +521,7 @@ public partial class MainWindow : Window
             foreach (var ev in detail.Events.OrderByDescending(e => e.OccurredAt))
             {
                 var when = DateTime.TryParse(ev.OccurredAt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)
-                    ? at.ToLocalTime().ToString("ddd d MMM, t", CultureInfo.CurrentCulture) : ev.OccurredAt;
+                    ? at.ToLocalTime().ToString("ddd d MMM", CultureInfo.CurrentCulture) + ", " + at.ToLocalTime().ToString("t", CultureInfo.CurrentCulture) : ev.OccurredAt;
                 var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 5, 12, 0), VerticalAlignment = VerticalAlignment.Top, Stroke = (Brush)FindResource("AccentText"), StrokeThickness = 1.5 };
                 if (first) dot.Fill = (Brush)FindResource("AccentText");
                 var text = new StackPanel();

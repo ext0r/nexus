@@ -22,7 +22,7 @@
             <Button Style="{StaticResource CaptionButton}" Content="&#xE8BB;" ToolTip="Close" Click="CloseWindow_Click" AutomationProperties.Name="Close" Tag="close"/>
         </StackPanel>
         <!-- ============ SIGN IN ============ -->
-        <Grid x:Name="SignInView" Margin="28,36,28,24">
+        <Grid x:Name="SignInView" Margin="28,36,28,24" Visibility="Collapsed">
             <StackPanel VerticalAlignment="Center" Width="400">
                 <StackPanel x:Name="SignInHero" HorizontalAlignment="Center">
                     <Image Source="pack://application:,,,/Assets/wordmark.png" Height="30" HorizontalAlignment="Center"/>
@@ -194,6 +194,31 @@
                     <Grid x:Name="Workspace" Visibility="Collapsed" Margin="0,0,0,14"/>
                 </Grid>
             </Grid>
+        </Grid>
+        <!-- ============ LAUNCH: the N ribbon draws itself while the session resumes ============ -->
+        <Grid x:Name="Loader" Background="{StaticResource StageBrush}" Panel.ZIndex="5">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Viewbox x:Name="LoaderMark" Width="92" Height="92" AutomationProperties.Name="Nexus is loading">
+                    <!-- nexus-mark.svg, shifted to start at 0,0 -->
+                    <Canvas Width="1706" Height="1706">
+                        <Rectangle x:Name="PillarLeft" Canvas.Left="0" Canvas.Top="211" Width="366" Height="1284" RadiusX="183" RadiusY="183" Fill="#F4EFF3"/>
+                        <Rectangle x:Name="PillarRight" Canvas.Left="916" Canvas.Top="211" Width="366" Height="1284" RadiusX="183" RadiusY="183" Fill="#F4EFF3"/>
+                        <Line x:Name="RibbonStroke" X1="183" Y1="394" X2="1099" Y2="1312" StrokeThickness="366"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeDashCap="Round" StrokeDashArray="4 4" StrokeDashOffset="0">
+                            <Line.Stroke>
+                                <LinearGradientBrush MappingMode="Absolute" StartPoint="83,294" EndPoint="1199,1412">
+                                    <GradientStop Color="#8F7BFE" Offset="0"/>
+                                    <GradientStop Color="#E8A9C4" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Line.Stroke>
+                        </Line>
+                        <Ellipse x:Name="RibbonDot" Canvas.Left="1337" Canvas.Top="1183" Width="310" Height="310" Fill="#E8A9C4" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
+                        </Ellipse>
+                    </Canvas>
+                </Viewbox>
+                <TextBlock x:Name="LoaderStatus" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,22,0,0" MinHeight="18"/>
+            </StackPanel>
         </Grid>
     </Grid>
     </Border>

@@ -6,7 +6,8 @@ namespace Nexus.Tray;
 
 /// <summary>
 /// The web's motion vocabulary, in WPF: rise-in, step slide, error shake, refresh scan.
-/// Everything is skipped when Windows "Show animations" is off (the desktop's reduced-motion setting).
+/// With Windows "Show animations" off (the desktop's reduced-motion setting) nothing moves: arrivals
+/// become a short fade instead, so state changes still read. Decoration (the refresh streak, the shake) is dropped.
 /// </summary>
 public static class Motion
 {
@@ -15,23 +16,39 @@ public static class Motion
 
     public static bool Enabled => SystemParameters.ClientAreaAnimation;
 
-    public static void RiseIn(UIElement element, int delayMs = 0, double distance = 14, int durationMs = 700)
+    /// <summary>The reduced-motion stand-in for any arrival: opacity only.</summary>
+    public static void Fade(UIElement element, int delayMs = 0, int durationMs = 200)
     {
         element.Opacity = 1;
-        if (!Enabled) return;
+        element.BeginAnimation(UIElement.OpacityProperty, OpacityIn(delayMs / 3, durationMs, null));
+    }
+
+    /// <summary>Holds at 0 through the delay (a plain BeginTime would show the element first), then rises to 1.</summary>
+    private static DoubleAnimationUsingKeyFrames OpacityIn(int delayMs, int durationMs, IEasingFunction? ease)
+    {
+        var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(delayMs + durationMs), FillBehavior = FillBehavior.Stop };
+        a.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        a.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(delayMs))));
+        a.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(delayMs + durationMs)), ease));
+        return a;
+    }
+
+    public static void RiseIn(UIElement element, int delayMs = 0, double distance = 14, int durationMs = 700)
+    {
+        if (!Enabled) { Fade(element, delayMs); return; }
+        element.Opacity = 1;
         var move = EnsureTranslate(element);
         var delay = TimeSpan.FromMilliseconds(delayMs);
         var duration = TimeSpan.FromMilliseconds(durationMs);
-        element.BeginAnimation(UIElement.OpacityProperty,
-            new DoubleAnimation(0, 1, duration) { BeginTime = delay, EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+        element.BeginAnimation(UIElement.OpacityProperty, OpacityIn(delayMs, durationMs, EaseOut));
         move.BeginAnimation(TranslateTransform.YProperty,
             new DoubleAnimation(distance, 0, duration) { BeginTime = delay, EasingFunction = EaseOut });
     }
 
     public static void SlideIn(UIElement element)
     {
+        if (!Enabled) { Fade(element, 0, 160); return; }
         element.Opacity = 1;
-        if (!Enabled) return;
         var move = EnsureTranslate(element);
         var duration = TimeSpan.FromMilliseconds(280);
         element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });

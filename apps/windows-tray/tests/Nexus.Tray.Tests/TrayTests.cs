@@ -10,6 +10,40 @@ namespace Nexus.Tray.Tests;
 public class MailHelperTests
 {
     [Fact]
+    public void Snippets_lose_leftover_css_but_keep_words()
+    {
+        Assert.Equal("Hello\n\nBye", MainWindow.CleanBody("Hello\nspan.a:hover,\nspan.a:active,\nspan.b{color:red}\n\nBye"));
+        Assert.Equal("Your order shipped", MainWindow.SnippetText("Your order shipped"));
+        Assert.Equal("(no preview)", MainWindow.SnippetText("td.device-width{width:25%;} td.content-width{width: 50%;min-width: 300px;} .Rea"));
+        Assert.Equal("Hi there", MainWindow.SnippetText(".x{color:red} Hi there"));
+    }
+
+    [Fact]
+    public void Threads_group_by_local_day()
+    {
+        var today = DateTime.Today;
+        string At(DateTime local) => local.ToUniversalTime().ToString("o");
+        Assert.Equal("Today", MainWindow.DayGroup(At(today.AddHours(9)), today));
+        Assert.Equal("Yesterday", MainWindow.DayGroup(At(today.AddDays(-1).AddHours(9)), today));
+        Assert.Equal("This week", MainWindow.DayGroup(At(today.AddDays(-3).AddHours(9)), today));
+        Assert.Equal("Earlier", MainWindow.DayGroup(At(today.AddDays(-30)), today));
+        Assert.Equal("Earlier", MainWindow.DayGroup("not a date", today));
+    }
+
+    [Fact]
+    public void Mail_html_runs_without_scripts_and_links_leave_safely()
+    {
+        var doc = MailRenderer.Document("<p>hi</p>");
+        Assert.Contains("script-src 'none'", doc);
+        Assert.Contains("<p>hi</p>", doc);
+        Assert.True(MailRenderer.IsSafeExternal("https://usps.com/track"));
+        Assert.True(MailRenderer.IsSafeExternal("mailto:a@b.com"));
+        Assert.False(MailRenderer.IsSafeExternal("file:///C:/Windows/system32/cmd.exe"));
+        Assert.False(MailRenderer.IsSafeExternal("javascript:alert(1)"));
+        Assert.False(MailRenderer.IsSafeExternal("ms-settings:"));
+    }
+
+    [Fact]
     public void Sender_name_and_address_from_a_from_header()
     {
         Assert.Equal("Stripe", MainWindow.DisplayName("\"Stripe\" <receipts@stripe.com>"));
