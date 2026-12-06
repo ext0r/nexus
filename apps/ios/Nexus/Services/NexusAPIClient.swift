@@ -144,11 +144,33 @@ actor NexusAPIClient {
 
     /// Gmail or Outlook: the server returns the provider's sign-in page; after consent it lands on the web console.
     /// The Nexus assistant: it can read mail, packages, PC and servers and take small actions (see the server's tool list).
-    func chat(_ turns: [ChatTurn]) async throws -> AssistantReply {
-        struct Body: Encodable { let messages: [ChatTurn]; let timeZone: String }
+    /// byVoice: spoken questions go to Jarvis' model, which answers in one or two plain sentences.
+    func chat(_ turns: [ChatTurn], byVoice: Bool = false) async throws -> AssistantReply {
+        struct Body: Encodable { let messages: [ChatTurn]; let timeZone: String; let channel: String }
         // the server turns "remind me at 9" into 9 in this zone
         return try await request(path: "/api/v1/ai/chat", method: "POST",
-                                 body: Body(messages: turns, timeZone: TimeZone.current.identifier), authenticated: true, timeout: 120)
+                                 body: Body(messages: turns, timeZone: TimeZone.current.identifier, channel: byVoice ? "voice" : "text"),
+                                 authenticated: true, timeout: 120)
+    }
+
+    /// Jarvis' ElevenLabs voice for a short answer: MP3 bytes (the API key stays on the server).
+    func speak(_ text: String, isRetry: Bool = false) async throws -> Data {
+        guard let url = URL(string: "\(baseURL)/api/v1/voice/speak") else { throw NexusAPIError.invalidURL }
+        guard let token = accessToken else { throw NexusAPIError.missingSession }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(["text": text])
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 && !isRetry {
+            _ = try await refreshAccessTokenSingleFlight()
+            return try await speak(text, isRetry: true)
+        }
+        guard status == 200 else { throw NexusAPIError.serverError(status: status, message: "Jarvis' voice isn't available.") }
+        return data
     }
 
     /// Read-only AI briefing: the server runs the assistant with write tools removed.

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Chat with the Nexus assistant (Qwen through the server). It can read mail, packages, the PC and the servers,
+/// Chat with Jarvis, the Nexus assistant (Qwen for typed questions, Jarvis' GPT model for spoken ones). It can read mail, packages, the PC and the servers,
 /// mark mail read, star, archive and track packages. It cannot send or delete anything.
 struct AssistantView: View {
     @EnvironmentObject private var session: AppSessionStore
@@ -21,8 +21,13 @@ struct AssistantView: View {
     @State private var draft: String
 
     /// Text placed in the field, not sent: the owner reviews it first (Home's Remote control tile uses this).
-    init(initialDraft: String = "") {
+    /// alert: a Jarvis push the owner tapped; it opens the chat as Jarvis' first message so a reply has context.
+    init(initialDraft: String = "", alert: String? = nil) {
         _draft = State(initialValue: initialDraft)
+        if let alert, !alert.isEmpty {
+            _bubbles = State(initialValue: [Bubble(fromUser: false, text: alert)])
+            _turns = State(initialValue: [ChatTurn(role: "assistant", content: alert)])
+        }
     }
     @State private var isThinking = false
     @State private var decided: [String: String] = [:]
@@ -46,7 +51,7 @@ struct AssistantView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             if bubbles.isEmpty {
-                                Text("Ask about your mail, packages, PC or servers.")
+                                Text("Ask Jarvis about your mail, packages, PC or servers.")
                                     .font(.subheadline)
                                     .foregroundStyle(NexusColors.textSecondary)
                                     .padding(.bottom, 4)
@@ -91,7 +96,7 @@ struct AssistantView: View {
                         .padding(.top, 8)
                 }
                 HStack(alignment: .bottom, spacing: 10) {
-                    TextField("Ask Nexus", text: $draft, axis: .vertical)
+                    TextField("Ask Jarvis", text: $draft, axis: .vertical)
                         .lineLimit(1...5)
                         .focused($inputFocused)
                         .padding(.horizontal, 14)
@@ -103,10 +108,8 @@ struct AssistantView: View {
                         .submitLabel(.send)
                         .onSubmit { send(draft) }
                     Button {
-                        voice.start { heard in
-                            askedByVoice = true
-                            send(heard)
-                        }
+                        if voice.isSpeaking { voice.stopSpeaking() }
+                        listen()
                     } label: {
                         Image(systemName: voice.isListening ? "mic.fill" : "mic")
                             .font(.body.weight(.semibold))
@@ -133,8 +136,8 @@ struct AssistantView: View {
                 .background(NexusColors.canvas)
             }
             .background(NexusColors.canvas)
-            .onDisappear { voice.stop(send: false) }
-            .navigationTitle("Ask Nexus")
+            .onDisappear { voice.stop(send: false); voice.stopSpeaking() }
+            .navigationTitle("Jarvis")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -150,6 +153,7 @@ struct AssistantView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New chat") {
+                        voice.stopSpeaking()
                         bubbles = []
                         turns = []
                     }
@@ -250,6 +254,14 @@ struct AssistantView: View {
         }
     }
 
+    /// followUp: right after a spoken answer, a few seconds to reply without pressing the mic again.
+    private func listen(followUp: Bool = false) {
+        voice.start(noSpeechSeconds: followUp ? 8 : 6) { heard in
+            askedByVoice = true
+            send(heard)
+        }
+    }
+
     private func send(_ text: String) {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty, !isThinking else { return }
@@ -259,17 +271,25 @@ struct AssistantView: View {
         isThinking = true
         Task {
             do {
-                let reply = try await session.api.chat(Array(turns.suffix(20)))
+                let spoken = askedByVoice
+                askedByVoice = false
+                let reply = try await session.api.chat(Array(turns.suffix(20)), byVoice: spoken)
                 turns.append(ChatTurn(role: "assistant", content: reply.reply))
                 bubbles.append(Bubble(
                     fromUser: false, text: reply.reply, actions: reply.actions,
                     pending: reply.pending ?? [], screenshots: reply.screenshots ?? []))
-                if askedByVoice { voice.speak(reply.reply) }
-                askedByVoice = false
+                isThinking = false
                 if !reply.actions.isEmpty {
-                    await session.refreshInbox()
-                    await session.refreshPackages()
+                    Task {
+                        await session.refreshInbox()
+                        await session.refreshPackages()
+                    }
                 }
+                // spoken question: Jarvis answers aloud, then listens for a reply (silence hands back to the mic button)
+                if spoken, await voice.speak(reply.reply, jarvis: { try await session.api.speak($0) }), !voice.isListening {
+                    listen(followUp: true)
+                }
+                return
             } catch {
                 askedByVoice = false
                 turns.removeLast()

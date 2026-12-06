@@ -132,6 +132,7 @@ struct MainTabView: View {
     @State private var selectedTab = 0
     @State private var showingAssistant = false
     @State private var assistantDraft = ""
+    @State private var assistantAlert: String?
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -174,8 +175,8 @@ struct MainTabView: View {
         .tint(NexusColors.pillActiveBg)
         // the assistant floats above every tab: a glass button just over the tab bar
         .overlay(alignment: .bottomTrailing) {
-            Button { assistantDraft = ""; showingAssistant = true } label: {
-                Label("Ask Nexus", systemImage: "bubble.left.and.text.bubble.right")
+            Button { assistantDraft = ""; assistantAlert = nil; showingAssistant = true } label: {
+                Label("Jarvis", systemImage: "bubble.left.and.text.bubble.right")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
@@ -185,11 +186,20 @@ struct MainTabView: View {
             .buttonStyle(.plain)
             .padding(.trailing, 16)
             .padding(.bottom, 64)
-            .accessibilityLabel("Ask the Nexus assistant")
+            .accessibilityLabel("Ask Jarvis")
         }
         .sheet(isPresented: $showingAssistant) {
-            AssistantView(initialDraft: assistantDraft)
+            AssistantView(initialDraft: assistantDraft, alert: assistantAlert)
                 .presentationDetents([.large])
+        }
+        // a tapped Jarvis push (ntfy click) opens nexus://jarvis?alert=<text>: show it as Jarvis' message
+        .onOpenURL { url in
+            guard url.scheme == "nexus", url.host == "jarvis" else { return }
+            let alert = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "alert" })?.value
+            assistantDraft = ""
+            assistantAlert = alert.map { String($0.prefix(600)) } // untrusted link text: shown, never sent on its own
+            showingAssistant = true
         }
     }
 }
