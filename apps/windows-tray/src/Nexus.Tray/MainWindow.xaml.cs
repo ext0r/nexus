@@ -37,7 +37,18 @@ public partial class MainWindow : Window
         InitializeComponent();
         _poll.Tick += async (_, _) => await RefreshNowAsync();
         SourceInitialized += (_, _) => { UseDarkTitleBar(); SetUpChrome(); };
-        Loaded += async (_, _) => { PlayLoader(); await ResumeOrShowSignInAsync(); };
+        Loaded += async (_, _) => { PlayLoader(); await StartSessionAsync(); };
+    }
+
+    private bool _sessionStarted;
+
+    /// <summary>Restores the saved session once, whether the window opens or the app starts hidden in the tray
+    /// (login autostart uses --tray, and the wake word needs a session to run).</summary>
+    public async Task StartSessionAsync()
+    {
+        if (_sessionStarted) return;
+        _sessionStarted = true;
+        await ResumeOrShowSignInAsync();
     }
 
     // ---------- window behaviour: close hides to the tray ----------

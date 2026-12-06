@@ -81,21 +81,30 @@ public partial class MainWindow
 
     private Recognition.SpeechRecognitionEngine CreateWakeEngine()
     {
+        var engine = BuildWakeEngine();
+        engine.SetInputToDefaultAudioDevice();
+        engine.SpeechRecognized += (_, e) =>
+        {
+            if (IsWake(e.Result)) Dispatcher.BeginInvoke(() => _ = OnWakeAsync());
+        };
+        engine.RecognizeCompleted += (_, _) => Dispatcher.BeginInvoke(() => _wakeRunning = false);
+        return engine;
+    }
+
+    /// <summary>The recognizer without its audio input, so tests can feed it WAV files.</summary>
+    internal static Recognition.SpeechRecognitionEngine BuildWakeEngine()
+    {
         var info = Recognition.SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault()
             ?? throw new InvalidOperationException("no speech recognizer is installed in Windows.");
         var engine = new Recognition.SpeechRecognitionEngine(info);
         var phrases = new Recognition.GrammarBuilder(new Recognition.Choices("jarvis", "hey jarvis")) { Culture = info.Culture };
         engine.LoadGrammar(new Recognition.Grammar(phrases) { Name = "wake" });
         engine.LoadGrammar(new Recognition.DictationGrammar { Name = "other speech" }); // catch-all, never acted on
-        engine.SetInputToDefaultAudioDevice();
-        engine.SpeechRecognized += (_, e) =>
-        {
-            if (e.Result.Grammar?.Name == "wake" && e.Result.Confidence >= WakeConfidence)
-                Dispatcher.BeginInvoke(() => _ = OnWakeAsync());
-        };
-        engine.RecognizeCompleted += (_, _) => Dispatcher.BeginInvoke(() => _wakeRunning = false);
         return engine;
     }
+
+    internal static bool IsWake(Recognition.RecognitionResult? result) =>
+        result?.Grammar?.Name == "wake" && result.Confidence >= WakeConfidence;
 
     private async Task OnWakeAsync()
     {
