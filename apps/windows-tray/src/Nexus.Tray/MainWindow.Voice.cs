@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using Nexus.Tray.Services;
 using WinSpeech = Windows.Media.SpeechRecognition;
 using WinTts = Windows.Media.SpeechSynthesis;
 
@@ -43,10 +44,11 @@ public partial class MainWindow
 
     private System.Speech.Recognition.SpeechRecognitionEngine? _offlineEngine;
     private bool _offlineHintShown;
+    private CancellationTokenSource? _questionCts;
 
     private async Task ToggleListeningAsync()
     {
-        if (_listening) { _listen?.Cancel(); _offlineEngine?.RecognizeAsyncCancel(); return; }
+        if (_listening) { _questionCts?.Cancel(); _listen?.Cancel(); _offlineEngine?.RecognizeAsyncCancel(); return; }
         if (_thinking) { CheckedLine.Text = "Nexus is still answering; ask again in a moment."; return; }
         StopSpeaking();
         _listening = true;
@@ -54,6 +56,21 @@ public partial class MainWindow
         if (NavAsk.IsChecked == true) RenderView();
         string? heard = null;
         var failed = false;
+        _questionCts = new CancellationTokenSource();
+        var transcribed = false;
+        try
+        {
+            // first choice: record on the shared mic and let the server transcribe (handles accents and Spanish)
+            heard = await ListenAndTranscribeAsync(_questionCts.Token);
+            transcribed = true;
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or NAudio.MmException or InvalidOperationException
+                                   || (ex is TaskCanceledException && !_questionCts.IsCancellationRequested))
+        {
+            // server or mic path unavailable: Windows' own recognizer below
+        }
+        catch (OperationCanceledException) { transcribed = true; failed = true; CheckedLine.Text = ""; }
+        if (!transcribed)
         try
         {
             heard = await ListenOnlineAsync();
@@ -88,6 +105,8 @@ public partial class MainWindow
         {
             _listen = null;
             _listening = false;
+            _questionCts?.Dispose();
+            _questionCts = null;
         }
         if (heard is null)
         {

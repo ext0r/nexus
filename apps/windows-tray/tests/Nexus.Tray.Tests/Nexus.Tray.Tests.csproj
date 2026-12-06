@@ -18,7 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="WakeClips\*.wav" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="WakeClips\*.wav;WakeClips\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

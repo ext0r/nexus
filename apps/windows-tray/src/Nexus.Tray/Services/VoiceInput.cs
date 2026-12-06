@@ -1,0 +1,143 @@
+using System.IO;
+using NAudio.Wave;
+
+namespace Nexus.Tray.Services;
+
+/// <summary>
+/// One 16 kHz mono microphone stream for Jarvis. Idle: each 80 ms goes to the local wake-word model.
+/// Recording: the question is kept until about a second of silence (10 s at most) and returned as WAV.
+/// Paused: audio is dropped (while Jarvis thinks or speaks, so his own voice can't wake him).
+/// Only a recorded question ever leaves the PC, and only after a wake or a mic press.
+/// </summary>
+public sealed class VoiceInput : IDisposable
+{
+    public const float WakeThreshold = 0.5f;
+    private const int Rate = 16000;
+    private static readonly TimeSpan WakeCooldown = TimeSpan.FromSeconds(2);
+
+    private readonly WakeWordDetector? _detector;
+    private readonly object _gate = new();
+    private readonly List<short> _pending = [];
+    private WaveIn? _mic;
+    private QuestionRecorder? _recorder;
+    private DateTime _lastWake = DateTime.MinValue;
+
+    /// <summary>Raised on a background thread when "hey jarvis" / "jarvis" is heard.</summary>
+    public event Action? Woke;
+
+    public bool Paused { get; set; }
+    public bool WakeAvailable => _detector is not null;
+
+    public VoiceInput(WakeWordDetector? detector) => _detector = detector;
+
+    public void Start()
+    {
+        if (_mic is not null) return;
+        _mic = new WaveIn { WaveFormat = new WaveFormat(Rate, 16, 1), BufferMilliseconds = 80, NumberOfBuffers = 4 };
+        _mic.DataAvailable += OnAudio;
+        _mic.StartRecording();
+    }
+
+    public void Stop()
+    {
+        _mic?.StopRecording();
+        _mic?.Dispose();
+        _mic = null;
+    }
+
+    /// <summary>Records one spoken question from the shared stream. Null when nobody spoke.</summary>
+    public Task<byte[]?> RecordQuestionAsync(CancellationToken ct)
+    {
+        Start();
+        var recorder = new QuestionRecorder();
+        lock (_gate) _recorder = recorder;
+        ct.Register(() => recorder.Finish(cancelled: true));
+        return recorder.Done.ContinueWith(t =>
+        {
+            lock (_gate) if (ReferenceEquals(_recorder, recorder)) _recorder = null;
+            return t.Result;
+        }, TaskScheduler.Default);
+    }
+
+    private void OnAudio(object? sender, WaveInEventArgs e)
+    {
+        var samples = new short[e.BytesRecorded / 2];
+        Buffer.BlockCopy(e.Buffer, 0, samples, 0, samples.Length * 2);
+
+        QuestionRecorder? recorder;
+        lock (_gate) recorder = _recorder;
+        if (recorder is not null) { recorder.Add(samples); return; }
+        if (Paused || _detector is null) { _pending.Clear(); return; }
+
+        _pending.AddRange(samples);
+        while (_pending.Count >= WakeWordDetector.ChunkSamples)
+        {
+            var chunk = _pending.GetRange(0, WakeWordDetector.ChunkSamples).ToArray();
+            _pending.RemoveRange(0, WakeWordDetector.ChunkSamples);
+            float score;
+            try { score = _detector.Process(chunk); }
+            catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or ArgumentException) { continue; }
+            if (score >= WakeThreshold && DateTime.UtcNow - _lastWake > WakeCooldown)
+            {
+                _lastWake = DateTime.UtcNow;
+                _pending.Clear();
+                _detector.Reset(); // the tail of "jarvis" must not fire twice
+                Woke?.Invoke();
+                return;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        _detector?.Dispose();
+    }
+
+    /// <summary>Keeps audio until the speaker has been quiet for ~1 s after speaking.</summary>
+    internal sealed class QuestionRecorder
+    {
+        private const int MaxSeconds = 10, NoSpeechSeconds = 6;
+        private const double SilenceSeconds = 1.0;
+        private readonly List<short> _audio = [];
+        private readonly TaskCompletionSource<byte[]?> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private double _noiseFloor = -1, _quietFor, _elapsed;
+        private bool _heardSpeech;
+
+        public Task<byte[]?> Done => _done.Task;
+
+        public void Add(short[] samples)
+        {
+            if (_done.Task.IsCompleted) return;
+            _audio.AddRange(samples);
+            var seconds = samples.Length / (double)Rate;
+            _elapsed += seconds;
+
+            var rms = Math.Sqrt(samples.Select(s => (double)s * s).DefaultIfEmpty(0).Average());
+            // the room's background level: follows quiet moments down at once, drifts up slowly
+            _noiseFloor = _noiseFloor < 0 || rms < _noiseFloor ? rms : _noiseFloor * 1.01;
+            var speaking = rms > Math.Max(500, _noiseFloor * 3);
+
+            if (speaking) { _heardSpeech = true; _quietFor = 0; }
+            else if (_heardSpeech) _quietFor += seconds;
+
+            if (_heardSpeech && _quietFor >= SilenceSeconds) Finish(cancelled: false);
+            else if (!_heardSpeech && _elapsed >= NoSpeechSeconds) Finish(cancelled: true);
+            else if (_elapsed >= MaxSeconds) Finish(cancelled: !_heardSpeech);
+        }
+
+        public void Finish(bool cancelled) => _done.TrySetResult(cancelled ? null : Wav(_audio));
+
+        internal static byte[] Wav(List<short> samples)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new WaveFileWriter(ms, new WaveFormat(Rate, 16, 1)))
+            {
+                var bytes = new byte[samples.Count * 2];
+                Buffer.BlockCopy(samples.ToArray(), 0, bytes, 0, bytes.Length);
+                w.Write(bytes, 0, bytes.Length);
+            }
+            return ms.ToArray();
+        }
+    }
+}

@@ -4,18 +4,17 @@ using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Threading;
 using Nexus.Tray.Services;
-using Recognition = System.Speech.Recognition;
 
 namespace Nexus.Tray;
 
 /// <summary>
 /// "Jarvis" / "Hey Jarvis" wake word plus the Jarvis voice.
-/// Wake: Windows' offline recognizer with a two-phrase grammar beside a dictation grammar, so ordinary
-/// speech lands on dictation instead of being forced onto the wake phrase. It runs only while signed in
-/// and pauses while Nexus is listening, thinking or speaking, so its own replies cannot wake it.
-/// Voice: Piper (rhasspy/piper 2023.11.14-2) with the community "jarvis" medium voice (huggingface.co/jgkawell/jarvis),
-/// installed outside the repo in %LOCALAPPDATA%\Nexus\voice and checked against pinned hashes before it runs.
-/// Audio never leaves this PC.
+/// Wake: openWakeWord's "hey jarvis" model, run on this PC (WakeWordDetector); it also fires on "Jarvis" alone.
+/// It runs only while signed in and pauses while Nexus is listening, thinking or speaking, so its own replies
+/// cannot wake it. Wake detection never sends audio anywhere; only the question recorded after a wake (or a
+/// mic press) goes to the Nexus server for transcription (ElevenLabs).
+/// Voice: ElevenLabs through the server, then Piper (rhasspy/piper 2023.11.14-2) with the community "jarvis"
+/// voice installed in %LOCALAPPDATA%\Nexus\voice and checked against pinned hashes, then Windows.
 /// </summary>
 public partial class MainWindow
 {
@@ -26,11 +25,9 @@ public partial class MainWindow
     private static readonly string JarvisModel = Path.Combine(VoiceDir, "jarvis.onnx");
     private const string PiperSha256 = "96f3da3811151580073e40bb4dd20eb0fb8115f5f5f76e2fb54282b3edfa5c1f";
     private const string JarvisModelSha256 = "3f6534bd4050931b4c7d16ef777bafa2d90eb1e7baa8af9358623ffe609506da";
-    private const float WakeConfidence = 0.6f;
 
     private bool _wakeEnabled = !File.Exists(WakeSettingPath) || File.ReadAllText(WakeSettingPath).Trim() != "off";
-    private Recognition.SpeechRecognitionEngine? _wakeEngine;
-    private bool _wakeRunning;
+    private VoiceInput? _voiceInput;
     private bool _askedByWake;
     private bool _speaking;
     private DispatcherTimer? _wakeTimer;
@@ -42,7 +39,7 @@ public partial class MainWindow
     {
         if (_wakeTimer is not null) return;
         // one reconciler instead of start/stop calls scattered through the voice flow
-        _wakeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _wakeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _wakeTimer.Tick += (_, _) => ReconcileWake();
         _wakeTimer.Start();
         ReconcileWake();
@@ -52,70 +49,67 @@ public partial class MainWindow
     {
         _wakeTimer?.Stop();
         _wakeTimer = null;
-        if (_wakeRunning) _wakeEngine?.RecognizeAsyncCancel();
+        _voiceInput?.Stop();
+    }
+
+    /// <summary>The shared mic stream, with the wake model when it is installed.</summary>
+    private VoiceInput Voice()
+    {
+        if (_voiceInput is not null) return _voiceInput;
+        WakeWordDetector? detector = null;
+        try { if (WakeWordDetector.ModelsInstalled()) detector = new WakeWordDetector(); }
+        catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or DllNotFoundException or TypeInitializationException)
+        {
+            CheckedLine.Text = "The wake-word model couldn't load: " + ex.Message;
+        }
+        _voiceInput = new VoiceInput(detector);
+        _voiceInput.Woke += () => Dispatcher.BeginInvoke(() => _ = OnWakeAsync());
+        return _voiceInput;
     }
 
     private void ReconcileWake()
     {
-        var shouldListen = _wakeEnabled && _api is not null && !_listening && !_thinking && !_speaking;
+        if (!_wakeEnabled || _api is null)
+        {
+            if (!_listening) _voiceInput?.Stop(); // the mic is only open while the wake word is on
+            return;
+        }
         try
         {
-            if (shouldListen && !_wakeRunning)
-            {
-                _wakeEngine ??= CreateWakeEngine();
-                _wakeEngine.RecognizeAsync(Recognition.RecognizeMode.Multiple);
-                _wakeRunning = true;
-            }
-            else if (!shouldListen && _wakeRunning)
-            {
-                _wakeEngine?.RecognizeAsyncCancel();
-            }
+            var voice = Voice();
+            if (!voice.WakeAvailable) return;
+            voice.Paused = _listening || _thinking || _speaking;
+            voice.Start();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is NAudio.MmException or InvalidOperationException)
         {
-            // no microphone or recognizer: give up quietly until the next sign-in
+            // no microphone: give up quietly until the next sign-in
             _wakeEnabled = false;
             StopWakeWord();
-            CheckedLine.Text = "The \"Jarvis\" wake word isn't available here: " + ex.Message;
+            CheckedLine.Text = "The \"Jarvis\" wake word can't use the microphone: " + ex.Message;
         }
     }
-
-    private Recognition.SpeechRecognitionEngine CreateWakeEngine()
-    {
-        var engine = BuildWakeEngine();
-        engine.SetInputToDefaultAudioDevice();
-        engine.SpeechRecognized += (_, e) =>
-        {
-            if (IsWake(e.Result)) Dispatcher.BeginInvoke(() => _ = OnWakeAsync());
-        };
-        engine.RecognizeCompleted += (_, _) => Dispatcher.BeginInvoke(() => _wakeRunning = false);
-        return engine;
-    }
-
-    /// <summary>The recognizer without its audio input, so tests can feed it WAV files.</summary>
-    internal static Recognition.SpeechRecognitionEngine BuildWakeEngine()
-    {
-        var info = Recognition.SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault()
-            ?? throw new InvalidOperationException("no speech recognizer is installed in Windows.");
-        var engine = new Recognition.SpeechRecognitionEngine(info);
-        var phrases = new Recognition.GrammarBuilder(new Recognition.Choices("jarvis", "hey jarvis")) { Culture = info.Culture };
-        engine.LoadGrammar(new Recognition.Grammar(phrases) { Name = "wake" });
-        engine.LoadGrammar(new Recognition.DictationGrammar { Name = "other speech" }); // catch-all, never acted on
-        return engine;
-    }
-
-    internal static bool IsWake(Recognition.RecognitionResult? result) =>
-        result?.Grammar?.Name == "wake" && result.Confidence >= WakeConfidence;
 
     private async Task OnWakeAsync()
     {
         if (_listening || _thinking || _api is null) return;
-        _wakeEngine?.RecognizeAsyncCancel();
+        if (_voiceInput is not null) _voiceInput.Paused = true;
         CheckedLine.Text = "Yes, sir?";
         await PlayAndWaitAsync(await AckClipAsync());
         _askedByWake = true;
         await ToggleListeningAsync(); // SendChatAsync takes the flag when a question was heard
         _askedByWake = false;
+    }
+
+    /// <summary>Records the question on the shared mic and has the server transcribe it. Null when nothing usable was said.</summary>
+    private async Task<string?> ListenAndTranscribeAsync(CancellationToken ct)
+    {
+        if (_api is null) throw new InvalidOperationException("Not signed in.");
+        var wav = await Voice().RecordQuestionAsync(ct);
+        if (wav is null) return null;
+        CheckedLine.Text = "Thinking...";
+        var text = await _api.TranscribeAsync(wav, ct);
+        return text.Length > 0 ? text : null;
     }
 
     private UIElement WakeButton() =>
@@ -124,9 +118,11 @@ public partial class MainWindow
             _wakeEnabled = !_wakeEnabled;
             try { Directory.CreateDirectory(NexusDataDir); File.WriteAllText(WakeSettingPath, _wakeEnabled ? "on" : "off"); } catch (IOException) { }
             ReconcileWake();
-            CheckedLine.Text = _wakeEnabled
-                ? "Say \"Jarvis\" or \"Hey Jarvis\" to ask. The mic stays on this PC."
-                : "Wake word off. Use the mic button or Ctrl+Shift+Space.";
+            CheckedLine.Text = !_wakeEnabled
+                ? "Wake word off. Use the mic button or Ctrl+Shift+Space."
+                : _voiceInput?.WakeAvailable == false
+                    ? "The wake-word model isn't installed. Run apps/windows-tray/scripts/install-jarvis-voice.ps1."
+                    : "Say \"Jarvis\" or \"Hey Jarvis\" to ask. Listening for the wake word happens on this PC.";
             RenderView();
         });
 

@@ -252,6 +252,26 @@ public sealed class NexusApiClient : IDisposable
         return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", body, authorized: true, timeout.Token);
     }
 
+    /// <summary>The spoken question (16 kHz WAV) as text, transcribed by the server (ElevenLabs Scribe).</summary>
+    public async Task<string> TranscribeAsync(byte[] wav, CancellationToken ct = default)
+    {
+        if (_accessToken is null) await RefreshAsync(ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            using var content = new ByteArrayContent(wav);
+            content.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/voice/transcribe") { Content = content };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            using var response = await _http.SendAsync(request, timeout.Token);
+            if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) { await RefreshAsync(ct); continue; }
+            if (!response.IsSuccessStatusCode) throw new NexusApiException((int)response.StatusCode, "TRANSCRIBE_FAILED", "Jarvis couldn't make out the question.");
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.TryGetProperty("text", out var t) ? (t.GetString() ?? "").Trim() : "";
+        }
+    }
+
     /// <summary>Jarvis' ElevenLabs voice as MP3, rendered by the server so the voice key never reaches this PC.</summary>
     public async Task<byte[]> SpeakAsync(string text, CancellationToken ct = default)
     {
