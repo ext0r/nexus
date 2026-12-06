@@ -30,19 +30,48 @@ public sealed class VoiceInput : IDisposable
 
     public VoiceInput(WakeWordDetector? detector) => _detector = detector;
 
+    /// <summary>What the voice pipeline did, for diagnosing "Jarvis didn't hear me": %LOCALAPPDATA%/Nexus/voice.log.</summary>
+    public static readonly string LogPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "voice.log");
+
+    internal static void Log(string line)
+    {
+        try
+        {
+            var info = new FileInfo(LogPath);
+            if (info.Exists && info.Length > 512_000) File.Delete(LogPath); // keep it small
+            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {line}{Environment.NewLine}");
+        }
+        catch (IOException) { }
+    }
+
     public void Start()
     {
         if (_mic is not null) return;
-        _mic = new WaveIn { WaveFormat = new WaveFormat(Rate, 16, 1), BufferMilliseconds = 80, NumberOfBuffers = 4 };
-        _mic.DataAvailable += OnAudio;
-        _mic.StartRecording();
+        var mic = new WaveIn { WaveFormat = new WaveFormat(Rate, 16, 1), BufferMilliseconds = 80, NumberOfBuffers = 4 };
+        mic.DataAvailable += OnAudio;
+        mic.RecordingStopped += (_, e) =>
+        {
+            // the recording thread ended on its own (device unplugged, driver error): reopen on the next check
+            if (!ReferenceEquals(_mic, mic)) return;
+            Log("mic stopped" + (e.Exception is null ? "" : ": " + e.Exception.Message));
+            _mic = null;
+            mic.Dispose();
+            QuestionRecorder? recorder;
+            lock (_gate) recorder = _recorder;
+            recorder?.Finish(cancelled: true);
+        };
+        _mic = mic;
+        mic.StartRecording();
+        Log("mic open, wake word " + (_detector is null ? "not installed" : "listening"));
     }
 
     public void Stop()
     {
-        _mic?.StopRecording();
-        _mic?.Dispose();
+        var mic = _mic;
         _mic = null;
+        mic?.StopRecording();
+        mic?.Dispose();
     }
 
     /// <summary>Records one spoken question from the shared stream. Null when nobody spoke.</summary>
@@ -51,7 +80,12 @@ public sealed class VoiceInput : IDisposable
         Start();
         var recorder = new QuestionRecorder();
         lock (_gate) _recorder = recorder;
+        Log("recording the question");
         ct.Register(() => recorder.Finish(cancelled: true));
+        // wall-clock limit too: if the mic delivers nothing, the recorder still ends
+        var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        limit.Token.Register(() => recorder.Finish(cancelled: true));
+        _ = recorder.Done.ContinueWith(t => { limit.Dispose(); Log(t.Result is null ? "question: nothing heard" : $"question: {t.Result.Length / 32000.0:F1} s recorded"); }, TaskScheduler.Default);
         return recorder.Done.ContinueWith(t =>
         {
             lock (_gate) if (ReferenceEquals(_recorder, recorder)) _recorder = null;
@@ -60,6 +94,13 @@ public sealed class VoiceInput : IDisposable
     }
 
     private void OnAudio(object? sender, WaveInEventArgs e)
+    {
+        // never let an exception reach NAudio: it would end the recording thread silently
+        try { HandleAudio(e); }
+        catch (Exception ex) { Log("audio handler error: " + ex.GetType().Name + ": " + ex.Message); }
+    }
+
+    private void HandleAudio(WaveInEventArgs e)
     {
         var samples = new short[e.BytesRecorded / 2];
         Buffer.BlockCopy(e.Buffer, 0, samples, 0, samples.Length * 2);
@@ -77,8 +118,10 @@ public sealed class VoiceInput : IDisposable
             float score;
             try { score = _detector.Process(chunk); }
             catch (Exception ex) when (ex is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or ArgumentException) { continue; }
+            if (score >= 0.2f) Log($"wake score {score:F2}");
             if (score >= WakeThreshold && DateTime.UtcNow - _lastWake > WakeCooldown)
             {
+                Log("woke");
                 _lastWake = DateTime.UtcNow;
                 _pending.Clear();
                 _detector.Reset(); // the tail of "jarvis" must not fire twice

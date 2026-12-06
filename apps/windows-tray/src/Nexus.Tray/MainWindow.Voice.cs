@@ -68,6 +68,7 @@ public partial class MainWindow
                                    || (ex is TaskCanceledException && !_questionCts.IsCancellationRequested))
         {
             // server or mic path unavailable: Windows' own recognizer below
+            VoiceInput.Log("transcription path failed, using Windows dictation: " + ex.GetType().Name + ": " + ex.Message);
         }
         catch (OperationCanceledException) { transcribed = true; failed = true; CheckedLine.Text = ""; }
         if (!transcribed)
