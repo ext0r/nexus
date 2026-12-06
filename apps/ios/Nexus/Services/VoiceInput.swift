@@ -67,7 +67,7 @@ final class VoiceInput: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpe
         let wasListening = isListening
         isListening = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        if send, wasListening, !text.isEmpty { onFinish?(text) }
+        if send, wasListening, Self.isQuestion(text) { onFinish?(text) }
         onFinish = nil
     }
 
@@ -129,6 +129,13 @@ final class VoiceInput: NSObject, ObservableObject, AVAudioPlayerDelegate, AVSpe
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor in self.finishSpeaking() }
+    }
+
+    /// Background noise often comes back as a lone "uh" or "you": only real words count as a question.
+    nonisolated static func isQuestion(_ text: String) -> Bool {
+        let filler: Set<String> = ["uh", "um", "uhm", "hmm", "mm", "mhm", "ah", "oh", "eh", "huh", "you", "okay", "ok", "so", "the"]
+        return text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
+            .contains { !filler.contains(String($0)) }
     }
 
     /// Markdown and links are dropped so the voice reads words, not symbols.
