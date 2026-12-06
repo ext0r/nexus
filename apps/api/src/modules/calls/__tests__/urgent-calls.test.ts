@@ -58,6 +58,14 @@ describe("what counts as very urgent", () => {
     expect(script).toMatch(/^Good afternoon, sir\. 3 matters need your attention\. Desk lamp is out for delivery today\./);
     expect(script.endsWith("That is all for now.")).toBe(true);
   });
+
+  it("reports Infobip's refusal (for example no credit) instead of failing silently", async () => {
+    const { placeInfobipCall } = await import("../urgent-calls.js");
+    const config = loadConfig({ ...base, INFOBIP_API_KEY: "k", INFOBIP_BASE_URL: "https://abc.api.infobip.com", OWNER_PHONE_NUMBER: "+17873753621" });
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ messages: [{ messageId: "m", status: { groupName: "REJECTED", description: "Not enough credit" } }] }), { status: 200 })) as unknown as typeof fetch;
+    await expect(placeInfobipCall(config, "https://n3xusapp.dev/x", fetchImpl)).rejects.toThrow(/Not enough credit/);
+  });
 });
 
 function memoryStore(): CallStore & { data: Map<string, string> } {
@@ -88,22 +96,21 @@ describe("call windows", () => {
     expect(second[0]!.outcome).toBe("nothing");
   });
 
-  it("with Twilio set up, renders the Jarvis voice and asks Twilio to call the owner", async () => {
+  it("with Infobip set up, renders the Jarvis voice and asks Infobip to call the owner", async () => {
     const config = loadConfig({
       ...base,
       ELEVENLABS_API_KEY: "el",
       ELEVENLABS_VOICE_ID: "v1",
-      TWILIO_ACCOUNT_SID: "AC123",
-      TWILIO_AUTH_TOKEN: "tok",
-      TWILIO_FROM_NUMBER: "+15550001111",
-      OWNER_PHONE_NUMBER: "+15552223333"
+      INFOBIP_API_KEY: "ib-key",
+      INFOBIP_BASE_URL: "https://abc123.api.infobip.com",
+      OWNER_PHONE_NUMBER: "+17873753621"
     });
     const store = memoryStore();
     const calls: Array<{ url: string; body: string }> = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {
       calls.push({ url, body: String(init.body) });
       if (url.includes("elevenlabs")) return new Response(new Uint8Array([0x49, 0x44, 0x33]), { status: 200 });
-      return new Response(JSON.stringify({ sid: "CA1" }), { status: 201 });
+      return new Response(JSON.stringify({ messages: [{ messageId: "m1", status: { groupName: "PENDING" } }] }), { status: 200 });
     }) as unknown as typeof fetch;
 
     const out = await runUrgentCalls({
@@ -117,12 +124,11 @@ describe("call windows", () => {
     });
 
     expect(out[0]!.outcome).toBe("called");
-    const twilio = calls.find((c) => c.url.includes("api.twilio.com"))!;
-    expect(twilio.url).toContain("/Accounts/AC123/Calls.json");
-    const form = new URLSearchParams(twilio.body);
-    expect(form.get("To")).toBe("+15552223333");
-    expect(form.get("From")).toBe("+15550001111");
-    const token = /audio\/([0-9a-f]{48})/.exec(form.get("Twiml")!)![1]!;
+    const infobip = calls.find((c) => c.url.includes("infobip.com"))!;
+    expect(infobip.url).toBe("https://abc123.api.infobip.com/tts/3/advanced");
+    const sent = JSON.parse(infobip.body).messages[0];
+    expect(sent.destinations).toEqual([{ to: "17873753621" }]);
+    const token = /audio\/([0-9a-f]{48})$/.exec(sent.audioFileUrl)![1]!;
 
     // the audio link Twilio fetches serves that clip
     const app = Fastify();
@@ -132,5 +138,13 @@ describe("call windows", () => {
     expect(res.headers["content-type"]).toContain("audio/mpeg");
     expect((await app.inject({ method: "GET", url: `/api/v1/calls/audio/${"0".repeat(48)}` })).statusCode).toBe(404);
     await app.close();
+  });
+
+  it("reports Infobip's refusal (for example no credit) instead of failing silently", async () => {
+    const { placeInfobipCall } = await import("../urgent-calls.js");
+    const config = loadConfig({ ...base, INFOBIP_API_KEY: "k", INFOBIP_BASE_URL: "https://abc.api.infobip.com", OWNER_PHONE_NUMBER: "+17873753621" });
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ messages: [{ messageId: "m", status: { groupName: "REJECTED", description: "Not enough credit" } }] }), { status: 200 })) as unknown as typeof fetch;
+    await expect(placeInfobipCall(config, "https://n3xusapp.dev/x", fetchImpl)).rejects.toThrow(/Not enough credit/);
   });
 });

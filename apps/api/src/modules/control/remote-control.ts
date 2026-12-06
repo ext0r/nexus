@@ -1,6 +1,20 @@
 import { randomUUID } from "node:crypto";
 
-export type ControlKind = "screenshot" | "kill_app" | "shutdown" | "restart" | "sleep" | "lock" | "cancel_shutdown";
+export type ControlKind =
+  | "screenshot"
+  | "kill_app"
+  | "shutdown"
+  | "restart"
+  | "sleep"
+  | "lock"
+  | "cancel_shutdown"
+  | "open_app"
+  | "media"
+  | "open_url";
+
+/** Media keys the desktop app can press (they reach Spotify or whatever is playing). */
+export const MEDIA_ACTIONS = ["play_pause", "next", "previous", "volume_up", "volume_down", "mute"] as const;
+export const BROWSERS = ["default", "chrome", "brave", "edge", "firefox"] as const;
 export type ControlStatus = "awaiting_confirm" | "queued" | "sent" | "done" | "failed" | "cancelled" | "expired";
 
 /** Kinds that change or end something on the machine: they never run without the owner pressing Confirm. */
@@ -27,7 +41,7 @@ export interface ControlCommand {
   deviceId: string;
   deviceName: string;
   kind: ControlKind;
-  args: { screen?: number | "all"; name?: string };
+  args: { screen?: number | "all"; name?: string; action?: string; url?: string; browser?: string };
   summary: string;
   status: ControlStatus;
   createdAt: Date;
@@ -171,6 +185,12 @@ function describe(kind: ControlKind, args: ControlCommand["args"], device: Contr
       return `Lock ${on}`;
     case "cancel_shutdown":
       return `Cancel a pending shutdown or restart on ${on}`;
+    case "open_app":
+      return `Open ${args.name} on ${on}`;
+    case "media":
+      return `${(args.action ?? "").replace(/_/g, " ")} on ${on}`;
+    case "open_url":
+      return `Open ${args.url}${args.browser && args.browser !== "default" ? ` in ${args.browser}` : ""} on ${on}`;
   }
 }
 

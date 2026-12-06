@@ -76,28 +76,36 @@ export function callScript(items: UrgentItem[], now: Date, timeZone: string): st
 const E164 = /^\+[1-9]\d{6,14}$/;
 
 export function callingConfigured(config: AppConfig): boolean {
-  return (
-    config.TWILIO_ACCOUNT_SID.length > 0 &&
-    config.TWILIO_AUTH_TOKEN.length > 0 &&
-    E164.test(config.TWILIO_FROM_NUMBER) &&
-    E164.test(config.OWNER_PHONE_NUMBER)
-  );
+  return config.INFOBIP_API_KEY.length > 0 && /^https:\/\/[\w.-]+$/.test(config.INFOBIP_BASE_URL.replace(/\/+$/, "")) && E164.test(config.OWNER_PHONE_NUMBER);
 }
 
-export async function placeTwilioCall(config: AppConfig, audioUrl: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const twiml = `<Response><Pause length="1"/><Play>${audioUrl}</Play></Response>`;
-  const res = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(config.TWILIO_ACCOUNT_SID)}/Calls.json`, {
+/**
+ * Calls the owner through Infobip's voice messages and plays the Jarvis clip. The destination is always
+ * OWNER_PHONE_NUMBER: nothing in Nexus can make it call anyone else.
+ */
+export async function placeInfobipCall(config: AppConfig, audioUrl: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const message: Record<string, unknown> = {
+    destinations: [{ to: config.OWNER_PHONE_NUMBER.replace(/^\+/, "") }],
+    audioFileUrl: audioUrl,
+    language: "en"
+  };
+  if (config.INFOBIP_FROM) message.from = config.INFOBIP_FROM.replace(/^\+/, "");
+  const res = await fetchImpl(`${config.INFOBIP_BASE_URL.replace(/\/+$/, "")}/tts/3/advanced`, {
     method: "POST",
-    headers: {
-      Authorization: "Basic " + Buffer.from(`${config.TWILIO_ACCOUNT_SID}:${config.TWILIO_AUTH_TOKEN}`).toString("base64"),
-      "Content-Type": "application/x-www-form-urlencoded"
-    },
-    body: new URLSearchParams({ To: config.OWNER_PHONE_NUMBER, From: config.TWILIO_FROM_NUMBER, Twiml: twiml }),
+    headers: { Authorization: `App ${config.INFOBIP_API_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ messages: [message] }),
     signal: AbortSignal.timeout(20_000)
   });
-  const body = (await res.json().catch(() => ({}))) as { sid?: string; message?: string };
-  if (!res.ok || !body.sid) throw new Error(`Twilio refused the call (${res.status}): ${body.message ?? "no details"}`);
-  return body.sid;
+  const body = (await res.json().catch(() => ({}))) as {
+    messages?: Array<{ messageId?: string; status?: { groupName?: string; description?: string } }>;
+    requestError?: { serviceException?: { text?: string } };
+  };
+  const sent = body.messages?.[0];
+  if (!res.ok || !sent?.messageId || sent.status?.groupName === "REJECTED") {
+    const why = sent?.status?.description ?? body.requestError?.serviceException?.text ?? "no details";
+    throw new Error(`Infobip refused the call (${res.status}): ${why}`);
+  }
+  return sent.messageId;
 }
 
 export interface UrgentCallDeps {
@@ -145,7 +153,7 @@ export async function runUrgentCalls(deps: UrgentCallDeps): Promise<Array<{ user
     const token = randomBytes(24).toString("hex");
     await deps.store.set(CALL_AUDIO_PREFIX + token, audio.toString("base64"), "EX", AUDIO_TTL_SECONDS);
     const audioUrl = `${deps.config.API_PUBLIC_URL.replace(/\/+$/, "")}/api/v1/calls/audio/${token}`;
-    await placeTwilioCall(deps.config, audioUrl, deps.fetchImpl);
+    await placeInfobipCall(deps.config, audioUrl, deps.fetchImpl);
     results.push({ userId, outcome: "called", script });
   }
   return results;

@@ -58,7 +58,17 @@ export function registerControlRoutes(
     async (request) => {
       const body = request.body as { deviceId: string; name: string; screens: [] };
       const due = control.poll(request.auth!.userId, body);
-      return { commands: due.map((c) => ({ id: c.id, kind: c.kind, screen: c.args.screen ?? null, name: c.args.name ?? null })) };
+      return {
+        commands: due.map((c) => ({
+          id: c.id,
+          kind: c.kind,
+          screen: c.args.screen ?? null,
+          name: c.args.name ?? null,
+          action: c.args.action ?? null,
+          url: c.args.url ?? null,
+          browser: c.args.browser ?? null
+        }))
+      };
     }
   );
 

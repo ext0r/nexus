@@ -39,9 +39,9 @@ const EnvSchema = Type.Object({
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
   ELEVENLABS_MODEL: Type.String(),
-  TWILIO_ACCOUNT_SID: Type.String(),
-  TWILIO_AUTH_TOKEN: Type.String(),
-  TWILIO_FROM_NUMBER: Type.String(),
+  INFOBIP_API_KEY: Type.String(),
+  INFOBIP_BASE_URL: Type.String(),
+  INFOBIP_FROM: Type.String(),
   OWNER_PHONE_NUMBER: Type.String(),
   CALL_TIMES: Type.Array(Type.String()),
   CALL_TZ: Type.String(),
@@ -126,10 +126,10 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
     ELEVENLABS_MODEL: envSource.ELEVENLABS_MODEL ?? "eleven_turbo_v2_5",
     // Jarvis phones the owner only at these local times, and only about deliveries and urgent payments.
-    // Without the Twilio settings it runs in test mode: it sends the script as a notification instead.
-    TWILIO_ACCOUNT_SID: envSource.TWILIO_ACCOUNT_SID ?? "",
-    TWILIO_AUTH_TOKEN: envSource.TWILIO_AUTH_TOKEN ?? "",
-    TWILIO_FROM_NUMBER: envSource.TWILIO_FROM_NUMBER ?? "",
+    // Calls go through Infobip; without its settings it runs in test mode and sends the script as a notification.
+    INFOBIP_API_KEY: envSource.INFOBIP_API_KEY ?? "",
+    INFOBIP_BASE_URL: envSource.INFOBIP_BASE_URL ?? "",
+    INFOBIP_FROM: envSource.INFOBIP_FROM ?? "",
     OWNER_PHONE_NUMBER: envSource.OWNER_PHONE_NUMBER ?? "",
     CALL_TIMES: (envSource.CALL_TIMES ?? "12:30,17:00").split(",").map((t) => t.trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)),
     CALL_TZ: envSource.CALL_TZ ?? envSource.BRIEFING_TZ ?? "UTC",

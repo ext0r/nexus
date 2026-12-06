@@ -140,6 +140,53 @@ describe("PC control", () => {
     expect(control.confirm("intruder", out.pending[0]!.id)).toBeNull();
   });
 
+  it("opens apps, presses media keys and opens https links without Confirm", async () => {
+    const control = new RemoteControl();
+    control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
+    const seen: unknown[] = [];
+    const pc = setInterval(() => {
+      for (const c of control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens })) {
+        seen.push({ kind: c.kind, args: c.args });
+        control.complete("u1", c.id, "pc-0000001", true, "ok", null);
+      }
+    }, 20);
+    const script = scriptedModel([
+      call("open_app", { app: "Spotify" }),
+      call("media", { action: "next" }),
+      call("open_url", { url: "https://github.com/ext0r", browser: "brave" }),
+      say("Done, sir.")
+    ]);
+    const out = await new Assistant({ config, control, fetchImpl: script.fetchImpl })
+      .run("u1", [{ role: "user", content: "open spotify, skip the song, then my github in brave" }])
+      .finally(() => clearInterval(pc));
+
+    expect(out.pending).toEqual([]);
+    expect(seen).toEqual([
+      { kind: "open_app", args: { name: "Spotify" } },
+      { kind: "media", args: { action: "next" } },
+      { kind: "open_url", args: { url: "https://github.com/ext0r", browser: "brave" } }
+    ]);
+  });
+
+  it("refuses non-https links, unknown media keys and odd app names", async () => {
+    const control = new RemoteControl();
+    control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
+    const script = scriptedModel([
+      call("open_url", { url: "file:///C:/Windows/System32/cmd.exe" }),
+      call("media", { action: "format_disk" }),
+      call("open_app", { app: "cmd.exe /c del *" }),
+      say("I can't do those, sir.")
+    ]);
+    await new Assistant({ config, control, fetchImpl: script.fetchImpl }).run("u1", [{ role: "user", content: "try" }]);
+    const toolResults = script.sent.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+    expect(toolResults).toEqual([
+      expect.stringContaining("Only https"),
+      expect.stringContaining("Unknown media action"),
+      expect.stringContaining("Start menu")
+    ]);
+    expect(control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens })).toEqual([]);
+  });
+
   it("asks which screen when there are two, then returns the screenshot", async () => {
     const control = new RemoteControl();
     control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });

@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { CALL_AUDIO_PREFIX, type CallStore } from "./urgent-calls.js";
 
 /**
- * The audio Twilio plays during Jarvis' call. No login (Twilio fetches it), so each clip sits behind a
+ * The audio Infobip plays during Jarvis' call. No login (Infobip fetches it), so each clip sits behind a
  * random 48-hex-character token and expires an hour after the call is placed.
  */
 export function registerCallRoutes(app: FastifyInstance, deps: { store: Pick<CallStore, "get"> }): void {
