@@ -39,6 +39,7 @@ const EnvSchema = Type.Object({
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
   ELEVENLABS_MODEL: Type.String(),
+  ELEVENLABS_STT_MODEL: Type.String(),
   INFOBIP_API_KEY: Type.String(),
   INFOBIP_BASE_URL: Type.String(),
   INFOBIP_SMS_FROM: Type.String(),
@@ -125,6 +126,7 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
     ELEVENLABS_MODEL: envSource.ELEVENLABS_MODEL ?? "eleven_turbo_v2_5",
+    ELEVENLABS_STT_MODEL: envSource.ELEVENLABS_STT_MODEL ?? "scribe_v2",
     // Jarvis messages the owner only at these local times, and only about deliveries and urgent payments.
     // Urgent alerts always go out as push notifications; with these Infobip settings they are also texted.
     INFOBIP_API_KEY: envSource.INFOBIP_API_KEY ?? "",

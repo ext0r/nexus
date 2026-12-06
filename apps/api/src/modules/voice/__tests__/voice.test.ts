@@ -64,3 +64,22 @@ describe("Jarvis voice (ElevenLabs)", () => {
     await expect(synthesizeJarvis(config, "hi", fetchImpl)).rejects.toThrow(/quota/);
   });
 });
+
+describe("question transcription (ElevenLabs Scribe)", () => {
+  it("sends the audio and model, with no forced language, and returns the text", async () => {
+    const { transcribeQuestion } = await import("../routes.js");
+    const config = loadConfig({ ...base, ELEVENLABS_API_KEY: "el" });
+    let form: FormData | undefined;
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      form = init.body as FormData;
+      return new Response(JSON.stringify({ text: " Where are my packages? " }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const text = await transcribeQuestion(config, Buffer.from("RIFF0000WAVE"), "audio/wav", fetchImpl);
+
+    expect(text).toBe("Where are my packages?");
+    expect(form!.get("model_id")).toBe("scribe_v2");
+    expect(form!.has("language_code")).toBe(false);
+    expect((form!.get("file") as File).name).toBe("question.wav");
+  });
+});

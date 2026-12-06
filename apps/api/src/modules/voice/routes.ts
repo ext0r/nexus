@@ -6,6 +6,8 @@ import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 
 /** ElevenLabs bills per character: one spoken answer is capped, and clients trim long text before sending. */
+// 30 s of 16 kHz mono 16-bit WAV is ~960 KB; anything longer is not a spoken question
+export const MAX_QUESTION_AUDIO_BYTES = 1_100_000;
 export const MAX_SPOKEN_CHARS = 700;
 
 const SpeakBodySchema = Type.Object({
@@ -33,6 +35,27 @@ export async function synthesizeJarvis(
   return Buffer.from(await res.arrayBuffer());
 }
 
+/** Turns a recorded question into text (ElevenLabs Scribe). No language is forced, so it detects it. */
+export async function transcribeQuestion(
+  config: AppConfig,
+  audio: Buffer,
+  contentType: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string> {
+  const form = new FormData();
+  form.append("model_id", config.ELEVENLABS_STT_MODEL);
+  form.append("file", new Blob([new Uint8Array(audio)], { type: contentType }), contentType.includes("wav") ? "question.wav" : "question.mp3");
+  const res = await fetchImpl("https://api.elevenlabs.io/v1/speech-to-text", {
+    method: "POST",
+    headers: { "xi-api-key": config.ELEVENLABS_API_KEY },
+    body: form,
+    signal: AbortSignal.timeout(45_000)
+  });
+  const body = (await res.json().catch(() => ({}))) as { text?: string };
+  if (!res.ok) throw new Error(`ElevenLabs speech-to-text answered ${res.status}.`);
+  return (body.text ?? "").trim();
+}
+
 /**
  * Jarvis' voice for the desktop and iOS apps. The API key stays on the server; only the answer
  * text goes to ElevenLabs. Microphone audio never reaches the server.
@@ -42,6 +65,32 @@ export function registerVoiceRoutes(
   deps: { config: AppConfig; authRepo: AuthRepository; fetchImpl?: typeof fetch }
 ): void {
   const requireClient = requireScopes(deps.config, deps.authRepo, ["client:full"]);
+
+  // the recorded question arrives as raw audio, not JSON
+  app.addContentTypeParser(["audio/wav", "audio/mpeg"], { parseAs: "buffer", bodyLimit: MAX_QUESTION_AUDIO_BYTES }, (_req, body, done) =>
+    done(null, body)
+  );
+
+  // Only called after the owner woke Jarvis or pressed the mic: the question audio goes to ElevenLabs, nothing else does.
+  app.post(
+    "/api/v1/voice/transcribe",
+    { preHandler: requireClient, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request): Promise<{ text: string }> => {
+      if (!deps.config.ELEVENLABS_API_KEY) {
+        throw new AppHttpError(503, "VOICE_NOT_CONFIGURED", "Speech-to-text needs ELEVENLABS_API_KEY in the server .env.");
+      }
+      const type = String(request.headers["content-type"] ?? "").split(";")[0]!.trim();
+      if (!Buffer.isBuffer(request.body) || !["audio/wav", "audio/mpeg"].includes(type)) {
+        throw new AppHttpError(415, "AUDIO_EXPECTED", "Send the question as audio/wav or audio/mpeg.");
+      }
+      try {
+        return { text: await transcribeQuestion(deps.config, request.body, type, deps.fetchImpl) };
+      } catch (err) {
+        request.log.warn({ err }, "transcription failed");
+        throw new AppHttpError(502, "VOICE_UPSTREAM", err instanceof Error ? err.message : "Speech-to-text did not answer.");
+      }
+    }
+  );
 
   app.post(
     "/api/v1/voice/speak",
