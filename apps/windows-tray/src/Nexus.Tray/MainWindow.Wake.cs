@@ -31,6 +31,8 @@ public partial class MainWindow
     private bool _askedByWake;
     private bool _speaking;
     private DispatcherTimer? _wakeTimer;
+    private DateTime? _pausedSince;
+    private DateTime _lastMicError = DateTime.MinValue;
     private static Task<bool>? _jarvisVoiceCheck;
 
     // ---------- wake word ----------
@@ -107,15 +109,34 @@ public partial class MainWindow
         {
             var voice = Voice();
             if (!voice.WakeAvailable) return;
-            voice.Paused = _listening || _thinking || _speaking;
+            var paused = _listening || _thinking || _speaking;
+            if (paused != voice.Paused)
+                VoiceInput.Log(paused ? $"wake paused (listening={_listening}, thinking={_thinking}, speaking={_speaking})" : "wake resumed");
+            voice.Paused = paused;
+            if (!paused) _pausedSince = null;
+            else if ((_pausedSince ??= DateTime.UtcNow) < DateTime.UtcNow.AddSeconds(-20))
+            {
+                VoiceInput.Log($"still paused (listening={_listening}, thinking={_thinking}, speaking={_speaking}, player={_voicePlayer is not null})");
+                _pausedSince = DateTime.UtcNow;
+            }
+            // a mic that stopped delivering audio without saying so: reopen it
+            if (voice.Running && DateTime.UtcNow - voice.LastAudioUtc > TimeSpan.FromSeconds(5))
+            {
+                VoiceInput.Log("no audio for 5 s, reopening the mic");
+                voice.Stop();
+            }
             voice.Start();
         }
         catch (Exception ex) when (ex is NAudio.MmException or InvalidOperationException)
         {
-            // no microphone: give up quietly until the next sign-in
-            _wakeEnabled = false;
-            StopWakeWord();
-            CheckedLine.Text = "The \"Jarvis\" wake word can't use the microphone: " + ex.Message;
+            // no microphone right now (unplugged, headset switching): the next tick tries again, logged once a minute
+            if (DateTime.UtcNow - _lastMicError > TimeSpan.FromMinutes(1))
+            {
+                _lastMicError = DateTime.UtcNow;
+                VoiceInput.Log("mic error, retrying: " + ex.GetType().Name + ": " + ex.Message);
+                CheckedLine.Text = "The \"Jarvis\" wake word can't use the microphone right now: " + ex.Message;
+            }
+            _voiceInput?.Stop();
         }
     }
 
@@ -124,17 +145,21 @@ public partial class MainWindow
         if (_listening || _thinking || _api is null) return;
         if (_voiceInput is not null) _voiceInput.Paused = true;
         CheckedLine.Text = "Yes, sir?";
-        await PlayAndWaitAsync(await AckClipAsync());
-        _askedByWake = true;
-        await ToggleListeningAsync(); // SendChatAsync takes the flag when a question was heard
-        _askedByWake = false;
+        try
+        {
+            await PlayAndWaitAsync(await AckClipAsync());
+            _askedByWake = true;
+            await ToggleListeningAsync(); // SendChatAsync takes the flag when a question was heard
+        }
+        catch (Exception ex) { VoiceInput.Log("wake flow error: " + ex); }
+        finally { _askedByWake = false; }
     }
 
     /// <summary>Records the question on the shared mic and has the server transcribe it. Null when nothing usable was said.</summary>
-    private async Task<string?> ListenAndTranscribeAsync(CancellationToken ct)
+    private async Task<string?> ListenAndTranscribeAsync(CancellationToken ct, int noSpeechSeconds = 6)
     {
         if (_api is null) throw new InvalidOperationException("Not signed in.");
-        var wav = await Voice().RecordQuestionAsync(ct);
+        var wav = await Voice().RecordQuestionAsync(ct, noSpeechSeconds);
         if (wav is null) return null;
         CheckedLine.Text = "Thinking...";
         var text = await _api.TranscribeAsync(wav, ct);
@@ -266,20 +291,62 @@ public partial class MainWindow
         StopSpeaking();
         _speaking = true;
         var player = new Windows.Media.Playback.MediaPlayer { Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(wavPath)) };
-        void Finish()
+        var started = DateTime.UtcNow;
+        var wasPlaying = false;
+        var watchdog = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        void Finish(string why)
         {
             Dispatcher.BeginInvoke(() =>
             {
+                if (done.Task.IsCompleted) return;
+                watchdog.Stop();
+                VoiceInput.Log("speaking ended: " + why);
                 if (ReferenceEquals(_voicePlayer, player)) { _voicePlayer = null; _speaking = false; }
                 player.Dispose();
                 if (wavPath.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)) try { File.Delete(wavPath); } catch (IOException) { }
                 done.TrySetResult();
             });
         }
-        player.MediaEnded += (_, _) => Finish();
-        player.MediaFailed += (_, _) => Finish();
+        player.MediaEnded += (_, _) => Finish("finished");
+        player.MediaFailed += (_, e) => Finish("failed: " + e.ErrorMessage);
+        // don't rely on MediaEnded alone: if playback stops without it, the wake word would stay paused forever
+        watchdog.Tick += (_, _) =>
+        {
+            if (DateTime.UtcNow - started > TimeSpan.FromSeconds(90)) { Finish("timed out"); return; }
+            if (!ReferenceEquals(_voicePlayer, player)) { Finish("replaced"); return; }
+            try
+            {
+                var session = player.PlaybackSession;
+                if (session.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing) wasPlaying = true;
+                else if (wasPlaying && session.PlaybackState is Windows.Media.Playback.MediaPlaybackState.Paused or Windows.Media.Playback.MediaPlaybackState.None)
+                    Finish("stopped without an end event");
+                else if (session.NaturalDuration > TimeSpan.Zero && session.Position >= session.NaturalDuration)
+                    Finish("reached the end");
+            }
+            catch (Exception ex) { Finish("player error: " + ex.Message); }
+        };
         _voicePlayer = player;
+        VoiceInput.Log("speaking started");
         player.Play();
+        watchdog.Start();
         return done.Task;
+    }
+
+    /// <summary>
+    /// After Jarvis answers out loud, he keeps listening for a few seconds so the owner can reply or ask
+    /// a follow-up without saying "Jarvis" again. Silence ends the conversation; the wake word takes over.
+    /// </summary>
+    private async Task SpeakThenListenAsync(string reply)
+    {
+        try
+        {
+            var played = await SpeakAsync(reply);
+            VoiceInput.Log($"answer spoken={played}, listening={_listening}, thinking={_thinking}");
+            if (!played || _listening || _thinking || _api is null) return;
+            _askedByWake = true;
+            await ToggleListeningAsync(followUp: true);
+        }
+        catch (Exception ex) { VoiceInput.Log("follow-up error: " + ex); }
+        finally { _askedByWake = false; }
     }
 }

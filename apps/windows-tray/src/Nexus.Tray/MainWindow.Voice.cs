@@ -46,13 +46,14 @@ public partial class MainWindow
     private bool _offlineHintShown;
     private CancellationTokenSource? _questionCts;
 
-    private async Task ToggleListeningAsync()
+    private async Task ToggleListeningAsync(bool followUp = false)
     {
         if (_listening) { _questionCts?.Cancel(); _listen?.Cancel(); _offlineEngine?.RecognizeAsyncCancel(); return; }
         if (_thinking) { CheckedLine.Text = "Nexus is still answering; ask again in a moment."; return; }
         StopSpeaking();
         _listening = true;
-        CheckedLine.Text = "Listening... ask your question.";
+        VoiceInput.Log(followUp ? "listening for a follow-up" : "listening");
+        CheckedLine.Text = followUp ? "Listening for your reply..." : "Listening... ask your question.";
         if (NavAsk.IsChecked == true) RenderView();
         string? heard = null;
         var failed = false;
@@ -60,8 +61,10 @@ public partial class MainWindow
         var transcribed = false;
         try
         {
+        try
+        {
             // first choice: record on the shared mic and let the server transcribe (handles accents and Spanish)
-            heard = await ListenAndTranscribeAsync(_questionCts.Token);
+            heard = await ListenAndTranscribeAsync(_questionCts.Token, followUp ? 8 : 6);
             transcribed = true;
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or NAudio.MmException or InvalidOperationException
@@ -71,6 +74,7 @@ public partial class MainWindow
             VoiceInput.Log("transcription path failed, using Windows dictation: " + ex.GetType().Name + ": " + ex.Message);
         }
         catch (OperationCanceledException) { transcribed = true; failed = true; CheckedLine.Text = ""; }
+        if (!transcribed && followUp) { transcribed = true; failed = true; } // a follow-up never falls back to Windows dictation
         if (!transcribed)
         try
         {
@@ -102,16 +106,20 @@ public partial class MainWindow
                 ? "Nexus can't use the microphone. Allow desktop apps to use it in Windows Settings > Privacy & security > Microphone."
                 : "Voice input isn't available here: " + ex.Message;
         }
+        }
         finally
         {
+            // must run on every path: a skipped reset left the app "listening" forever after a transcribed question
             _listen = null;
             _listening = false;
             _questionCts?.Dispose();
             _questionCts = null;
         }
+        VoiceInput.Log(heard is null ? "heard nothing" : "heard: " + heard);
         if (heard is null)
         {
-            if (!failed) CheckedLine.Text = "Didn't catch that. Press the mic and try again.";
+            if (followUp) CheckedLine.Text = "Say \"Jarvis\" when you need me.";
+            else if (!failed) CheckedLine.Text = "Didn't catch that. Press the mic and try again.";
             if (NavAsk.IsChecked == true) RenderView();
             return;
         }
@@ -173,14 +181,27 @@ public partial class MainWindow
         return t.Length > 1200 ? t[..1200] + "... the rest is on screen." : t;
     }
 
-    /// <summary>Reads text in the Jarvis voice; falls back to the Windows voice when Jarvis isn't installed.</summary>
-    private async Task SpeakAsync(string text)
+    /// <summary>
+    /// Reads text in the Jarvis voice; falls back to the Windows voice when Jarvis isn't installed.
+    /// True when the whole answer was played and waited for (so a follow-up can listen safely afterwards).
+    /// </summary>
+    private async Task<bool> SpeakAsync(string text)
     {
         StopSpeaking();
         var line = SpeakableText(text);
         _speaking = true; // keeps the wake word paused while the clip renders
-        var clip = await ElevenLabsClipAsync(line) ?? await JarvisClipAsync(line);
-        if (clip is not null) { await PlayAndWaitAsync(clip); return; }
+        string? clip;
+        try { clip = await ElevenLabsClipAsync(line) ?? await JarvisClipAsync(line); }
+        catch (Exception ex)
+        {
+            VoiceInput.Log("voice clip error: " + ex);
+            clip = null;
+        }
+        if (clip is not null)
+        {
+            try { await PlayAndWaitAsync(clip); return true; }
+            catch (Exception ex) { VoiceInput.Log("playback error: " + ex); _speaking = false; return false; }
+        }
         try
         {
             using var synth = new WinTts.SpeechSynthesizer();
@@ -192,11 +213,16 @@ public partial class MainWindow
             player.MediaEnded += (_, _) => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_voicePlayer, player)) _speaking = false; });
             _voicePlayer = player;
             player.Play();
+            // fallback voice: don't follow up, and don't let a missing end event pause the wake word for long
+            _ = Task.Delay(TimeSpan.FromSeconds(Math.Clamp(line.Length / 12, 3, 60))).ContinueWith(_ =>
+                Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_voicePlayer, player)) _speaking = false; }));
+            return false;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
         {
             _speaking = false;
             CheckedLine.Text = "Couldn't read the answer aloud: " + ex.Message;
+            return false;
         }
     }
 

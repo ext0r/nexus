@@ -700,7 +700,7 @@ public partial class MainWindow : Window
             var reply = await _api.ChatAsync(_chat.TakeLast(20).ToList(), byVoice: spoken);
             _chat.Add(new ChatTurn("assistant", reply.Reply));
             _bubbles.Add((false, reply.Reply, reply.Actions, false, reply.Pending ?? [], reply.Screenshots ?? []));
-            if (spoken && (_speakReplies || woke)) _ = SpeakAsync(reply.Reply);
+            if (spoken && (_speakReplies || woke)) _ = SpeakThenListenAsync(reply.Reply); // spoken answer, then listen for a reply
             if (reply.Actions.Count > 0) _ = RefreshNowAsync();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)

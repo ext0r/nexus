@@ -22,6 +22,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
+            Services.VoiceInput.Log("UI error: " + args.Exception);
             _window?.ShowError("Something went wrong on this screen: " + args.Exception.Message);
         };
 

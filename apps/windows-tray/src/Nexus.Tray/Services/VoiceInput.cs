@@ -21,6 +21,11 @@ public sealed class VoiceInput : IDisposable
     private WaveIn? _mic;
     private QuestionRecorder? _recorder;
     private DateTime _lastWake = DateTime.MinValue;
+    private long _lastAudioTicks;
+
+    /// <summary>When the mic last delivered audio; a stream that goes quiet is reopened by the owner.</summary>
+    public DateTime LastAudioUtc => new(Interlocked.Read(ref _lastAudioTicks), DateTimeKind.Utc);
+    public bool Running => _mic is not null;
 
     /// <summary>Raised on a background thread when "hey jarvis" / "jarvis" is heard.</summary>
     public event Action? Woke;
@@ -34,8 +39,11 @@ public sealed class VoiceInput : IDisposable
     public static readonly string LogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "voice.log");
 
+    private static readonly object LogGate = new();
+
     internal static void Log(string line)
     {
+        lock (LogGate)
         try
         {
             var info = new FileInfo(LogPath);
@@ -62,6 +70,7 @@ public sealed class VoiceInput : IDisposable
             recorder?.Finish(cancelled: true);
         };
         _mic = mic;
+        Interlocked.Exchange(ref _lastAudioTicks, DateTime.UtcNow.Ticks);
         mic.StartRecording();
         Log("mic open, wake word " + (_detector is null ? "not installed" : "listening"));
     }
@@ -75,10 +84,10 @@ public sealed class VoiceInput : IDisposable
     }
 
     /// <summary>Records one spoken question from the shared stream. Null when nobody spoke.</summary>
-    public Task<byte[]?> RecordQuestionAsync(CancellationToken ct)
+    public Task<byte[]?> RecordQuestionAsync(CancellationToken ct, int noSpeechSeconds = 6)
     {
         Start();
-        var recorder = new QuestionRecorder();
+        var recorder = new QuestionRecorder(noSpeechSeconds);
         lock (_gate) _recorder = recorder;
         Log("recording the question");
         ct.Register(() => recorder.Finish(cancelled: true));
@@ -102,6 +111,7 @@ public sealed class VoiceInput : IDisposable
 
     private void HandleAudio(WaveInEventArgs e)
     {
+        Interlocked.Exchange(ref _lastAudioTicks, DateTime.UtcNow.Ticks);
         var samples = new short[e.BytesRecorded / 2];
         Buffer.BlockCopy(e.Buffer, 0, samples, 0, samples.Length * 2);
 
@@ -138,9 +148,9 @@ public sealed class VoiceInput : IDisposable
     }
 
     /// <summary>Keeps audio until the speaker has been quiet for ~1 s after speaking.</summary>
-    internal sealed class QuestionRecorder
+    internal sealed class QuestionRecorder(int noSpeechSeconds = 6)
     {
-        private const int MaxSeconds = 10, NoSpeechSeconds = 6;
+        private const int MaxSeconds = 10;
         private const double SilenceSeconds = 1.0;
         private readonly List<short> _audio = [];
         private readonly TaskCompletionSource<byte[]?> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -165,7 +175,7 @@ public sealed class VoiceInput : IDisposable
             else if (_heardSpeech) _quietFor += seconds;
 
             if (_heardSpeech && _quietFor >= SilenceSeconds) Finish(cancelled: false);
-            else if (!_heardSpeech && _elapsed >= NoSpeechSeconds) Finish(cancelled: true);
+            else if (!_heardSpeech && _elapsed >= noSpeechSeconds) Finish(cancelled: true);
             else if (_elapsed >= MaxSeconds) Finish(cancelled: !_heardSpeech);
         }
 
