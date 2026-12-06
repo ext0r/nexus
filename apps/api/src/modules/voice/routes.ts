@@ -44,6 +44,7 @@ export async function transcribeQuestion(
 ): Promise<string> {
   const form = new FormData();
   form.append("model_id", config.ELEVENLABS_STT_MODEL);
+  form.append("tag_audio_events", "false"); // no "(laughs)" / "[background noise]" in the text
   form.append("file", new Blob([new Uint8Array(audio)], { type: contentType }), contentType.includes("wav") ? "question.wav" : "question.mp3");
   const res = await fetchImpl("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
@@ -53,7 +54,15 @@ export async function transcribeQuestion(
   });
   const body = (await res.json().catch(() => ({}))) as { text?: string };
   if (!res.ok) throw new Error(`ElevenLabs speech-to-text answered ${res.status}.`);
-  return (body.text ?? "").trim();
+  return questionText(body.text ?? "");
+}
+
+/** What was actually said: sound tags removed; empty when only noise or filler ("uh", "hmm") was heard. */
+export function questionText(raw: string): string {
+  const text = raw.replace(/[([][^)\]]*[)\]]/g, " ").replace(/\s+/g, " ").trim();
+  const words = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  const filler = new Set(["uh", "um", "uhm", "hmm", "mm", "mhm", "ah", "oh", "eh", "huh", "you", "okay", "ok", "so", "the"]);
+  return words.some((w) => !filler.has(w)) ? text : "";
 }
 
 /**
