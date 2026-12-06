@@ -264,7 +264,7 @@ public class RemoteControlTests
     {
         var (ok, message) = RemoteControlAgent.CloseApp("no-such-app-" + Guid.NewGuid().ToString("N"));
         Assert.False(ok);
-        Assert.StartsWith("No running app", message);
+        Assert.StartsWith("No open app", message);
     }
 
     [Fact]

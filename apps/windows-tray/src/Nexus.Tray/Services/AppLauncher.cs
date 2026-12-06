@@ -79,6 +79,19 @@ internal static class AppLauncher
     /// <summary>Store apps (Spotify from the Microsoft Store, for example) have no .lnk: ask Windows' app list.</summary>
     private static (string Name, string AppId)? FindStoreApp(string name)
     {
+        var apps = StartApps();
+        var hit = apps.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (hit.Name is null) hit = apps.FirstOrDefault(a => a.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+        if (hit.Name is null) hit = apps.FirstOrDefault(a => a.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
+        return hit.Name is null ? null : hit;
+    }
+
+    /// <summary>Taskbar app IDs of every Start-menu app with this name (a web app's windows carry its ID).</summary>
+    public static IReadOnlyList<string> AppIds(string name) =>
+        StartApps().Where(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(a => a.AppId).ToList();
+
+    private static List<(string Name, string AppId)> StartApps()
+    {
         try
         {
             var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-StartApps | ForEach-Object { $_.Name + [char]9 + $_.AppID }\"")
@@ -90,13 +103,9 @@ internal static class AppLauncher
             using var ps = Process.Start(psi)!;
             var lines = ps.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             ps.WaitForExit(10_000);
-            var apps = lines.Select(l => l.Split('\t')).Where(p => p.Length == 2).Select(p => (Name: p[0], AppId: p[1])).ToList();
-            var hit = apps.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (hit.Name is null) hit = apps.FirstOrDefault(a => a.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase));
-            if (hit.Name is null) hit = apps.FirstOrDefault(a => a.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
-            return hit.Name is null ? null : hit;
+            return lines.Select(l => l.Split('\t')).Where(p => p.Length == 2).Select(p => (Name: p[0], AppId: p[1])).ToList();
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return []; }
     }
 
     // ---------- media keys ----------

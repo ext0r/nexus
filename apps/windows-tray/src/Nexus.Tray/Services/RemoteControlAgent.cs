@@ -18,7 +18,10 @@ public sealed class RemoteControlAgent : IDisposable
     private static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
     {
         "system", "idle", "csrss", "wininit", "winlogon", "lsass", "services", "smss", "svchost", "dwm",
-        "fontdrvhost", "registry", "memcompression", "Nexus.Tray", "Nexus.Agent"
+        "fontdrvhost", "registry", "memcompression", "Nexus.Tray", "Nexus.Agent",
+        // closing apps needs no Confirm, so the parts of Windows a user relies on are off limits too
+        "explorer", "sihost", "ctfmon", "conhost", "audiodg", "spoolsv", "taskhostw", "RuntimeBroker", "lsaiso",
+        "MsMpEng", "SecurityHealthService", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost", "WUDFHost"
     };
 
     private readonly NexusApiClient _api;
@@ -47,7 +50,7 @@ public sealed class RemoteControlAgent : IDisposable
             {
                 // offline or server restarting: try again on the next tick
             }
-            try { await Task.Delay(TimeSpan.FromSeconds(3), _stop.Token); } catch (TaskCanceledException) { return; }
+            try { await Task.Delay(TimeSpan.FromSeconds(1), _stop.Token); } catch (TaskCanceledException) { return; } // 1 s: commands feel instant
         }
     }
 
@@ -120,7 +123,8 @@ public sealed class RemoteControlAgent : IDisposable
         if (name.Length == 0) return (false, "No app name given.");
         if (Protected.Contains(name)) return (false, $"{name} is part of Windows or Nexus and stays running.");
         var procs = Process.GetProcessesByName(name);
-        if (procs.Length == 0) return (false, $"No running app called {name}.");
+        // no process by that name: a web app inside a browser (Brave "Spotify") or a differently named window
+        if (procs.Length == 0) return WindowCloser.Close(name, AppLauncher.AppIds(name));
         int closed = 0, denied = 0;
         foreach (var p in procs)
         {
