@@ -15,7 +15,9 @@ const ChatBodySchema = Type.Object({
     }),
     { minItems: 1, maxItems: 30 }
   ),
-  timeZone: Type.Optional(Type.String({ maxLength: 64 }))
+  timeZone: Type.Optional(Type.String({ maxLength: 64 })),
+  // "voice" = asked by speaking to Jarvis: answered by the Jarvis model (GPT), typed questions stay on Qwen
+  channel: Type.Optional(Type.Union([Type.Literal("voice"), Type.Literal("text")]))
 });
 
 export function registerAssistantRoutes(
@@ -36,12 +38,15 @@ export function registerAssistantRoutes(
       if (!deps.assistant.configured) {
         throw new AppHttpError(503, "AI_NOT_CONFIGURED", "The assistant needs OPENROUTER_API_KEY in the server .env.");
       }
-      const { messages, timeZone } = request.body as { messages: ChatTurn[]; timeZone?: string };
+      const { messages, timeZone, channel } = request.body as { messages: ChatTurn[]; timeZone?: string; channel?: "voice" | "text" };
       if (messages[messages.length - 1]?.role !== "user") {
         throw new AppHttpError(400, "AI_BAD_TURN", "The last message must be from you.");
       }
       try {
-        return await deps.assistant.run(request.auth!.userId, messages, timeZone ? { timeZone } : {});
+        return await deps.assistant.run(request.auth!.userId, messages, {
+          ...(timeZone ? { timeZone } : {}),
+          ...(channel ? { channel } : {})
+        });
       } catch (err) {
         request.log.warn({ err }, "assistant failed");
         throw new AppHttpError(502, "AI_UPSTREAM", err instanceof Error ? err.message : "The model did not answer.");

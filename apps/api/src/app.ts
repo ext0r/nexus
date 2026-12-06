@@ -31,6 +31,7 @@ import { registerStatusRoutes } from "./modules/status/routes.js";
 import type { StatusRepository } from "./modules/status/status.repository.js";
 import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
+import { registerVoiceRoutes } from "./modules/voice/routes.js";
 import { registerXccRoutes } from "./modules/xcc/routes.js";
 import type { XccRepository } from "./modules/xcc/xcc.repository.js";
 import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
@@ -234,6 +235,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   const control = deps.control ?? new RemoteControl();
   registerControlRoutes(app, { config, authRepo, control });
+
+  registerVoiceRoutes(app, { config, authRepo });
 
   registerAssistantRoutes(app, {
     config,

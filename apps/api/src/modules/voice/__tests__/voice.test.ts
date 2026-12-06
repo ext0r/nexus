@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../../../config/env.js";
+import { Assistant } from "../../assistant/assistant.js";
+import { synthesizeJarvis } from "../routes.js";
+
+const base = {
+  NODE_ENV: "test",
+  DATABASE_URL: "postgres://x",
+  REDIS_URL: "redis://x",
+  JWT_ACCESS_SECRET: "a".repeat(32),
+  JWT_REFRESH_SECRET: "b".repeat(32),
+  NEXUS_ENCRYPTION_KEY: "c".repeat(64),
+  OPENROUTER_API_KEY: "test-key",
+  OPENROUTER_MODELS: "qwen/test,free/fallback"
+};
+
+describe("Jarvis model routing", () => {
+  it("sends voice questions to the Jarvis model first, typed ones to Qwen", async () => {
+    const config = loadConfig({ ...base, JARVIS_MODELS: "openai/gpt-6.2-sol" });
+    const sent: Array<{ models: string[] }> = [];
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ model: "x", choices: [{ message: { content: "Done, sir." } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const assistant = new Assistant({ config, fetchImpl });
+
+    await assistant.run("u1", [{ role: "user", content: "hi" }], { channel: "voice" });
+    await assistant.run("u1", [{ role: "user", content: "hi" }]);
+
+    expect(sent[0]!.models).toEqual(["openai/gpt-6.2-sol", "qwen/test", "free/fallback"]);
+    expect(sent[1]!.models).toEqual(["qwen/test", "free/fallback"]);
+  });
+
+  it("keeps at most three models and no duplicates", () => {
+    const config = loadConfig({ ...base, JARVIS_MODELS: "a,qwen/test", OPENROUTER_MODELS: "qwen/test,b,c" });
+    expect(new Assistant({ config }).modelsFor("voice")).toEqual(["a", "qwen/test", "b"]);
+  });
+});
+
+describe("Jarvis voice (ElevenLabs)", () => {
+  it("asks ElevenLabs for the configured voice and returns the audio", async () => {
+    const config = loadConfig({ ...base, ELEVENLABS_API_KEY: "el-key", ELEVENLABS_VOICE_ID: "voice123" });
+    let url = "";
+    let headers: Record<string, string> = {};
+    let body: { text?: string; model_id?: string } = {};
+    const fetchImpl = (async (u: string, init: RequestInit) => {
+      url = u;
+      headers = init.headers as Record<string, string>;
+      body = JSON.parse(String(init.body));
+      return new Response(new Uint8Array([0x49, 0x44, 0x33, 1, 2]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const audio = await synthesizeJarvis(config, "Good evening, sir.", fetchImpl);
+
+    expect(url).toContain("/v1/text-to-speech/voice123");
+    expect(headers["xi-api-key"]).toBe("el-key");
+    expect(body).toEqual({ text: "Good evening, sir.", model_id: "eleven_turbo_v2_5" });
+    expect(audio.subarray(0, 3).toString("latin1")).toBe("ID3");
+  });
+
+  it("reports a used-up quota clearly", async () => {
+    const config = loadConfig({ ...base, ELEVENLABS_API_KEY: "k", ELEVENLABS_VOICE_ID: "v" });
+    const fetchImpl = (async () => new Response('{"detail":{"status":"quota_exceeded"}}', { status: 401 })) as unknown as typeof fetch;
+    await expect(synthesizeJarvis(config, "hi", fetchImpl)).rejects.toThrow(/quota/);
+  });
+});

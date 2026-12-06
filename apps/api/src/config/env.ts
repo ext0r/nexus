@@ -35,6 +35,10 @@ const EnvSchema = Type.Object({
   API_PUBLIC_URL: Type.String(),
   OPENROUTER_API_KEY: Type.String(),
   OPENROUTER_MODELS: Type.Array(Type.String()),
+  JARVIS_MODELS: Type.Array(Type.String()),
+  ELEVENLABS_API_KEY: Type.String(),
+  ELEVENLABS_VOICE_ID: Type.String(),
+  ELEVENLABS_MODEL: Type.String(),
   BRIEFING_HOUR: Type.Number({ minimum: -1, maximum: 23 }),
   BRIEFING_TZ: Type.String(),
   GMAIL_CLIENT_ID: Type.String(),
@@ -110,6 +114,11 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .split(",")
       .map((m) => m.trim())
       .filter(Boolean),
+    // questions asked by voice ("Jarvis"); OpenRouter falls back to OPENROUTER_MODELS after these
+    JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "openai/gpt-6.2-sol").split(",").map((m) => m.trim()).filter(Boolean),
+    ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
+    ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
+    ELEVENLABS_MODEL: envSource.ELEVENLABS_MODEL ?? "eleven_turbo_v2_5",
     // daily assistant summary pushed to the owner; -1 turns it off
     BRIEFING_HOUR: parseNumber(envSource.BRIEFING_HOUR, 8, "BRIEFING_HOUR"),
     BRIEFING_TZ: envSource.BRIEFING_TZ ?? "UTC",

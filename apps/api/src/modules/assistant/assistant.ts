@@ -167,7 +167,19 @@ export class Assistant {
   }
 
   /** readOnly hides the tools that change things (used for the unattended morning briefing). */
-  async run(userId: string, turns: ChatTurn[], opts: { readOnly?: boolean; timeZone?: string } = {}): Promise<AssistantReply> {
+  /** Model list for a channel: voice questions go to Jarvis' model first, then fall back to the usual ones. */
+  modelsFor(channel: "voice" | "text" = "text"): string[] {
+    const { JARVIS_MODELS, OPENROUTER_MODELS } = this.deps.config;
+    const list = channel === "voice" ? [...JARVIS_MODELS, ...OPENROUTER_MODELS] : OPENROUTER_MODELS;
+    return [...new Set(list)].slice(0, 3); // OpenRouter accepts at most three fallbacks
+  }
+
+  async run(
+    userId: string,
+    turns: ChatTurn[],
+    opts: { readOnly?: boolean; timeZone?: string; channel?: "voice" | "text" } = {}
+  ): Promise<AssistantReply> {
+    const models = this.modelsFor(opts.channel);
     const tools = opts.readOnly ? ASSISTANT_TOOLS.filter((t) => !WRITE_TOOLS.has(t.function.name)) : ASSISTANT_TOOLS;
     const now = this.deps.now?.() ?? new Date();
     const messages: WireMessage[] = [
@@ -178,11 +190,11 @@ export class Assistant {
     const pending: PendingControl[] = [];
     const screenshots: PendingControl[] = [];
     const out = { actions, pending, screenshots, timeZone: opts.timeZone };
-    let model = this.deps.config.OPENROUTER_MODELS[0] ?? "";
+    let model = models[0] ?? "";
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
       // last round: no tools, so the model has to answer with what it has
-      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null);
+      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null, models);
       model = res.model ?? model;
       const msg = res.message;
       const calls = msg.tool_calls ?? [];
@@ -216,7 +228,8 @@ export class Assistant {
 
   private async complete(
     messages: WireMessage[],
-    tools: typeof ASSISTANT_TOOLS | null
+    tools: typeof ASSISTANT_TOOLS | null,
+    models: string[]
   ): Promise<{ model?: string; message: { content?: string | null; tool_calls?: ToolCall[] } }> {
     const { config } = this.deps;
     const fetchImpl = this.deps.fetchImpl ?? fetch;
@@ -228,7 +241,7 @@ export class Assistant {
         "X-Title": "Nexus"
       },
       body: JSON.stringify({
-        models: config.OPENROUTER_MODELS,
+        models,
         messages,
         ...(tools ? { tools, tool_choice: "auto" } : {}),
         max_tokens: 1200,
