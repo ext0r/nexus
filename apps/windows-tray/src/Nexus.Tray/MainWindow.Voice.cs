@@ -159,7 +159,7 @@ public partial class MainWindow
         StopSpeaking();
         var line = SpeakableText(text);
         _speaking = true; // keeps the wake word paused while the clip renders
-        var clip = await JarvisClipAsync(line);
+        var clip = await ElevenLabsClipAsync(line) ?? await JarvisClipAsync(line);
         if (clip is not null) { await PlayAndWaitAsync(clip); return; }
         try
         {

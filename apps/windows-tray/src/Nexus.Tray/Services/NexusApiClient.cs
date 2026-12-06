@@ -243,11 +243,30 @@ public sealed class NexusApiClient : IDisposable
     public Task<JsonElement> RemoveAvatarAsync(CancellationToken ct = default) =>
         SendAsync<JsonElement>(HttpMethod.Delete, "api/v1/profile/avatar", null, authorized: true, ct);
 
-    public async Task<AssistantReply> ChatAsync(IReadOnlyList<ChatTurn> turns, CancellationToken ct = default)
+    /// <summary>byVoice: asked by speaking to Jarvis, so the server answers with the Jarvis model (GPT) instead of Qwen.</summary>
+    public async Task<AssistantReply> ChatAsync(IReadOnlyList<ChatTurn> turns, bool byVoice = false, CancellationToken ct = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", new { messages = turns, timeZone = IanaZone() }, authorized: true, timeout.Token);
+        var body = new { messages = turns, timeZone = IanaZone(), channel = byVoice ? "voice" : "text" };
+        return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", body, authorized: true, timeout.Token);
+    }
+
+    /// <summary>Jarvis' ElevenLabs voice as MP3, rendered by the server so the voice key never reaches this PC.</summary>
+    public async Task<byte[]> SpeakAsync(string text, CancellationToken ct = default)
+    {
+        if (_accessToken is null) await RefreshAsync(ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/voice/speak") { Content = JsonContent.Create(new { text }, options: Json) };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            using var response = await _http.SendAsync(request, timeout.Token);
+            if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) { await RefreshAsync(ct); continue; }
+            if (!response.IsSuccessStatusCode) throw new NexusApiException((int)response.StatusCode, "VOICE_FAILED", "The Jarvis voice is unavailable right now.");
+            return await response.Content.ReadAsByteArrayAsync(ct);
+        }
     }
 
     // ---------- remote control ----------

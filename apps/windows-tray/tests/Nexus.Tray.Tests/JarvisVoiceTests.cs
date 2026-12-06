@@ -32,3 +32,21 @@ public class JarvisVoiceTests
         Assert.Equal("Package UPS is out for delivery: a link", spoken);
     }
 }
+
+public class JarvisSpeechTrimTests
+{
+    [Fact]
+    public void Short_answers_are_spoken_whole()
+    {
+        Assert.Equal("All quiet, sir.", MainWindow.TrimForSpeech("All quiet, sir."));
+    }
+
+    [Fact]
+    public void Long_answers_stop_at_a_sentence_and_fit_the_server_cap()
+    {
+        var text = string.Concat(Enumerable.Repeat("Your package from Amazon is on its way and should arrive today. ", 20));
+        var spoken = MainWindow.TrimForSpeech(text);
+        Assert.True(spoken.Length <= 700);
+        Assert.EndsWith("today. The rest is on screen, sir.", spoken);
+    }
+}

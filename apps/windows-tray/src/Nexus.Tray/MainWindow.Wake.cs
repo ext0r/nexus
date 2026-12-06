@@ -3,6 +3,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Threading;
+using Nexus.Tray.Services;
 using Recognition = System.Speech.Recognition;
 
 namespace Nexus.Tray;
@@ -111,7 +112,7 @@ public partial class MainWindow
         if (_listening || _thinking || _api is null) return;
         _wakeEngine?.RecognizeAsyncCancel();
         CheckedLine.Text = "Yes, sir?";
-        await PlayAndWaitAsync(await JarvisClipAsync("Yes, sir?", "ack"));
+        await PlayAndWaitAsync(await AckClipAsync());
         _askedByWake = true;
         await ToggleListeningAsync(); // SendChatAsync takes the flag when a question was heard
         _askedByWake = false;
@@ -130,6 +131,54 @@ public partial class MainWindow
         });
 
     // ---------- the Jarvis voice ----------
+
+    private const int MaxSpokenChars = 700; // the server's cap: ElevenLabs bills per character
+
+    /// <summary>The ElevenLabs Jarvis voice through the Nexus server; null when it can't be reached (then Piper speaks).</summary>
+    private async Task<string?> ElevenLabsClipAsync(string text)
+    {
+        if (_api is null) return null;
+        try
+        {
+            var mp3 = await _api.SpeakAsync(TrimForSpeech(text));
+            var path = Path.Combine(Path.GetTempPath(), $"nexus-jarvis-{Guid.NewGuid():N}.mp3");
+            await File.WriteAllBytesAsync(path, mp3);
+            return path;
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Cuts long answers at a sentence end so the spoken part stays under the server's cap.</summary>
+    internal static string TrimForSpeech(string text)
+    {
+        if (text.Length <= MaxSpokenChars) return text;
+        const string tail = " The rest is on screen, sir.";
+        var cut = text[..(MaxSpokenChars - tail.Length)];
+        var end = cut.LastIndexOfAny(['.', '!', '?']);
+        return (end > 200 ? cut[..(end + 1)] : cut.TrimEnd() + "...") + tail;
+    }
+
+    /// <summary>"Yes, sir?" rendered once in the ElevenLabs voice and kept, so waking up has no delay; Piper if offline.</summary>
+    private async Task<string?> AckClipAsync()
+    {
+        var cached = Path.Combine(VoiceDir, "cache", "ack-elevenlabs.mp3");
+        if (File.Exists(cached)) return cached;
+        var fresh = await ElevenLabsClipAsync("Yes, sir?");
+        if (fresh is not null)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(cached)!);
+                File.Move(fresh, cached, overwrite: true);
+                return cached;
+            }
+            catch (IOException) { return fresh; }
+        }
+        return await JarvisClipAsync("Yes, sir?", "ack");
+    }
 
     /// <summary>True when Piper and the Jarvis voice are installed and match the pinned hashes. Checked once per run.</summary>
     internal static Task<bool> JarvisVoiceReadyAsync() => _jarvisVoiceCheck ??= Task.Run(() =>
