@@ -23,6 +23,22 @@ public class AppLauncherTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    [Fact]
+    public void Skips_a_shortcut_whose_program_was_uninstalled()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nexus-lnk-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "Brave Apps"));
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        void Link(string path, string target) { var l = shell.CreateShortcut(path); l.TargetPath = target; l.Save(); }
+        try
+        {
+            Link(Path.Combine(root, "Spotify.lnk"), Path.Combine(root, "gone", "Spotify.exe"));      // uninstalled app
+            Link(Path.Combine(root, "Brave Apps", "Spotify.lnk"), Environment.ProcessPath!);         // working web app
+            Assert.EndsWith(Path.Combine("Brave Apps", "Spotify.lnk"), AppLauncher.FindShortcut("Spotify", [root]));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory]
     [InlineData("http://example.com")]
     [InlineData("file:///C:/Windows/System32/cmd.exe")]

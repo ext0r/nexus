@@ -44,11 +44,30 @@ internal static class AppLauncher
             .SelectMany(r => SafeFiles(r, "*.lnk").Concat(SafeFiles(r, "*.url")))
             .ToList();
         static string Key(string path) => Path.GetFileNameWithoutExtension(path).Trim();
-        // exact name first, then "starts with", then "contains"; uninstallers never count
-        var usable = links.Where(l => !Key(l).Contains("uninstall", StringComparison.OrdinalIgnoreCase)).ToList();
+        // exact name first, then "starts with", then "contains"; uninstallers and dead shortcuts never count
+        // (an uninstalled Spotify.exe left its shortcut behind, hiding the working Brave "Spotify" app)
+        var usable = links.Where(l => !Key(l).Contains("uninstall", StringComparison.OrdinalIgnoreCase) && TargetExists(l)).ToList();
         return usable.FirstOrDefault(l => Key(l).Equals(name, StringComparison.OrdinalIgnoreCase))
             ?? usable.FirstOrDefault(l => Key(l).StartsWith(name, StringComparison.OrdinalIgnoreCase))
             ?? usable.FirstOrDefault(l => Key(l).Contains(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>False only when a .lnk points at a file that is gone; unreadable or non-file targets count as usable.</summary>
+    internal static bool TargetExists(string link)
+    {
+        if (!link.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return true;
+        try
+        {
+            var type = Type.GetTypeFromProgID("WScript.Shell");
+            if (type is null) return true;
+            dynamic shell = Activator.CreateInstance(type)!;
+            string target = shell.CreateShortcut(link).TargetPath;
+            return string.IsNullOrWhiteSpace(target) || !Path.IsPathRooted(target) || File.Exists(target) || Directory.Exists(target);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        {
+            return true;
+        }
     }
 
     private static IEnumerable<string> SafeFiles(string root, string pattern)
