@@ -72,6 +72,12 @@ Rules:
 - close_app, shutdown, restart and sleep do not run until the owner presses Confirm under your reply: say that, do not claim they are done.
 - Be brief and concrete. Plain text, short lists when listing. Dates in a human form (say "Tuesday the 9th", not 2026-12-09).`;
 
+// Voice answers are read aloud and paid per character: short, plain spoken sentences only.
+const VOICE_RULES = `
+This question was spoken and your answer will be read aloud. Answer only what was asked, in one or two short sentences (under 40 words).
+No markdown, lists, headings, brackets or parentheses. No email addresses, IDs, links or reference numbers.
+Say money as whole amounts without cents (say "90 dollars", never "$90.00").`;
+
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []) => ({
   type: "function" as const,
   function: { name, description, parameters: { type: "object", properties, required } }
@@ -212,10 +218,11 @@ export class Assistant {
     opts: { readOnly?: boolean; timeZone?: string; channel?: "voice" | "text" } = {}
   ): Promise<AssistantReply> {
     const models = this.modelsFor(opts.channel);
+    const voice = opts.channel === "voice";
     const tools = opts.readOnly ? ASSISTANT_TOOLS.filter((t) => !WRITE_TOOLS.has(t.function.name)) : ASSISTANT_TOOLS;
     const now = this.deps.now?.() ?? new Date();
     const messages: WireMessage[] = [
-      { role: "system", content: `${SYSTEM_PROMPT}\nNow: ${nowLine(now, opts.timeZone)}.` },
+      { role: "system", content: `${SYSTEM_PROMPT}${voice ? VOICE_RULES : ""}\nNow: ${nowLine(now, opts.timeZone)}.` },
       ...turns.map((t) => ({ role: t.role, content: t.content }) as WireMessage)
     ];
     const actions: AssistantAction[] = [];
@@ -226,12 +233,13 @@ export class Assistant {
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
       // last round: no tools, so the model has to answer with what it has
-      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null, models);
+      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null, models, voice ? 400 : 1200);
       model = res.model ?? model;
       const msg = res.message;
       const calls = msg.tool_calls ?? [];
       if (calls.length === 0) {
-        return { reply: (msg.content ?? "").trim() || "Done.", actions, model, pending, screenshots };
+        const text = (msg.content ?? "").trim() || "Done.";
+        return { reply: voice ? spokenReply(text) : text, actions, model, pending, screenshots };
       }
       messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
       for (const call of calls) {
@@ -261,7 +269,8 @@ export class Assistant {
   private async complete(
     messages: WireMessage[],
     tools: typeof ASSISTANT_TOOLS | null,
-    models: string[]
+    models: string[],
+    maxTokens: number
   ): Promise<{ model?: string; message: { content?: string | null; tool_calls?: ToolCall[] } }> {
     const { config } = this.deps;
     const fetchImpl = this.deps.fetchImpl ?? fetch;
@@ -276,7 +285,7 @@ export class Assistant {
         models,
         messages,
         ...(tools ? { tools, tool_choice: "auto" } : {}),
-        max_tokens: 1200,
+        max_tokens: maxTokens,
         temperature: 0.3
       }),
       signal: AbortSignal.timeout(90_000)
@@ -587,6 +596,28 @@ export class Assistant {
       })
     );
   }
+}
+
+/** Enforces the voice rules on whatever the model wrote: plain sentences, no brackets or markdown, no cents. */
+export function spokenReply(text: string): string {
+  let t = text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // [label](url) -> label
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\s*[([][^)\]]*[)\]]/g, "") // drop bracketed asides
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, "") // list markers
+    .replace(/[*_`#>|]+/g, "")
+    .replace(/([$£€]\s?\d[\d,]*)\.\d{1,2}\b/g, "$1") // $90.00 -> $90
+    .replace(/(\d[\d,]*)\.\d{1,2}(?=\s*(?:dollars|USD|euros|EUR|pounds|GBP|bolivianos|Bs)\b)/gi, "$1")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .trim();
+  // hard cap: the whole reply is spoken, and every character costs voice credit
+  if (t.length > 300) {
+    const cut = t.slice(0, 300);
+    const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));
+    t = end > 80 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "") + ".";
+  }
+  return t || "Done, sir.";
 }
 
 function capitalize(s: string): string {
