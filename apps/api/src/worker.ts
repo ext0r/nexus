@@ -29,6 +29,7 @@ import { RealtimeHub } from "./modules/realtime/hub.js";
 import { Assistant } from "./modules/assistant/assistant.js";
 import { DrizzleReminderRepository, fireDueReminders } from "./modules/reminders/reminders.js";
 import { sendMorningBriefings } from "./modules/assistant/briefing.js";
+import { runUrgentCalls } from "./modules/calls/urgent-calls.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
@@ -222,6 +223,17 @@ async function main(): Promise<void> {
   const maintenanceWorker = new Worker<Record<string, never>>(
     QUEUE_MAINTENANCE,
     async (job) => {
+      if (job.name === "urgent-call") {
+        const results = await runUrgentCalls({
+          config,
+          notificationRepo,
+          dispatcher,
+          store: workerConnection,
+          userIds: await authRepo.listUserIds()
+        });
+        console.log("Jarvis call window:", JSON.stringify(results.map((r) => ({ outcome: r.outcome }))));
+        return;
+      }
       if (job.name === "morning-briefing") {
         await sendMorningBriefings({ assistant, mailRepo, dispatcher, consoleUrl: config.API_PUBLIC_URL });
         return;
@@ -248,6 +260,19 @@ async function main(): Promise<void> {
     );
   } else {
     await registry.maintenanceQueue.removeJobScheduler("morning-briefing");
+  }
+
+  // Jarvis' phone calls: only at these times (owner's local time), never late if the worker was down
+  for (const old of ["urgent-call-0", "urgent-call-1", "urgent-call-2", "urgent-call-3"]) {
+    await registry.maintenanceQueue.removeJobScheduler(old);
+  }
+  for (const [i, time] of config.CALL_TIMES.slice(0, 4).entries()) {
+    const [hour, minute] = time.split(":").map(Number);
+    await registry.maintenanceQueue.upsertJobScheduler(
+      `urgent-call-${i}`,
+      { pattern: `${minute} ${hour} * * *`, tz: config.CALL_TZ },
+      { name: "urgent-call", data: {} }
+    );
   }
 
   await registry.mailSyncQueue.upsertJobScheduler(

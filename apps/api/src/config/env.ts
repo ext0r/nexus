@@ -39,6 +39,12 @@ const EnvSchema = Type.Object({
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
   ELEVENLABS_MODEL: Type.String(),
+  TWILIO_ACCOUNT_SID: Type.String(),
+  TWILIO_AUTH_TOKEN: Type.String(),
+  TWILIO_FROM_NUMBER: Type.String(),
+  OWNER_PHONE_NUMBER: Type.String(),
+  CALL_TIMES: Type.Array(Type.String()),
+  CALL_TZ: Type.String(),
   BRIEFING_HOUR: Type.Number({ minimum: -1, maximum: 23 }),
   BRIEFING_TZ: Type.String(),
   GMAIL_CLIENT_ID: Type.String(),
@@ -119,6 +125,14 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
     ELEVENLABS_MODEL: envSource.ELEVENLABS_MODEL ?? "eleven_turbo_v2_5",
+    // Jarvis phones the owner only at these local times, and only about deliveries and urgent payments.
+    // Without the Twilio settings it runs in test mode: it sends the script as a notification instead.
+    TWILIO_ACCOUNT_SID: envSource.TWILIO_ACCOUNT_SID ?? "",
+    TWILIO_AUTH_TOKEN: envSource.TWILIO_AUTH_TOKEN ?? "",
+    TWILIO_FROM_NUMBER: envSource.TWILIO_FROM_NUMBER ?? "",
+    OWNER_PHONE_NUMBER: envSource.OWNER_PHONE_NUMBER ?? "",
+    CALL_TIMES: (envSource.CALL_TIMES ?? "12:30,17:00").split(",").map((t) => t.trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)),
+    CALL_TZ: envSource.CALL_TZ ?? envSource.BRIEFING_TZ ?? "UTC",
     // daily assistant summary pushed to the owner; -1 turns it off
     BRIEFING_HOUR: parseNumber(envSource.BRIEFING_HOUR, 8, "BRIEFING_HOUR"),
     BRIEFING_TZ: envSource.BRIEFING_TZ ?? "UTC",

@@ -22,6 +22,10 @@ export class InMemoryAuthRepository implements AuthRepository {
     return this.users.length;
   }
 
+  async listUserIds(): Promise<string[]> {
+    return this.users.map((u) => u.id);
+  }
+
   async createUser(input: {
     username: string;
     displayName: string;

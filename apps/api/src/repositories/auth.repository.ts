@@ -78,6 +78,7 @@ export interface SecurityEventRecord {
 
 export interface AuthRepository {
   countUsers(): Promise<number>;
+  listUserIds(): Promise<string[]>;
   createUser(input: {
     username: string;
     displayName: string;
@@ -156,6 +157,10 @@ export class DrizzleAuthRepository implements AuthRepository {
   async countUsers(): Promise<number> {
     const rows = await this.db.select({ id: users.id }).from(users);
     return rows.length;
+  }
+
+  async listUserIds(): Promise<string[]> {
+    return (await this.db.select({ id: users.id }).from(users)).map((r) => r.id);
   }
 
   async createUser(input: {
