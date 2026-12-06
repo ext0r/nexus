@@ -154,7 +154,8 @@ public sealed class VoiceInput : IDisposable
         private const double SilenceSeconds = 1.0;
         private readonly List<short> _audio = [];
         private readonly TaskCompletionSource<byte[]?> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private double _noiseFloor = -1, _quietFor, _elapsed;
+        private const double MinSpeechSeconds = 0.5; // a clap, a door or a cough is shorter than a spoken question
+        private double _noiseFloor = -1, _quietFor, _elapsed, _voiced;
         private bool _heardSpeech;
 
         public Task<byte[]?> Done => _done.Task;
@@ -171,12 +172,12 @@ public sealed class VoiceInput : IDisposable
             _noiseFloor = _noiseFloor < 0 || rms < _noiseFloor ? rms : _noiseFloor * 1.01;
             var speaking = rms > Math.Max(500, _noiseFloor * 3);
 
-            if (speaking) { _heardSpeech = true; _quietFor = 0; }
+            if (speaking) { _heardSpeech = true; _quietFor = 0; _voiced += seconds; }
             else if (_heardSpeech) _quietFor += seconds;
 
-            if (_heardSpeech && _quietFor >= SilenceSeconds) Finish(cancelled: false);
+            if (_heardSpeech && _quietFor >= SilenceSeconds) Finish(cancelled: _voiced < MinSpeechSeconds);
             else if (!_heardSpeech && _elapsed >= noSpeechSeconds) Finish(cancelled: true);
-            else if (_elapsed >= MaxSeconds) Finish(cancelled: !_heardSpeech);
+            else if (_elapsed >= MaxSeconds) Finish(cancelled: _voiced < MinSpeechSeconds);
         }
 
         public void Finish(bool cancelled) => _done.TrySetResult(cancelled ? null : Wav(_audio));

@@ -29,6 +29,17 @@ public class QuestionRecorderTests
     }
 
     [Fact]
+    public async Task A_short_noise_burst_is_not_a_question()
+    {
+        var rec = new VoiceInput.QuestionRecorder();
+        var fed = 0;
+        for (; fed < 6; fed++) rec.Add(Chunk(0, fed));
+        for (; fed < 9; fed++) rec.Add(Chunk(6000, fed));         // 0.24 s bang
+        for (; fed < 60 && !rec.Done.IsCompleted; fed++) rec.Add(Chunk(0, fed));
+        Assert.Null(await rec.Done);
+    }
+
+    [Fact]
     public async Task Gives_up_when_nobody_speaks()
     {
         var rec = new VoiceInput.QuestionRecorder();
