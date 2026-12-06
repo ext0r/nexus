@@ -212,6 +212,7 @@ public partial class MainWindow : Window
 
     public async Task SignOutAsync()
     {
+        StopWakeWord();
         if (_api is not null) await _api.SignOutAsync();
         _api?.Dispose();
         _api = null;
@@ -233,6 +234,7 @@ public partial class MainWindow : Window
 
     private async Task EnterDashboardAsync(string displayName)
     {
+        StartWakeWord(); // "Jarvis" listens only while signed in
         _displayName = displayName;
         ShowIdentity();
         ServerLine.Text = _api!.ServerUrl.Host;
@@ -672,7 +674,9 @@ public partial class MainWindow : Window
     private async Task SendChatAsync(string text)
     {
         var spoken = _askedByVoice; // taken and cleared up front, so a failed or skipped send never makes the next typed answer talk
+        var woke = _askedByWake;     // asked via "Jarvis": always answer out loud
         _askedByVoice = false;
+        _askedByWake = false;
         var content = text.Trim();
         if (content.Length == 0 || _thinking || _api is null) return;
         _chat.Add(new ChatTurn("user", content));
@@ -684,13 +688,14 @@ public partial class MainWindow : Window
             var reply = await _api.ChatAsync(_chat.TakeLast(20).ToList());
             _chat.Add(new ChatTurn("assistant", reply.Reply));
             _bubbles.Add((false, reply.Reply, reply.Actions, false, reply.Pending ?? [], reply.Screenshots ?? []));
-            if (spoken && _speakReplies) _ = SpeakAsync(reply.Reply);
+            if (spoken && (_speakReplies || woke)) _ = SpeakAsync(reply.Reply);
             if (reply.Actions.Count > 0) _ = RefreshNowAsync();
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
         {
             _chat.RemoveAt(_chat.Count - 1);
             _bubbles.Add((false, ex is HttpRequestException ? "Could not reach the server." : ex.Message, [], true, [], []));
+            if (woke) _ = SpeakAsync("I'm afraid I can't reach the server right now, sir.");
         }
         finally
         {

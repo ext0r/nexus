@@ -28,6 +28,7 @@ public partial class MainWindow
         var mic = ToolIcon(_listening ? "mic-off" : "mic", _listening ? "Stop listening" : "Ask by voice", () => _ = ToggleListeningAsync());
         if (_listening) mic.Background = Res("AccentSoft");
         mic.IsEnabled = _listening || !_thinking; // one question at a time
+        panel.Children.Add(WakeButton());
         panel.Children.Add(mic);
         panel.Children.Add(ToolIcon(_speakReplies ? "volume-2" : "volume-x", _speakReplies ? "Spoken replies on" : "Spoken replies off", () =>
         {
@@ -152,21 +153,29 @@ public partial class MainWindow
         return t.Length > 1200 ? t[..1200] + "... the rest is on screen." : t;
     }
 
+    /// <summary>Reads text in the Jarvis voice; falls back to the Windows voice when Jarvis isn't installed.</summary>
     private async Task SpeakAsync(string text)
     {
+        StopSpeaking();
+        var line = SpeakableText(text);
+        _speaking = true; // keeps the wake word paused while the clip renders
+        var clip = await JarvisClipAsync(line);
+        if (clip is not null) { await PlayAndWaitAsync(clip); return; }
         try
         {
-            StopSpeaking();
             using var synth = new WinTts.SpeechSynthesizer();
-            var stream = await synth.SynthesizeTextToStreamAsync(SpeakableText(text));
-            _voicePlayer = new Windows.Media.Playback.MediaPlayer
+            var stream = await synth.SynthesizeTextToStreamAsync(line);
+            var player = new Windows.Media.Playback.MediaPlayer
             {
                 Source = Windows.Media.Core.MediaSource.CreateFromStream(stream, stream.ContentType)
             };
-            _voicePlayer.Play();
+            player.MediaEnded += (_, _) => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_voicePlayer, player)) _speaking = false; });
+            _voicePlayer = player;
+            player.Play();
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
         {
+            _speaking = false;
             CheckedLine.Text = "Couldn't read the answer aloud: " + ex.Message;
         }
     }
@@ -176,5 +185,6 @@ public partial class MainWindow
         _voicePlayer?.Pause();
         _voicePlayer?.Dispose();
         _voicePlayer = null;
+        _speaking = false;
     }
 }
