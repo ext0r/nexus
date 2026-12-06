@@ -45,7 +45,9 @@ export class NtfyTransport implements NotificationTransport {
     if (this.config.NTFY_TOKEN.trim().length > 0) {
       headers.Authorization = `Bearer ${this.config.NTFY_TOKEN.trim()}`;
     }
-    const clickUrl = notification.deepLink?.startsWith("https://") ? notification.deepLink : this.config.API_PUBLIC_URL;
+    // https pages, or the iPhone app's own nexus://jarvis link (opens the Jarvis chat)
+    const linkOk = (u?: string | null) => !!u && (u.startsWith("https://") || u.startsWith("nexus://jarvis"));
+    const clickUrl = linkOk(notification.deepLink) ? notification.deepLink! : this.config.API_PUBLIC_URL;
 
     const response = await this.fetchImpl(this.config.NTFY_BASE_URL.replace(/\/+$/, ""), {
       method: "POST",
@@ -56,7 +58,7 @@ export class NtfyTransport implements NotificationTransport {
         message: notification.body,
         priority: NTFY_PRIORITY[notification.priority],
         tags: [notification.category],
-        ...(clickUrl.startsWith("https://") ? { click: clickUrl } : {})
+        ...(linkOk(clickUrl) ? { click: clickUrl } : {})
       })
     });
     return response.ok;

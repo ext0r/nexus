@@ -145,7 +145,7 @@ export async function runUrgentAlerts(
       priority: "high",
       title: "Jarvis",
       body: text,
-      deepLink: null
+      deepLink: `nexus://jarvis?alert=${encodeURIComponent(text.slice(0, 600))}`
     });
     let texted = false;
     let textError: string | undefined;
