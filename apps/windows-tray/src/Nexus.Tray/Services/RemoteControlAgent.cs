@@ -89,6 +89,15 @@ public sealed class RemoteControlAgent : IDisposable
                     (ok, message) = (true, "Going to sleep.");
                     after = () => SetSuspendState(false, false, false);
                     break;
+                case "open_app":
+                    (ok, message) = AppLauncher.Open(cmd.Name ?? "");
+                    break;
+                case "media":
+                    (ok, message) = AppLauncher.PressMedia(cmd.Action ?? "");
+                    break;
+                case "open_url":
+                    (ok, message) = AppLauncher.OpenUrl(cmd.Url ?? "", cmd.Browser);
+                    break;
                 default:
                     (ok, message) = (false, "This version of the Nexus app does not know that command.");
                     break;

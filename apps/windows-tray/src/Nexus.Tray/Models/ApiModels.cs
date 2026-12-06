@@ -190,7 +190,14 @@ public sealed record AssistantReply(
 
 public sealed record ScreenInfo(int Index, string Name, int Width, int Height, bool Primary);
 
-public sealed record ControlCommandWire(string Id, string Kind, System.Text.Json.JsonElement Screen, string? Name);
+public sealed record ControlCommandWire(
+    string Id,
+    string Kind,
+    System.Text.Json.JsonElement Screen,
+    string? Name,
+    string? Action = null,
+    string? Url = null,
+    string? Browser = null);
 
 public sealed record ControlPoll(IReadOnlyList<ControlCommandWire> Commands);
 
