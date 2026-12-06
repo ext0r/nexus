@@ -1,9 +1,7 @@
-import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../../config/env.js";
 import type { NotificationRecord } from "../../notifications/notification.repository.js";
-import { registerCallRoutes } from "../routes.js";
-import { callScript, pickUrgent, runUrgentCalls, type CallStore } from "../urgent-calls.js";
+import { alertText, pickUrgent, runUrgentAlerts, type CallStore } from "../urgent-calls.js";
 
 const base = {
   NODE_ENV: "test",
@@ -12,8 +10,7 @@ const base = {
   JWT_ACCESS_SECRET: "a".repeat(32),
   JWT_REFRESH_SECRET: "b".repeat(32),
   NEXUS_ENCRYPTION_KEY: "c".repeat(64),
-  CALL_TZ: "America/La_Paz",
-  API_PUBLIC_URL: "https://n3xusapp.dev"
+  CALL_TZ: "America/La_Paz"
 };
 
 let seq = 0;
@@ -45,106 +42,94 @@ const feed = [
 
 describe("what counts as very urgent", () => {
   it("keeps deliveries and urgent payment mail; drops sign-in alerts, non-urgent mail, other mail and old items", () => {
-    const lines = pickUrgent(feed, since).map((i) => i.line);
-    expect(lines).toEqual([
+    expect(pickUrgent(feed, since).map((i) => i.line)).toEqual([
       "Desk lamp is out for delivery today.",
       "USPS 9400 has been delivered.",
       "An urgent payment email from billing: Your card payment was declined."
     ]);
   });
 
-  it("speaks like Jarvis, in the owner's time zone", () => {
-    const script = callScript(pickUrgent(feed, since), new Date("2026-12-06T16:30:00Z"), "America/La_Paz");
-    expect(script).toMatch(/^Good afternoon, sir\. 3 matters need your attention\. Desk lamp is out for delivery today\./);
-    expect(script.endsWith("That is all for now.")).toBe(true);
-  });
-
-  it("reports Infobip's refusal (for example no credit) instead of failing silently", async () => {
-    const { placeInfobipCall } = await import("../urgent-calls.js");
-    const config = loadConfig({ ...base, INFOBIP_API_KEY: "k", INFOBIP_BASE_URL: "https://abc.api.infobip.com", OWNER_PHONE_NUMBER: "+17873753621" });
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ messages: [{ messageId: "m", status: { groupName: "REJECTED", description: "Not enough credit" } }] }), { status: 200 })) as unknown as typeof fetch;
-    await expect(placeInfobipCall(config, "https://n3xusapp.dev/x", fetchImpl)).rejects.toThrow(/Not enough credit/);
+  it("writes like Jarvis, in the owner's time zone", () => {
+    expect(alertText(pickUrgent(feed, since), new Date("2026-12-06T16:30:00Z"), "America/La_Paz")).toBe(
+      "Good afternoon, sir. Desk lamp is out for delivery today. USPS 9400 has been delivered. An urgent payment email from billing: Your card payment was declined."
+    );
   });
 });
 
-function memoryStore(): CallStore & { data: Map<string, string> } {
+function memoryStore(): CallStore {
   const data = new Map<string, string>();
-  return { data, async get(k) { return data.get(k) ?? null; }, async set(k, v) { data.set(k, v); return "OK"; } };
+  return { async get(k) { return data.get(k) ?? null; }, async set(k, v) { data.set(k, v); return "OK"; } };
 }
 
-describe("call windows", () => {
+describe("alert windows", () => {
   const now = () => new Date("2026-12-06T16:30:00Z");
+  const textingEnv = {
+    ...base,
+    INFOBIP_API_KEY: "ib",
+    INFOBIP_BASE_URL: "https://abc.api.infobip.com",
+    INFOBIP_SMS_FROM: "+447491163443",
+    OWNER_PHONE_NUMBER: "+17873753621"
+  };
 
-  it("in test mode sends the script as a notification once, and stays quiet when nothing new arrived", async () => {
-    const config = loadConfig(base);
-    const store = memoryStore();
-    const emitted: Array<{ title: string; body: string }> = [];
+  it("pushes once, and stays quiet when nothing new arrived", async () => {
+    const emitted: Array<{ title: string; body: string; priority: string }> = [];
     const deps = {
-      config,
+      config: loadConfig(base),
       notificationRepo: { listNotifications: async () => feed },
-      dispatcher: { emit: async (n: { title: string; body: string }) => { emitted.push(n); return n as never; } },
-      store,
+      dispatcher: { emit: async (n: { title: string; body: string; priority: string }) => { emitted.push(n); return n as never; } },
+      store: memoryStore(),
       userIds: ["u1"],
       now
     };
-    const first = await runUrgentCalls(deps);
-    const second = await runUrgentCalls(deps);
+    const first = await runUrgentAlerts(deps);
+    const second = await runUrgentAlerts(deps);
 
-    expect(first[0]!.outcome).toBe("test-mode");
-    expect(emitted[0]!.title).toBe("Jarvis would have called you (test mode)");
+    expect(first[0]).toMatchObject({ outcome: "sent", texted: false });
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({ title: "Jarvis", priority: "high" });
     expect(second[0]!.outcome).toBe("nothing");
   });
 
-  it("with Infobip set up, renders the Jarvis voice and asks Infobip to call the owner", async () => {
-    const config = loadConfig({
-      ...base,
-      ELEVENLABS_API_KEY: "el",
-      ELEVENLABS_VOICE_ID: "v1",
-      INFOBIP_API_KEY: "ib-key",
-      INFOBIP_BASE_URL: "https://abc123.api.infobip.com",
-      OWNER_PHONE_NUMBER: "+17873753621"
-    });
-    const store = memoryStore();
-    const calls: Array<{ url: string; body: string }> = [];
+  it("also texts the owner, only the owner, from the Infobip number", async () => {
+    const sent: Array<{ url: string; body: string }> = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {
-      calls.push({ url, body: String(init.body) });
-      if (url.includes("elevenlabs")) return new Response(new Uint8Array([0x49, 0x44, 0x33]), { status: 200 });
+      sent.push({ url, body: String(init.body) });
       return new Response(JSON.stringify({ messages: [{ messageId: "m1", status: { groupName: "PENDING" } }] }), { status: 200 });
     }) as unknown as typeof fetch;
-
-    const out = await runUrgentCalls({
-      config,
+    const out = await runUrgentAlerts({
+      config: loadConfig(textingEnv),
       notificationRepo: { listNotifications: async () => feed },
-      dispatcher: { emit: async () => { throw new Error("should not notify"); } },
-      store,
+      dispatcher: { emit: async (n) => n as never },
+      store: memoryStore(),
       userIds: ["u1"],
       fetchImpl,
       now
     });
 
-    expect(out[0]!.outcome).toBe("called");
-    const infobip = calls.find((c) => c.url.includes("infobip.com"))!;
-    expect(infobip.url).toBe("https://abc123.api.infobip.com/tts/3/advanced");
-    const sent = JSON.parse(infobip.body).messages[0];
-    expect(sent.destinations).toEqual([{ to: "17873753621" }]);
-    const token = /audio\/([0-9a-f]{48})$/.exec(sent.audioFileUrl)![1]!;
-
-    // the audio link Twilio fetches serves that clip
-    const app = Fastify();
-    registerCallRoutes(app, { store });
-    const res = await app.inject({ method: "GET", url: `/api/v1/calls/audio/${token}` });
-    expect(res.statusCode).toBe(200);
-    expect(res.headers["content-type"]).toContain("audio/mpeg");
-    expect((await app.inject({ method: "GET", url: `/api/v1/calls/audio/${"0".repeat(48)}` })).statusCode).toBe(404);
-    await app.close();
+    expect(out[0]).toMatchObject({ outcome: "sent", texted: true });
+    expect(sent[0]!.url).toBe("https://abc.api.infobip.com/sms/2/text/advanced");
+    const msg = JSON.parse(sent[0]!.body).messages[0];
+    expect(msg.from).toBe("447491163443");
+    expect(msg.destinations).toEqual([{ to: "17873753621" }]);
+    expect(msg.text).toContain("Desk lamp is out for delivery today.");
   });
 
-  it("reports Infobip's refusal (for example no credit) instead of failing silently", async () => {
-    const { placeInfobipCall } = await import("../urgent-calls.js");
-    const config = loadConfig({ ...base, INFOBIP_API_KEY: "k", INFOBIP_BASE_URL: "https://abc.api.infobip.com", OWNER_PHONE_NUMBER: "+17873753621" });
+  it("a refused text never blocks the push, and the reason is kept", async () => {
+    const emitted: unknown[] = [];
     const fetchImpl = (async () =>
-      new Response(JSON.stringify({ messages: [{ messageId: "m", status: { groupName: "REJECTED", description: "Not enough credit" } }] }), { status: 200 })) as unknown as typeof fetch;
-    await expect(placeInfobipCall(config, "https://n3xusapp.dev/x", fetchImpl)).rejects.toThrow(/Not enough credit/);
+      new Response(JSON.stringify({ messages: [{ messageId: "m", status: { groupName: "REJECTED", description: "Not enough credit" } }] }), {
+        status: 200
+      })) as unknown as typeof fetch;
+    const out = await runUrgentAlerts({
+      config: loadConfig(textingEnv),
+      notificationRepo: { listNotifications: async () => feed },
+      dispatcher: { emit: async (n) => { emitted.push(n); return n as never; } },
+      store: memoryStore(),
+      userIds: ["u1"],
+      fetchImpl,
+      now
+    });
+    expect(emitted).toHaveLength(1);
+    expect(out[0]).toMatchObject({ texted: false, textError: expect.stringContaining("Not enough credit") });
   });
 });

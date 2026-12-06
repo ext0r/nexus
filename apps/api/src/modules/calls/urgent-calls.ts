@@ -1,20 +1,17 @@
-import { randomBytes } from "node:crypto";
 import type { AppConfig } from "../../config/env.js";
 import type { NotificationRecord, NotificationRepository } from "../notifications/notification.repository.js";
 import type { NotificationDispatcher } from "../notifications/dispatcher.js";
-import { synthesizeJarvis } from "../voice/routes.js";
 
 /**
- * Jarvis phones the owner at fixed times (CALL_TIMES, default 12:30 and 17:00) and only when something
- * VERY urgent arrived since the last call: a package out for delivery, delivered or with an exception,
- * or an AI-flagged urgent email about a payment. Sign-in and security alerts never trigger a call.
- * The script is built from the items themselves (no model), so it cannot invent anything.
+ * Jarvis messages the owner at fixed times (CALL_TIMES, default 12:30 and 17:00) and only when something
+ * VERY urgent arrived since the last message: a package out for delivery, delivered or with an exception,
+ * or an AI-flagged urgent email about a payment. Sign-in and security alerts never count.
+ * Every alert goes out as a push notification (ntfy / app), plus a text from the Infobip number when set.
+ * The text is built from the items themselves (no model), so it cannot invent anything.
  */
 
-export const CALL_AUDIO_PREFIX = "nexus:calls:audio:";
-const LAST_CALL_PREFIX = "nexus:calls:last:";
-const AUDIO_TTL_SECONDS = 3600;
-const MAX_SPOKEN_ITEMS = 3;
+const LAST_ALERT_PREFIX = "nexus:calls:last:";
+const MAX_LISTED_ITEMS = 3;
 
 /** The slice of ioredis the call job needs. */
 export interface CallStore {
@@ -64,36 +61,39 @@ function spokenSender(from: string): string {
   return name.replace(/[._-]+/g, " ").trim() || "an unknown sender";
 }
 
-export function callScript(items: UrgentItem[], now: Date, timeZone: string): string {
+export function alertText(items: UrgentItem[], now: Date, timeZone: string): string {
   const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone }).format(now));
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const count = items.length === 1 ? "One matter needs" : `${items.length} matters need`;
-  const spoken = items.slice(0, MAX_SPOKEN_ITEMS).map((i) => i.line).join(" ");
-  const more = items.length > MAX_SPOKEN_ITEMS ? ` And ${items.length - MAX_SPOKEN_ITEMS} more in Nexus.` : "";
-  return `${greeting}, sir. ${count} your attention. ${spoken}${more} That is all for now.`;
+  const listed = items.slice(0, MAX_LISTED_ITEMS).map((i) => i.line).join(" ");
+  const more = items.length > MAX_LISTED_ITEMS ? ` And ${items.length - MAX_LISTED_ITEMS} more in Nexus.` : "";
+  return `${greeting}, sir. ${listed}${more}`;
 }
 
 const E164 = /^\+[1-9]\d{6,14}$/;
 
-export function callingConfigured(config: AppConfig): boolean {
-  return config.INFOBIP_API_KEY.length > 0 && /^https:\/\/[\w.-]+$/.test(config.INFOBIP_BASE_URL.replace(/\/+$/, "")) && E164.test(config.OWNER_PHONE_NUMBER);
+export function textingConfigured(config: AppConfig): boolean {
+  return (
+    config.INFOBIP_API_KEY.length > 0 &&
+    /^https:\/\/[\w.-]+$/.test(config.INFOBIP_BASE_URL.replace(/\/+$/, "")) &&
+    E164.test(config.INFOBIP_SMS_FROM) &&
+    E164.test(config.OWNER_PHONE_NUMBER)
+  );
 }
 
-/**
- * Calls the owner through Infobip's voice messages and plays the Jarvis clip. The destination is always
- * OWNER_PHONE_NUMBER: nothing in Nexus can make it call anyone else.
- */
-export async function placeInfobipCall(config: AppConfig, audioUrl: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const message: Record<string, unknown> = {
-    destinations: [{ to: config.OWNER_PHONE_NUMBER.replace(/^\+/, "") }],
-    audioFileUrl: audioUrl,
-    language: "en"
-  };
-  if (config.INFOBIP_FROM) message.from = config.INFOBIP_FROM.replace(/^\+/, "");
-  const res = await fetchImpl(`${config.INFOBIP_BASE_URL.replace(/\/+$/, "")}/tts/3/advanced`, {
+/** Texts the owner through Infobip. The destination is always OWNER_PHONE_NUMBER: Nexus can text no one else. */
+export async function sendInfobipText(config: AppConfig, text: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await fetchImpl(`${config.INFOBIP_BASE_URL.replace(/\/+$/, "")}/sms/2/text/advanced`, {
     method: "POST",
     headers: { Authorization: `App ${config.INFOBIP_API_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ messages: [message] }),
+    body: JSON.stringify({
+      messages: [
+        {
+          from: config.INFOBIP_SMS_FROM.replace(/^\+/, ""),
+          destinations: [{ to: config.OWNER_PHONE_NUMBER.replace(/^\+/, "") }],
+          text
+        }
+      ]
+    }),
     signal: AbortSignal.timeout(20_000)
   });
   const body = (await res.json().catch(() => ({}))) as {
@@ -103,12 +103,12 @@ export async function placeInfobipCall(config: AppConfig, audioUrl: string, fetc
   const sent = body.messages?.[0];
   if (!res.ok || !sent?.messageId || sent.status?.groupName === "REJECTED") {
     const why = sent?.status?.description ?? body.requestError?.serviceException?.text ?? "no details";
-    throw new Error(`Infobip refused the call (${res.status}): ${why}`);
+    throw new Error(`Infobip refused the text (${res.status}): ${why}`);
   }
   return sent.messageId;
 }
 
-export interface UrgentCallDeps {
+export interface UrgentAlertDeps {
   config: AppConfig;
   notificationRepo: Pick<NotificationRepository, "listNotifications">;
   dispatcher: Pick<NotificationDispatcher, "emit">;
@@ -118,43 +118,46 @@ export interface UrgentCallDeps {
   now?: () => Date;
 }
 
-/** One call window. Returns what happened per user, for logs and tests. */
-export async function runUrgentCalls(deps: UrgentCallDeps): Promise<Array<{ userId: string; outcome: "nothing" | "called" | "test-mode"; script?: string }>> {
+/** One alert window. Returns what happened per user, for logs and tests. */
+export async function runUrgentAlerts(
+  deps: UrgentAlertDeps
+): Promise<Array<{ userId: string; outcome: "nothing" | "sent"; texted: boolean; text?: string; textError?: string }>> {
   const now = deps.now?.() ?? new Date();
-  const results: Array<{ userId: string; outcome: "nothing" | "called" | "test-mode"; script?: string }> = [];
+  const results: Array<{ userId: string; outcome: "nothing" | "sent"; texted: boolean; text?: string; textError?: string }> = [];
   for (const userId of deps.userIds) {
-    const lastRaw = await deps.store.get(LAST_CALL_PREFIX + userId);
+    const lastRaw = await deps.store.get(LAST_ALERT_PREFIX + userId);
     const dayAgo = new Date(now.getTime() - 24 * 3600 * 1000);
     const since = lastRaw ? new Date(Math.max(Number(lastRaw), dayAgo.getTime())) : dayAgo;
     const recent = await deps.notificationRepo.listNotifications({ userId, unreadOnly: false, limit: 200 });
     const urgent = pickUrgent(recent, since);
     if (urgent.length === 0) {
-      results.push({ userId, outcome: "nothing" });
+      results.push({ userId, outcome: "nothing", texted: false });
       continue;
     }
-    const script = callScript(urgent, now, deps.config.CALL_TZ);
-    // whatever happens next, these items have been handled for this window and won't repeat
-    await deps.store.set(LAST_CALL_PREFIX + userId, String(now.getTime()), "EX", 7 * 24 * 3600);
+    const text = alertText(urgent, now, deps.config.CALL_TZ);
+    // these items are handled for this window and won't repeat, whatever happens next
+    await deps.store.set(LAST_ALERT_PREFIX + userId, String(now.getTime()), "EX", 7 * 24 * 3600);
 
-    if (!callingConfigured(deps.config)) {
-      await deps.dispatcher.emit({
-        userId,
-        category: "ai_summary",
-        priority: "normal",
-        title: "Jarvis would have called you (test mode)",
-        body: script,
-        deepLink: null
-      });
-      results.push({ userId, outcome: "test-mode", script });
-      continue;
+    // push first: ntfy and the apps are the dependable channel
+    await deps.dispatcher.emit({
+      userId,
+      category: "ai_summary",
+      priority: "high",
+      title: "Jarvis",
+      body: text,
+      deepLink: null
+    });
+    let texted = false;
+    let textError: string | undefined;
+    if (textingConfigured(deps.config)) {
+      try {
+        await sendInfobipText(deps.config, text, deps.fetchImpl);
+        texted = true;
+      } catch (err) {
+        textError = err instanceof Error ? err.message : "text failed";
+      }
     }
-
-    const audio = await synthesizeJarvis(deps.config, script, deps.fetchImpl);
-    const token = randomBytes(24).toString("hex");
-    await deps.store.set(CALL_AUDIO_PREFIX + token, audio.toString("base64"), "EX", AUDIO_TTL_SECONDS);
-    const audioUrl = `${deps.config.API_PUBLIC_URL.replace(/\/+$/, "")}/api/v1/calls/audio/${token}`;
-    await placeInfobipCall(deps.config, audioUrl, deps.fetchImpl);
-    results.push({ userId, outcome: "called", script });
+    results.push({ userId, outcome: "sent", texted, text, ...(textError ? { textError } : {}) });
   }
   return results;
 }

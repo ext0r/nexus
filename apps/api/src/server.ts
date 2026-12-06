@@ -169,7 +169,6 @@ async function main(): Promise<void> {
     statusService,
     reminderRepo,
     scheduledSendRepo,
-    callStore: redis,
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },

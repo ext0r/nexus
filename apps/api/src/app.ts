@@ -32,8 +32,6 @@ import type { StatusRepository } from "./modules/status/status.repository.js";
 import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
 import { registerVoiceRoutes } from "./modules/voice/routes.js";
-import { registerCallRoutes } from "./modules/calls/routes.js";
-import type { CallStore } from "./modules/calls/urgent-calls.js";
 import { registerXccRoutes } from "./modules/xcc/routes.js";
 import type { XccRepository } from "./modules/xcc/xcc.repository.js";
 import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
@@ -68,8 +66,6 @@ export interface AppDependencies {
   reminderRepo?: ReminderRepository;
   scheduledSendRepo?: ScheduledSendRepository;
   scheduledSendIntervalMs?: number;
-  /** Redis in production: holds the audio Jarvis' phone calls play. */
-  callStore?: Pick<CallStore, "get">;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
@@ -241,7 +237,6 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerControlRoutes(app, { config, authRepo, control });
 
   registerVoiceRoutes(app, { config, authRepo });
-  if (deps.callStore) registerCallRoutes(app, { store: deps.callStore });
 
   registerAssistantRoutes(app, {
     config,

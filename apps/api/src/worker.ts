@@ -29,7 +29,7 @@ import { RealtimeHub } from "./modules/realtime/hub.js";
 import { Assistant } from "./modules/assistant/assistant.js";
 import { DrizzleReminderRepository, fireDueReminders } from "./modules/reminders/reminders.js";
 import { sendMorningBriefings } from "./modules/assistant/briefing.js";
-import { runUrgentCalls } from "./modules/calls/urgent-calls.js";
+import { runUrgentAlerts } from "./modules/calls/urgent-calls.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
@@ -224,14 +224,14 @@ async function main(): Promise<void> {
     QUEUE_MAINTENANCE,
     async (job) => {
       if (job.name === "urgent-call") {
-        const results = await runUrgentCalls({
+        const results = await runUrgentAlerts({
           config,
           notificationRepo,
           dispatcher,
           store: workerConnection,
           userIds: await authRepo.listUserIds()
         });
-        console.log("Jarvis call window:", JSON.stringify(results.map((r) => ({ outcome: r.outcome }))));
+        console.log("Jarvis alert window:", JSON.stringify(results.map((r) => ({ outcome: r.outcome, texted: r.texted, textError: r.textError }))));
         return;
       }
       if (job.name === "morning-briefing") {
@@ -262,7 +262,7 @@ async function main(): Promise<void> {
     await registry.maintenanceQueue.removeJobScheduler("morning-briefing");
   }
 
-  // Jarvis' phone calls: only at these times (owner's local time), never late if the worker was down
+  // Jarvis' urgent messages: only at these times (owner's local time), never late if the worker was down
   for (const old of ["urgent-call-0", "urgent-call-1", "urgent-call-2", "urgent-call-3"]) {
     await registry.maintenanceQueue.removeJobScheduler(old);
   }
