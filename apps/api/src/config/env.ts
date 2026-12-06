@@ -44,6 +44,7 @@ const EnvSchema = Type.Object({
   INFOBIP_BASE_URL: Type.String(),
   INFOBIP_SMS_FROM: Type.String(),
   OWNER_PHONE_NUMBER: Type.String(),
+  SMS_INBOUND_SECRET: Type.String(),
   CALL_TIMES: Type.Array(Type.String()),
   CALL_TZ: Type.String(),
   BRIEFING_HOUR: Type.Number({ minimum: -1, maximum: 23 }),
@@ -133,6 +134,8 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     INFOBIP_BASE_URL: envSource.INFOBIP_BASE_URL ?? "",
     INFOBIP_SMS_FROM: envSource.INFOBIP_SMS_FROM ?? "",
     OWNER_PHONE_NUMBER: envSource.OWNER_PHONE_NUMBER ?? "",
+    // texting Jarvis: Infobip forwards inbound SMS to /api/v1/sms/inbound/<this secret>; empty = off
+    SMS_INBOUND_SECRET: envSource.SMS_INBOUND_SECRET ?? "",
     CALL_TIMES: (envSource.CALL_TIMES ?? "12:30,17:00").split(",").map((t) => t.trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)),
     CALL_TZ: envSource.CALL_TZ ?? envSource.BRIEFING_TZ ?? "UTC",
     // daily assistant summary pushed to the owner; -1 turns it off

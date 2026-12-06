@@ -32,6 +32,7 @@ import type { StatusRepository } from "./modules/status/status.repository.js";
 import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
 import { registerVoiceRoutes } from "./modules/voice/routes.js";
+import { registerSmsRoutes } from "./modules/sms/routes.js";
 import { registerXccRoutes } from "./modules/xcc/routes.js";
 import type { XccRepository } from "./modules/xcc/xcc.repository.js";
 import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
@@ -238,10 +239,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   registerVoiceRoutes(app, { config, authRepo });
 
-  registerAssistantRoutes(app, {
-    config,
-    authRepo,
-    assistant:
+  const assistant =
       deps.assistant ??
       new Assistant({
         config,
@@ -252,8 +250,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         ...(deps.xccRepo ? { xccRepo: deps.xccRepo } : {}),
         ...(deps.reminderRepo ? { reminderRepo: deps.reminderRepo } : {}),
         control
-      })
-  });
+      });
+  registerAssistantRoutes(app, { config, authRepo, assistant });
+  registerSmsRoutes(app, { config, authRepo, assistant });
 
   if (deps.registerExtraRoutes) {
     await deps.registerExtraRoutes(app, deps);
