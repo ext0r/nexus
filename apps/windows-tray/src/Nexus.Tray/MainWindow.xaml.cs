@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     {
         if (_sessionStarted) return;
         _sessionStarted = true;
+        _ = EnsureVoiceInstalledAsync(); // in the background: the window never waits for the download
         await ResumeOrShowSignInAsync();
     }
 

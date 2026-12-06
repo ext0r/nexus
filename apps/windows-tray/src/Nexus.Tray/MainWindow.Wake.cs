@@ -52,6 +52,35 @@ public partial class MainWindow
         _voiceInput?.Stop();
     }
 
+    /// <summary>
+    /// On every start: if the Jarvis voice or the wake-word models are missing (or don't match their pinned
+    /// hashes), download and install them, then switch the wake word on. About 90 MB the first time.
+    /// </summary>
+    private async Task EnsureVoiceInstalledAsync()
+    {
+        var missing = await Task.Run(() => VoiceInstaller.Missing());
+        if (missing.Count == 0) return;
+        CheckedLine.Text = "Installing Jarvis' voice and wake word (about 90 MB, first run only)...";
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("NexusTray/1.0");
+            await Task.Run(() => VoiceInstaller.InstallAsync(http));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException or UnauthorizedAccessException)
+        {
+            CheckedLine.Text = "Couldn't install Jarvis' voice: " + ex.Message + " Nexus will try again next time it starts.";
+            return;
+        }
+        // pick up the new files: re-check the voice and rebuild the mic stream with the wake model
+        _jarvisVoiceCheck = null;
+        _voiceInput?.Dispose();
+        _voiceInput = null;
+        ReconcileWake();
+        CheckedLine.Text = "Jarvis is ready. Say \"Jarvis\" or \"Hey Jarvis\".";
+        Notify?.Invoke("Jarvis is ready", "Say \"Jarvis\" or \"Hey Jarvis\" to ask a question.");
+    }
+
     /// <summary>The shared mic stream, with the wake model when it is installed.</summary>
     private VoiceInput Voice()
     {
