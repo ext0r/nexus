@@ -126,18 +126,32 @@ describe("PC control", () => {
     { index: 1, name: "DISPLAY2", width: 1920, height: 1080, primary: false }
   ];
 
-  it("closing an app waits for Confirm and only then reaches the PC", async () => {
+  it("closes an app right away, without Confirm", async () => {
     const control = new RemoteControl();
     control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
-    const { fetchImpl } = scriptedModel([call("close_app", { app: "chrome.exe" }), say("Press Confirm to close Chrome.")]);
-    const out = await new Assistant({ config, control, fetchImpl }).run("u1", [{ role: "user", content: "kill chrome" }]);
+    const seen: unknown[] = [];
+    const pc = setInterval(() => {
+      for (const c of control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens })) {
+        seen.push({ kind: c.kind, args: c.args });
+        control.complete("u1", c.id, "pc-0000001", true, "Closed chrome.", null);
+      }
+    }, 20);
+    const { fetchImpl } = scriptedModel([call("close_app", { app: "chrome.exe" }), say("Chrome is closed, sir.")]);
+    const out = await new Assistant({ config, control, fetchImpl }).run("u1", [{ role: "user", content: "close chrome" }]);
+    clearInterval(pc);
 
-    expect(out.pending).toEqual([{ id: expect.any(String), summary: 'Close every "chrome" process on DESKTOP' }]);
+    expect(out.pending).toEqual([]);
+    expect(seen).toEqual([{ kind: "kill_app", args: { name: "chrome" } }]);
+    expect(out.actions).toHaveLength(1);
+  });
+
+  it("shutdown still waits for Confirm", async () => {
+    const control = new RemoteControl();
+    control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
+    const { fetchImpl } = scriptedModel([call("power", { action: "shutdown" }), say("Press Confirm to shut down.")]);
+    const out = await new Assistant({ config, control, fetchImpl }).run("u1", [{ role: "user", content: "shut down" }]);
+    expect(out.pending).toHaveLength(1);
     expect(control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens })).toEqual([]);
-    control.confirm("u1", out.pending[0]!.id);
-    const [sent] = control.poll("u1", { deviceId: "pc-0000001", name: "DESKTOP", screens });
-    expect(sent).toMatchObject({ kind: "kill_app", args: { name: "chrome" } });
-    expect(control.confirm("intruder", out.pending[0]!.id)).toBeNull();
   });
 
   it("opens apps, presses media keys and opens https links without Confirm", async () => {

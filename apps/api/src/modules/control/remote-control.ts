@@ -18,7 +18,7 @@ export const BROWSERS = ["default", "chrome", "brave", "edge", "firefox"] as con
 export type ControlStatus = "awaiting_confirm" | "queued" | "sent" | "done" | "failed" | "cancelled" | "expired";
 
 /** Kinds that change or end something on the machine: they never run without the owner pressing Confirm. */
-export const NEEDS_CONFIRM: ReadonlySet<ControlKind> = new Set(["kill_app", "shutdown", "restart", "sleep"]);
+export const NEEDS_CONFIRM: ReadonlySet<ControlKind> = new Set(["shutdown", "restart", "sleep"]); // closing an app is the owner's everyday request: no Confirm
 
 export interface ScreenInfo {
   index: number;
