@@ -83,7 +83,7 @@ function setup(turns: Array<ToolCall[] | string | "FAIL">, toolOpts?: Parameters
   return { repo, store, modelLog, gateway, registry, notes, runs, events, runner, start, job };
 }
 
-const lastToolMessage = (j: { transcript: Array<{ role: string; content?: string | null }> }) => j.transcript.filter((m) => m.role === "tool").at(-1)?.content ?? "";
+const lastToolMessage = (j: { transcript: Array<{ role: string; content?: unknown }> }) => String(j.transcript.filter((m) => m.role === "tool").at(-1)?.content ?? "");
 
 describe("Jarvis Jobs", () => {
   it("runs read steps without approval, audits every call and completes", async () => {

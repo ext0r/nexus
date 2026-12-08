@@ -41,6 +41,7 @@ const EnvSchema = Type.Object({
   OPENROUTER_BASE_URL: Type.String({ minLength: 1 }),
   AGENTROUTER_BASE_URL: Type.String({ minLength: 1 }),
   AGENTROUTER_API_KEY: Type.String(),
+  JARVIS_VISION_ROUTES: Type.Array(Type.Object({ provider: Type.String({ minLength: 1 }), model: Type.String({ minLength: 1 }) })),
   JARVIS_LLM_TIMEOUT_MS: Type.Number({ minimum: 1000 }),
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
@@ -138,6 +139,11 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     OPENROUTER_BASE_URL: (envSource.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
     AGENTROUTER_BASE_URL: (envSource.AGENTROUTER_BASE_URL || "https://agentrouter.org/v1").replace(/\/+$/, ""),
     AGENTROUTER_API_KEY: envSource.AGENTROUTER_API_KEY ?? "",
+    // image requests only; free OpenRouter vision models verified live (docs/JARVIS_PROVIDER_DIAGNOSTICS.md)
+    JARVIS_VISION_ROUTES: parseRoutes(
+      envSource.JARVIS_VISION_ROUTES ||
+        "openrouter:nvidia/nemotron-3.5-super-vl:free,openrouter:google/gemma-4-26b-a4b-it:free,openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,openrouter:openrouter/free"
+    ),
     JARVIS_LLM_TIMEOUT_MS: parseNumber(envSource.JARVIS_LLM_TIMEOUT_MS, 60_000, "JARVIS_LLM_TIMEOUT_MS"),
     ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
@@ -175,11 +181,12 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
   };
 
   // the owner's rule: GPT models never go through OpenRouter (its key must not be used for them)
-  const gptOnOpenRouter = candidate.JARVIS_MODEL_ROUTES.find((r) => r.provider === "openrouter" && /(^|\/)(gpt|o\d)/i.test(r.model));
+  const allRoutes = [...candidate.JARVIS_MODEL_ROUTES, ...candidate.JARVIS_VISION_ROUTES];
+  const gptOnOpenRouter = allRoutes.find((r) => r.provider === "openrouter" && /(^|\/)(gpt|o\d)/i.test(r.model));
   if (gptOnOpenRouter) {
-    throw new Error(`Invalid Nexus API configuration: JARVIS_MODEL_ROUTES sends ${gptOnOpenRouter.model} through OpenRouter; GPT models go through agentrouter only.`);
+    throw new Error(`Invalid Nexus API configuration: a Jarvis route sends ${gptOnOpenRouter.model} through OpenRouter; GPT models go through agentrouter only.`);
   }
-  const unknownProvider = candidate.JARVIS_MODEL_ROUTES.find((r) => r.provider !== "openrouter" && r.provider !== "agentrouter");
+  const unknownProvider = allRoutes.find((r) => r.provider !== "openrouter" && r.provider !== "agentrouter");
   if (unknownProvider) {
     throw new Error(`Invalid Nexus API configuration: unknown Jarvis provider "${unknownProvider.provider}" (use openrouter or agentrouter).`);
   }

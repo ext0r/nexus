@@ -24,6 +24,9 @@ export class PermissionEngine {
   constructor(private readonly store: PermissionStore) {}
 
   async decide(userId: string, tool: JarvisTool): Promise<Decision> {
+    for (const scope of tool.alsoReads ?? []) {
+      if ((await this.store.getLevel(userId, scope)) === 0) return { kind: "deny", reason: `The owner revoked ${scope}, and this tool returns ${scope} data.` };
+    }
     const set = await this.store.getLevel(userId, tool.scope);
     const level = set ?? (tool.sideEffect ? DEFAULT_WRITE : DEFAULT_READ);
     if (level === 0) return { kind: "deny", reason: `The owner revoked ${tool.scope}.` };

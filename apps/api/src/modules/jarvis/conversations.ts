@@ -90,6 +90,11 @@ export class DrizzleJarvisRepository implements JarvisRepository {
         model: a.model,
         ok: a.ok,
         error: a.error ?? null,
+        errorKind: a.errorKind ?? null,
+        httpStatus: a.httpStatus ?? null,
+        returnedModel: a.returnedModel ?? null,
+        upstream: a.upstream ?? null,
+        imageInput: a.imageInput ?? false,
         promptTokens: a.promptTokens ?? null,
         completionTokens: a.completionTokens ?? null,
         latencyMs: a.latencyMs

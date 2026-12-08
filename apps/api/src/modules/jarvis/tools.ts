@@ -29,6 +29,8 @@ export interface JarvisTool {
   description: string;
   parameters: Record<string, unknown>;
   scope: JarvisScope;
+  /** further scopes whose data the tool also returns; revoking any of them blocks the tool */
+  alsoReads?: JarvisScope[];
   /** changes something outside Jarvis: needs approval at first, is checked afterwards, and is never replayed blindly */
   sideEffect: boolean;
   timeoutMs: number;
@@ -96,8 +98,8 @@ export function assistantTools(deps: AssistantToolDeps): JarvisTool[] {
   };
 
   return [
-    // shortcut: overview also returns PC, server, package and reminder summaries under mail:read; give it its own scope if owners revoke those separately
-    tool("overview", "mail:read"),
+    // overview returns a summary of every area, so it needs read access to all of them
+    tool("overview", "mail:read", { alsoReads: ["packages:read", "pc:read", "servers:read", "reminders:read"] }),
     tool("search_mail", "mail:read"),
     tool("read_email", "mail:read"),
     tool("list_packages", "packages:read"),

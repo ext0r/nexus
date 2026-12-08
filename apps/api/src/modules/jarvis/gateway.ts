@@ -13,8 +13,12 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
+/** A user turn may carry images (data: or https: URLs); such a request only goes to vision routes. */
+export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export type ModelMessage =
-  | { role: "system" | "user"; content: string }
+  | { role: "system"; content: string }
+  | { role: "user"; content: string | ContentPart[] }
   | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
@@ -32,18 +36,42 @@ export interface CompletionRequest {
   temperature?: number;
 }
 
+/** Why an attempt failed, so a provider problem is never mistaken for a model answer. */
+export type FailureKind =
+  | "no_key"
+  | "firewall_challenge" // an HTML bot check (e.g. Alibaba Cloud WAF) instead of the API
+  | "unauthorized_client" // the provider refuses this client before checking the key
+  | "auth"
+  | "payment_required"
+  | "rate_limited"
+  | "unavailable" // 5xx, overloaded, no capacity
+  | "rejected" // 4xx: the model can not take this request (images, tools, schema)
+  | "timeout"
+  | "network"
+  | "empty_answer"
+  | "bad_response";
+
 export interface ModelAttempt {
-  /** provider:model, e.g. "agentrouter:gpt-6.2-sol" */
+  /** the route tried, provider:model, e.g. "agentrouter:gpt-6.2-sol" */
   model: string;
   ok: boolean;
   error?: string;
+  errorKind?: FailureKind;
+  httpStatus?: number;
+  /** the model id the provider says answered (openrouter/free resolves to a concrete model) */
+  returnedModel?: string;
+  /** the upstream host OpenRouter used, when it says */
+  upstream?: string;
+  imageInput?: boolean;
   latencyMs: number;
   promptTokens?: number;
   completionTokens?: number;
 }
 
 export interface CompletionResult {
+  /** the route that answered, provider:model; never the route that was merely preferred */
   model: string;
+  returnedModel?: string;
   message: { content: string | null; tool_calls?: ToolCall[] };
   attempts: ModelAttempt[];
 }
@@ -56,7 +84,9 @@ export interface ModelGateway {
 export class ModelGatewayError extends Error {
   constructor(
     message: string,
-    readonly attempts: ModelAttempt[]
+    readonly attempts: ModelAttempt[],
+    /** vision_unavailable: the request had an image and no vision model read it */
+    readonly kind: "no_model" | "vision_unavailable" = "no_model"
   ) {
     super(message);
   }
@@ -66,7 +96,11 @@ export class ModelGatewayError extends Error {
 export class AttemptFailure extends Error {
   constructor(
     message: string,
-    readonly retryable: boolean
+    readonly retryable: boolean,
+    readonly kind: FailureKind = retryable ? "unavailable" : "rejected",
+    readonly httpStatus?: number,
+    /** for rate limits: when the route may be tried again (ms epoch) */
+    readonly retryAt?: number
   ) {
     super(message);
   }
@@ -75,6 +109,8 @@ export class AttemptFailure extends Error {
 interface ProviderAnswer {
   message: { content: string | null; tool_calls?: ToolCall[] };
   usage: { promptTokens?: number; completionTokens?: number };
+  returnedModel?: string;
+  upstream?: string;
 }
 
 export interface ProviderAdapter {
@@ -92,7 +128,23 @@ export interface ProviderOptions {
 
 const USER_AGENT = "Nexus-Jarvis/1.0"; // honest identity; never impersonate another client
 
-async function post(opts: ProviderOptions, path: string, body: unknown): Promise<{ status: number; ok: boolean; json: Record<string, unknown> | null }> {
+interface Posted {
+  status: number;
+  ok: boolean;
+  json: Record<string, unknown> | null;
+  retryAt?: number;
+}
+
+/** When a rate-limited route may be tried again: Retry-After, else OpenRouter's X-RateLimit-Reset, else in a minute. */
+function retryAtFrom(headers: Headers, now = Date.now()): number {
+  const after = Number(headers.get("retry-after"));
+  if (after > 0) return now + Math.min(after, 86_400) * 1000;
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  if (reset > now && reset < now + 86_400_000) return reset;
+  return now + 60_000;
+}
+
+async function post(opts: ProviderOptions, path: string, body: unknown): Promise<Posted> {
   let res: Response;
   try {
     res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl}${path}`, {
@@ -102,28 +154,48 @@ async function post(opts: ProviderOptions, path: string, body: unknown): Promise
       signal: AbortSignal.timeout(opts.timeoutMs)
     });
   } catch (err) {
-    throw new AttemptFailure(errorText(err), true); // network error or timeout
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new AttemptFailure(errorText(err), true, timedOut ? "timeout" : "network"); // retry once
   }
   const text = await res.text().catch(() => "");
   try {
-    return { status: res.status, ok: res.ok, json: JSON.parse(text) as Record<string, unknown> };
+    return { status: res.status, ok: res.ok, json: JSON.parse(text) as Record<string, unknown>, ...(res.status === 429 ? { retryAt: retryAtFrom(res.headers) } : {}) };
   } catch {
-    // a firewall challenge or proxy page instead of the API: not something a retry fixes
-    throw new AttemptFailure(`HTTP ${res.status}: not a JSON API response (${text.trimStart().startsWith("<") ? "HTML page, likely a firewall challenge" : "unreadable body"})`, res.status === 429 || res.status >= 500);
+    // a firewall challenge or proxy page instead of the API: a retry from the same address gets the same page
+    const html = text.trimStart().startsWith("<");
+    const waf = /aliyun_waf/i.test(text) ? "Alibaba Cloud WAF bot challenge" : /cf-chl|challenge-platform|cloudflare/i.test(text) ? "Cloudflare challenge" : "HTML page, likely a firewall challenge";
+    throw new AttemptFailure(
+      `HTTP ${res.status}: not a JSON API response (${html ? waf : "unreadable body"})`,
+      !html && res.status >= 500,
+      html ? "firewall_challenge" : "bad_response",
+      res.status
+    );
   }
 }
 
-function failureFrom(status: number, json: Record<string, unknown> | null): AttemptFailure {
-  const err = (json?.error ?? {}) as { message?: string; type?: string; code?: string };
-  const category = err.type ?? err.code ?? (typeof json?.type === "string" ? json.type : undefined);
-  const text = `HTTP ${status}${category ? ` ${category}` : ""}: ${err.message ?? "request failed"}`;
-  return new AttemptFailure(text.slice(0, 300), status === 429 || status >= 500);
+function failureFrom(posted: Posted): AttemptFailure {
+  const { status, json } = posted;
+  const err = (json?.error ?? {}) as { message?: string; type?: string; code?: string | number; metadata?: { raw?: unknown; provider_name?: string } };
+  const category = err.type ?? (typeof err.code === "string" ? err.code : undefined) ?? (typeof json?.type === "string" ? json.type : undefined);
+  // OpenRouter puts the upstream's own reason in metadata ("temporarily rate-limited upstream", "Google AI Studio")
+  const raw = typeof err.metadata?.raw === "string" ? err.metadata.raw : "";
+  const upstream = err.metadata?.provider_name ? ` [${err.metadata.provider_name}]` : "";
+  const text = `HTTP ${status}${category ? ` ${category}` : ""}: ${err.message ?? "request failed"}${raw ? ` (${raw.slice(0, 160)})` : ""}${upstream}`.slice(0, 400);
+  const kind: FailureKind =
+    category === "unauthorized_client_error" ? "unauthorized_client"
+    : status === 401 || status === 403 ? "auth"
+    : status === 402 ? "payment_required"
+    : status === 429 ? "rate_limited"
+    : status >= 500 ? "unavailable"
+    : "rejected";
+  // 429 is not retried on the same route: free models have a daily allowance and a retry only spends it
+  return new AttemptFailure(text, status >= 500, kind, status, posted.retryAt);
 }
 
 function nonEmpty(answer: ProviderAnswer, finish: string | undefined): ProviderAnswer {
   // reasoning models can spend the whole token budget thinking and return nothing: that is a failure, not an answer
   if (!answer.message.content?.trim() && !answer.message.tool_calls?.length) {
-    throw new AttemptFailure(`empty answer (finish_reason: ${finish ?? "unknown"})`, false);
+    throw new AttemptFailure(`empty answer (finish_reason: ${finish ?? "unknown"})`, false, "empty_answer");
   }
   return answer;
 }
@@ -137,7 +209,7 @@ export class ChatCompletionsProvider implements ProviderAdapter {
   }
 
   async once(model: string, req: CompletionRequest): Promise<ProviderAnswer> {
-    const { status, ok, json } = await post(this.opts, "/chat/completions", {
+    const posted = await post(this.opts, "/chat/completions", {
       model,
       messages: req.messages,
       ...(req.tools?.length ? { tools: req.tools, tool_choice: "auto" } : {}),
@@ -145,18 +217,25 @@ export class ChatCompletionsProvider implements ProviderAdapter {
       max_tokens: req.maxTokens,
       temperature: req.temperature ?? 0.3
     });
-    const body = json as {
-      choices?: Array<{ finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+    const body = (posted.json ?? {}) as {
+      model?: string;
+      provider?: string;
+      error?: unknown;
+      choices?: Array<{ finish_reason?: string; error?: { message?: string; code?: number }; message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     const message = body.choices?.[0]?.message;
-    if (!ok || !message) {
-      const f = failureFrom(status, json);
-      throw ok ? new AttemptFailure("HTTP 200 without a message", true) : f;
+    if (!posted.ok || body.error) throw failureFrom(posted.ok ? { ...posted, status: Number((body.error as { code?: unknown }).code) || 502 } : posted);
+    if (!message) {
+      // OpenRouter reports an upstream failure mid-stream as a choice-level error
+      const e = body.choices?.[0]?.error;
+      throw new AttemptFailure(`HTTP 200 without a message${e?.message ? `: ${e.message}` : ""}`.slice(0, 300), true, "bad_response", 200);
     }
     return nonEmpty(
       {
         message: { content: message.content ?? null, ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}) },
+        ...(body.model ? { returnedModel: body.model } : {}),
+        ...(body.provider ? { upstream: body.provider } : {}),
         usage: {
           ...(body.usage?.prompt_tokens !== undefined ? { promptTokens: body.usage.prompt_tokens } : {}),
           ...(body.usage?.completion_tokens !== undefined ? { completionTokens: body.usage.completion_tokens } : {})
@@ -168,14 +247,16 @@ export class ChatCompletionsProvider implements ProviderAdapter {
 }
 
 type ResponsesInputItem =
-  | { role: "user" | "assistant"; content: string }
+  | { role: "user" | "assistant"; content: string | Array<{ type: "input_text"; text: string } | { type: "input_image"; image_url: string }> }
   | { type: "function_call"; call_id: string; name: string; arguments: string }
   | { type: "function_call_output"; call_id: string; output: string };
 
 /**
  * OpenAI Responses wire format (AgentRouter). Built from OpenAI's published Responses schema: system turns go to
- * `instructions`, tool calls and results are their own input items, tools are flat function objects.
- * shortcut: not verified against a live AgentRouter answer (it refuses non-CLI clients); re-check once it accepts us.
+ * `instructions`, tool calls and results are their own input items, images are input_image parts, tools are flat
+ * function objects.
+ * shortcut: not verified against a live AgentRouter answer (2026-12-08 its WAF and client check refuse every request
+ * before the key is read, docs/JARVIS_PROVIDER_DIAGNOSTICS.md); re-check once AgentRouter accepts this client.
  */
 export class ResponsesProvider implements ProviderAdapter {
   constructor(private readonly opts: ProviderOptions) {}
@@ -188,7 +269,12 @@ export class ResponsesProvider implements ProviderAdapter {
     const instructions = req.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
     const input: ResponsesInputItem[] = [];
     for (const m of req.messages) {
-      if (m.role === "user") input.push({ role: "user", content: m.content });
+      if (m.role === "user") {
+        input.push({
+          role: "user",
+          content: typeof m.content === "string" ? m.content : m.content.map((p) => (p.type === "text" ? { type: "input_text" as const, text: p.text } : { type: "input_image" as const, image_url: p.image_url.url }))
+        });
+      }
       else if (m.role === "assistant") {
         if (m.content) input.push({ role: "assistant", content: m.content });
         for (const c of m.tool_calls ?? []) input.push({ type: "function_call", call_id: c.id, name: c.function.name, arguments: c.function.arguments });
@@ -238,10 +324,11 @@ export class ResponsesProvider implements ProviderAdapter {
   }
 
   async once(model: string, req: CompletionRequest): Promise<ProviderAnswer> {
-    const { status, ok, json } = await post(this.opts, "/responses", ResponsesProvider.toRequestBody(model, req));
-    if (!ok || !json) throw failureFrom(status, json);
-    const { finish, ...answer } = ResponsesProvider.fromResponseBody(json);
-    return nonEmpty(answer, finish);
+    const posted = await post(this.opts, "/responses", ResponsesProvider.toRequestBody(model, req));
+    if (!posted.ok || !posted.json) throw failureFrom(posted);
+    const { finish, ...answer } = ResponsesProvider.fromResponseBody(posted.json);
+    const returned = posted.json.model;
+    return nonEmpty({ ...answer, ...(typeof returned === "string" ? { returnedModel: returned } : {}) }, finish);
   }
 }
 
@@ -251,46 +338,96 @@ export interface ModelRoute {
 }
 
 export interface RoutedGatewayOptions {
+  /** text and agent requests */
   routes: ModelRoute[];
+  /** requests that carry an image; never mixed with routes, so a text-only model can not claim to have seen one */
+  visionRoutes?: ModelRoute[];
   providers: Record<string, ProviderAdapter>;
-  /** extra tries on the same route for rate limits, 5xx and timeouts */
+  /** extra tries on the same route for 5xx, timeouts and network errors (never for 429) */
   retries?: number;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }
 
+export const hasImage = (req: CompletionRequest): boolean =>
+  req.messages.some((m) => m.role === "user" && Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"));
+
 export class RoutedGateway implements ModelGateway {
+  /** route -> when it may be tried again after a 429 (in memory: a restart forgets it, which costs at most one call) */
+  private readonly cooldown = new Map<string, number>();
+
   constructor(private readonly opts: RoutedGatewayOptions) {}
 
   get configured(): boolean {
     return this.opts.routes.some((r) => this.opts.providers[r.provider]?.configured);
   }
 
+  /**
+   * A dynamic router (openrouter/free) picks its own model. For an image request its answer only counts if the model
+   * it picked is one of the configured vision models, so a text-only model can never claim it looked at the picture.
+   * shortcut: the known set is the configured vision routes; list more vision models there to widen it.
+   */
+  private readsImages(routeModel: string, returned: string | undefined): boolean {
+    const norm = (m: string) => m.toLowerCase().replace(/:free$/, "");
+    if (!returned || norm(returned) === norm(routeModel)) return !!returned || !routeModel.endsWith("/free");
+    return (this.opts.visionRoutes ?? []).some((r) => !r.model.endsWith("/free") && norm(returned).startsWith(norm(r.model)));
+  }
+
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     const attempts: ModelAttempt[] = [];
     const retries = this.opts.retries ?? 1;
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    for (const route of this.opts.routes) {
+    const now = this.opts.now ?? Date.now;
+    const image = hasImage(req);
+    const routes = image ? (this.opts.visionRoutes ?? []) : this.opts.routes;
+    const tag = image ? { imageInput: true } : {};
+    for (const route of routes) {
       const name = `${route.provider}:${route.model}`;
       const provider = this.opts.providers[route.provider];
       if (!provider?.configured) {
-        attempts.push({ model: name, ok: false, error: provider ? "provider has no API key" : "unknown provider", latencyMs: 0 });
+        attempts.push({ model: name, ok: false, error: provider ? "provider has no API key" : "unknown provider", errorKind: "no_key", latencyMs: 0, ...tag });
+        continue;
+      }
+      const until = this.cooldown.get(name) ?? 0;
+      if (until > now()) {
+        attempts.push({ model: name, ok: false, error: `skipped: rate limited until ${new Date(until).toISOString()}`, errorKind: "rate_limited", latencyMs: 0, ...tag });
         continue;
       }
       for (let tryNo = 0; tryNo <= retries; tryNo++) {
-        const started = Date.now();
+        const started = now();
         try {
-          const { message, usage } = await provider.once(route.model, req);
-          attempts.push({ model: name, ok: true, latencyMs: Date.now() - started, ...usage });
-          return { model: name, message, attempts };
+          const { message, usage, returnedModel, upstream } = await provider.once(route.model, req);
+          if (image && !this.readsImages(route.model, returnedModel)) {
+            throw new AttemptFailure(`answered by ${returnedModel ?? "an unnamed model"}, which is not a known vision model`, false, "rejected", 200);
+          }
+          attempts.push({ model: name, ok: true, httpStatus: 200, latencyMs: now() - started, ...usage, ...(returnedModel ? { returnedModel } : {}), ...(upstream ? { upstream } : {}), ...tag });
+          return { model: name, ...(returnedModel ? { returnedModel } : {}), message, attempts };
         } catch (err) {
-          const failure = err instanceof AttemptFailure ? err : new AttemptFailure(errorText(err), true);
-          attempts.push({ model: name, ok: false, error: failure.message, latencyMs: Date.now() - started });
+          const failure = err instanceof AttemptFailure ? err : new AttemptFailure(errorText(err), true, "network");
+          attempts.push({
+            model: name,
+            ok: false,
+            error: failure.message,
+            errorKind: failure.kind,
+            ...(failure.httpStatus !== undefined ? { httpStatus: failure.httpStatus } : {}),
+            latencyMs: now() - started,
+            ...tag
+          });
+          if (failure.kind === "rate_limited") this.cooldown.set(name, failure.retryAt ?? now() + 60_000);
           if (!failure.retryable) break; // this route refuses the request: go to the next one
           if (tryNo < retries) await sleep(500 * 2 ** tryNo);
         }
       }
     }
-    throw new ModelGatewayError(`No model answered (${attempts.map((a) => `${a.model}: ${a.error}`).join("; ")}).`, attempts);
+    const tried = attempts.map((a) => `${a.model}: ${a.error}`).join("; ");
+    if (image) {
+      throw new ModelGatewayError(
+        routes.length ? `The image could not be analysed: no vision model answered (${tried}).` : "The image could not be analysed: no vision model is configured.",
+        attempts,
+        "vision_unavailable"
+      );
+    }
+    throw new ModelGatewayError(`No model answered (${tried}).`, attempts);
   }
 }
 
@@ -298,6 +435,7 @@ export class RoutedGateway implements ModelGateway {
 export function createJarvisGateway(
   config: {
     JARVIS_MODEL_ROUTES: ModelRoute[];
+    JARVIS_VISION_ROUTES: ModelRoute[];
     JARVIS_LLM_TIMEOUT_MS: number;
     OPENROUTER_BASE_URL: string;
     OPENROUTER_API_KEY: string;
@@ -309,6 +447,7 @@ export function createJarvisGateway(
   const common = { timeoutMs: config.JARVIS_LLM_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) };
   return new RoutedGateway({
     routes: config.JARVIS_MODEL_ROUTES,
+    visionRoutes: config.JARVIS_VISION_ROUTES,
     providers: {
       openrouter: new ChatCompletionsProvider({ ...common, baseUrl: config.OPENROUTER_BASE_URL, apiKey: config.OPENROUTER_API_KEY }),
       agentrouter: new ResponsesProvider({ ...common, baseUrl: config.AGENTROUTER_BASE_URL, apiKey: config.AGENTROUTER_API_KEY })

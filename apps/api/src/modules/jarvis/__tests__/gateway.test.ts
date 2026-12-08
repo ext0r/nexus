@@ -54,7 +54,7 @@ describe("routed model gateway", () => {
     expect(sent[0]!.body).not.toHaveProperty("tools");
   });
 
-  it("retries a rate limit once, skips a route that refuses, and reports which route answered", async () => {
+  it("moves on after a rate limit, retries a 503 once, skips a route that refuses, and reports which route answered", async () => {
     const { gw, sent } = openRouterOnly([
       json(429, { error: { message: "rate limited" } }),
       json(503, { error: { message: "overloaded" } }),
@@ -62,13 +62,13 @@ describe("routed model gateway", () => {
       chatOk("From the second fallback.")
     ]);
     const res = await gw.complete(hi);
-    expect(sent.map((s) => s.body.model)).toEqual(["primary", "primary", "fallback-1", "fallback-2"]);
+    expect(sent.map((s) => s.body.model)).toEqual(["primary", "fallback-1", "fallback-1", "fallback-2"]);
     expect(res.model).toBe("openrouter:fallback-2");
-    expect(res.attempts.map((a) => [a.model, a.ok])).toEqual([
-      ["openrouter:primary", false],
-      ["openrouter:primary", false],
-      ["openrouter:fallback-1", false],
-      ["openrouter:fallback-2", true]
+    expect(res.attempts.map((a) => [a.model, a.ok, a.errorKind])).toEqual([
+      ["openrouter:primary", false, "rate_limited"],
+      ["openrouter:fallback-1", false, "unavailable"],
+      ["openrouter:fallback-1", false, "rejected"],
+      ["openrouter:fallback-2", true, undefined]
     ]);
     expect(res.attempts[2]!.error).toBe("HTTP 400: tools not supported");
   });
@@ -93,6 +93,7 @@ describe("routed model gateway", () => {
     const gw = createJarvisGateway(
       {
         JARVIS_MODEL_ROUTES: parseRoutes("agentrouter:gpt-6.2-sol,openrouter:google/gemini-4-hydrogen"),
+        JARVIS_VISION_ROUTES: [],
         JARVIS_LLM_TIMEOUT_MS: 1000,
         OPENROUTER_BASE_URL: "https://or.test/v1",
         OPENROUTER_API_KEY: "or-key",
@@ -119,7 +120,7 @@ describe("routed model gateway", () => {
       sleep: async () => {}
     });
     const err = (await gw.complete(hi).catch((e: unknown) => e)) as ModelGatewayError;
-    expect(err.attempts).toEqual([expect.objectContaining({ ok: false, error: "HTTP 200: not a JSON API response (HTML page, likely a firewall challenge)" })]);
+    expect(err.attempts).toEqual([expect.objectContaining({ ok: false, errorKind: "firewall_challenge", httpStatus: 200, error: "HTTP 200: not a JSON API response (HTML page, likely a firewall challenge)" })]);
   });
 
   it("records a route whose provider has no key instead of skipping it silently", async () => {
@@ -132,7 +133,7 @@ describe("routed model gateway", () => {
       }
     });
     const res = await gw2.complete(hi);
-    expect(res.attempts[0]).toEqual({ model: "agentrouter:gpt-6.2-sol", ok: false, error: "provider has no API key", latencyMs: 0 });
+    expect(res.attempts[0]).toEqual({ model: "agentrouter:gpt-6.2-sol", ok: false, error: "provider has no API key", errorKind: "no_key", latencyMs: 0 });
     expect(gw2.configured).toBe(true);
     expect(new RoutedGateway({ routes: [{ provider: "agentrouter", model: "m" }], providers: { agentrouter: new ResponsesProvider({ baseUrl: "x", apiKey: "", timeoutMs: 1 }) } }).configured).toBe(false);
   });
