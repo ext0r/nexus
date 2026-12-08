@@ -131,7 +131,8 @@ public class CompanionIntegrationTests(ITestOutputHelper output)
         var companionOnOwnerRoute = new HttpClient { BaseAddress = Url };
         companionOnOwnerRoute.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         companionOnOwnerRoute.DefaultRequestHeaders.Add("X-Nexus-Device-Id", "it-pc-0001");
-        Assert.Equal(403, (int)(await companionOnOwnerRoute.GetAsync("api/v1/jarvis/jobs")).StatusCode);
+        // unsigned, it is refused before the scope check (401); signed, the server suite shows 403 on every owner route
+        Assert.Equal(401, (int)(await companionOnOwnerRoute.GetAsync("api/v1/jarvis/jobs")).StatusCode);
 
         // 3. the live link: socket ready, then a read is delivered and reported over it, with no HTTPS polling
         var log = new ConcurrentQueue<string>();
