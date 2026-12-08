@@ -158,7 +158,7 @@ The database afterwards showed both commands at 1 attempt, the credential revoke
 **Not proven:**
 - With Qwen, no step had a "why" sentence (`reason` was empty on the cards).
 - Settings and the tray item have never been displayed.
-- Ctrl+Alt+End is registered when the window is created. After a `--tray` start the shortcut may not be registered until the window is first shown; the tray item always works.
+- Ctrl+Alt+End is registered when the window handle is created. A `--tray` start now creates the handle without showing the window (`main`, after `59d7213`). It has not been pressed in a live session. If another app owns the shortcut, registration fails silently; the tray item always works.
 - Cancel does not interrupt a running action. The two built actions finish within seconds.
 
 ## D2 command state machine (server built, 2026-12-08)
