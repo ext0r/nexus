@@ -2,7 +2,7 @@ import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { JarvisTool } from "./tools.js";
 
 /** Apps the PC may open; the desktop app keeps its own copy of this list and refuses anything else. */
-export const OPENABLE_APPS = ["notepad", "calculator", "paint", "explorer"] as const;
+export const OPENABLE_APPS = ["notepad", "calculator", "paint"] as const;
 
 const onPc = async (): Promise<never> => {
   throw new Error("Device tools run on the PC, through the command queue.");

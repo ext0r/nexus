@@ -152,7 +152,7 @@ Code: `device-commands.ts`, `device-tools.ts`, `companion.routes.ts` and `jobs.t
 
 **Tools (protocol proof only):**
 - `pc_disk_usage`: scope `pc:read`, read.
-- `pc_open_app`: scope `pc:control`, a change, reversible ("close it"). Allowlist: notepad, calculator, paint, explorer.
+- `pc_open_app`: scope `pc:control`, a change, reversible ("close it"). Allowlist: notepad, calculator, paint (explorer is left out: it is always running, so a new process can not prove it opened).
 - A scope the owner never set defaults to approval for changes; it is never allowed by default.
 - Both tools are registered only when `JARVIS_COMPANION_ENABLED=true`.
 - A skill dry run drops the device flag, so it never reaches the PC (tested).
