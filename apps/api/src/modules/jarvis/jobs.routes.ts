@@ -5,7 +5,7 @@ import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { JarvisRepository } from "./conversations.js";
-import { decideStep, resolveUncertain, type DecideResult, type JobRecord, type JobRepository, type StepRecord } from "./jobs.js";
+import { decideStep, holdsPrivateContext, resolveUncertain, type DecideResult, type JobRecord, type JobRepository, type StepRecord } from "./jobs.js";
 import type { PermissionLevel, PermissionStore } from "./permissions.js";
 import type { JarvisScope, ToolRegistry } from "./tools.js";
 import { SkillError, type SkillRepository } from "./skills.js";
@@ -142,7 +142,8 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
         tool: tool ? { description: tool.description, scope: tool.scope, reversible: tool.sideEffect ? (tool.reversible ?? null) : "Nothing changes." } : null
       };
     });
-    return { job: jobDto(job), steps };
+    // private: planned by the private model only, memory off (the privacy boundary in jobs.ts)
+    return { job: { ...jobDto(job), privateContext: holdsPrivateContext(steps) }, steps };
   });
 
   // pause and resume take effect between steps: a running tool finishes first

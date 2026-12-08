@@ -7,6 +7,7 @@ import { ModelGatewayError, type ModelGateway, type ModelMessage, type ToolCall 
 import type { PermissionEngine, PermissionLevel, PermissionStore } from "./permissions.js";
 import { validateArgs, type JarvisScope, type JarvisTool, type ToolRegistry } from "./tools.js";
 import { COMMAND_FINAL, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
+import { ANTHROPIC_MODEL } from "./anthropic-provider.js";
 
 export type JobState =
   | "QUEUED"
@@ -138,6 +139,18 @@ export type Publish = (userId: string, type: string, payload: Record<string, unk
 
 const MAX_STEPS = 12;
 const MAX_TOOL_RESULT = 6000;
+
+/**
+ * Privacy boundary (docs/JARVIS_DESKTOP_COMPANION.md): once one of these tools has returned its result, the Job holds
+ * text derived from the owner's screen. From then on it is planned by PRIVATE_ROUTE only, never a fallback, and its
+ * memory tools are off, so nothing of it is embedded or stored as a memory. Derived from the saved steps, so it
+ * survives a restart.
+ */
+export const PRIVATE_CONTEXT_TOOLS: ReadonlySet<string> = new Set(["pc_screenshot"]);
+export const PRIVATE_ROUTE = `anthropic:${ANTHROPIC_MODEL}`;
+export const holdsPrivateContext = (steps: Array<Pick<StepRecord, "toolId" | "status">>): boolean =>
+  steps.some((s) => s.status === "succeeded" && PRIVATE_CONTEXT_TOOLS.has(s.toolId));
+const isMemoryTool = (tool: JarvisTool | undefined): boolean => tool?.scope.startsWith("memory:") === true;
 export const APPROVAL_TTL_MS = 15 * 60_000;
 
 const JOB_PROMPT = `You are Jarvis, the owner's AI agent inside Nexus, working on a Job: an objective you complete with tools.
@@ -240,7 +253,7 @@ export class JobRunner {
 
       const next = steps.find((s) => s.status === "planned" || s.status === "approved");
       if (next) {
-        if (await this.execute(job, next)) return;
+        if (await this.execute(job, next, steps)) return;
         continue;
       }
       if (steps.length >= MAX_STEPS) return this.finish(job, "FAILED", `Stopped after ${MAX_STEPS} steps without finishing.`);
@@ -281,11 +294,17 @@ export class JobRunner {
   }
 
   /** Returns true when the Job has to wait. */
-  private async execute(job: JobRecord, step: StepRecord): Promise<boolean> {
+  private async execute(job: JobRecord, step: StepRecord, steps: StepRecord[]): Promise<boolean> {
     const { repo } = this.deps;
     const tool = (await this.tools(job)).get(step.toolId);
     if (!tool) {
       await this.complete(job, step, { status: "failed", error: `Unknown tool ${step.toolId}.` }, { error: `Unknown tool ${step.toolId}.` });
+      return false;
+    }
+    if (isMemoryTool(tool) && holdsPrivateContext(steps)) {
+      // the model may still name a memory tool it saw earlier: refused here as well as left out of its tool list
+      const error = "Memory is off for this Job: it holds private screen content, which is never embedded or saved as a memory.";
+      await this.complete(job, step, { status: "failed", error }, { error });
       return false;
     }
 
@@ -434,12 +453,30 @@ export class JobRunner {
   private async plan(job: JobRecord, steps: StepRecord[], tools: ToolRegistry): Promise<boolean> {
     await this.deps.repo.updateJob(job.id, { state: "PLANNING" });
     this.publish(job, "jarvis.job", { state: "PLANNING" });
+    const privateJob = holdsPrivateContext(steps);
+    const specs = privateJob ? tools.specs().filter((s) => !isMemoryTool(tools.get(s.function.name))) : tools.specs();
     let res;
     try {
-      res = await this.deps.gateway.complete({ messages: [{ role: "system", content: JOB_PROMPT }, ...job.transcript], tools: tools.specs(), maxTokens: 1500, priority: job.dryRun ? "background" : "interactive" });
+      res = await this.deps.gateway.complete({
+        messages: [{ role: "system", content: JOB_PROMPT }, ...job.transcript],
+        tools: specs,
+        maxTokens: 1500,
+        priority: job.dryRun ? "background" : "interactive",
+        ...(privateJob ? { onlyRoutes: [PRIVATE_ROUTE] } : {})
+      });
       await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", res.attempts);
     } catch (err) {
       if (err instanceof ModelGatewayError) await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", err.attempts);
+      const refused = err instanceof ModelGatewayError && err.attempts.some((a) => a.errorKind === "refused");
+      if (privateJob && !refused) {
+        // no other model may read this Job: wait for the owner to resume it once the private model is back
+        const outcome = `Paused: this Job holds private screen content, which only ${PRIVATE_ROUTE} may read, and that model did not answer. ` +
+          "Nothing was sent to another model. Resume the Job to try again.";
+        await this.deps.repo.updateJob(job.id, { state: "PAUSED", pauseRequested: true, outcome });
+        await this.deps.repo.audit({ userId: job.userId, jobId: job.id, event: "job_paused", detail: { why: "private model unavailable" } });
+        this.publish(job, "jarvis.job", { state: "PAUSED", outcome });
+        return true;
+      }
       await this.finish(job, "FAILED", err instanceof Error ? err.message : "No model answered.");
       return true;
     }

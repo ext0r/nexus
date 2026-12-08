@@ -43,6 +43,8 @@ export interface CompletionRequest {
   temperature?: number;
   /** background work (skill tests, upkeep) may not use the share of a capped route kept for the owner's own requests */
   priority?: QuotaPriority;
+  /** private context ("provider:model" names): only these routes may see the request; none left fails without sending */
+  onlyRoutes?: string[];
 }
 
 /** Why an attempt failed, so a provider problem is never mistaken for a model answer. */
@@ -99,7 +101,7 @@ export class ModelGatewayError extends Error {
     message: string,
     readonly attempts: ModelAttempt[],
     /** vision_unavailable: the request had an image and no vision model read it */
-    readonly kind: "no_model" | "vision_unavailable" = "no_model"
+    readonly kind: "no_model" | "vision_unavailable" | "private_unavailable" = "no_model"
   ) {
     super(message);
   }
@@ -413,7 +415,8 @@ export class RoutedGateway implements ModelGateway {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const now = this.opts.now ?? Date.now;
     const image = hasImage(req);
-    const routes = image ? (this.opts.visionRoutes ?? []) : this.opts.routes;
+    const all = image ? (this.opts.visionRoutes ?? []) : this.opts.routes;
+    const routes = req.onlyRoutes ? all.filter((r) => req.onlyRoutes!.includes(`${r.provider}:${r.model}`)) : all;
     const tag = image ? { imageInput: true } : {};
     routes: for (const route of routes) {
       const name = `${route.provider}:${route.model}`;
@@ -479,6 +482,14 @@ export class RoutedGateway implements ModelGateway {
       }
     }
     const tried = attempts.map((a) => `${a.model}: ${a.error}`).join("; ");
+    if (req.onlyRoutes) {
+      // a private request never falls through to the other routes
+      throw new ModelGatewayError(
+        routes.length ? `The private model did not answer (${tried}); no other model was asked.` : `No private model is configured (${req.onlyRoutes.join(", ")}); nothing was sent.`,
+        attempts,
+        "private_unavailable"
+      );
+    }
     if (image) {
       throw new ModelGatewayError(
         routes.length ? `The image could not be analysed: no vision model answered (${tried}).` : "The image could not be analysed: no vision model is configured.",
