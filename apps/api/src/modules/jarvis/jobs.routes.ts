@@ -23,6 +23,7 @@ const jobDto = (j: JobRecord) => ({
   conversationId: j.conversationId,
   skillVersionId: j.skillVersionId,
   dryRun: j.dryRun,
+  pauseRequested: j.pauseRequested,
   createdAt: j.createdAt.toISOString(),
   updatedAt: j.updatedAt.toISOString(),
   finishedAt: j.finishedAt?.toISOString() ?? null
@@ -128,8 +129,33 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
   app.get("/api/v1/jarvis/jobs/:id", { preHandler: requireClient, schema: { params: IdParams } }, async (request) => {
     const job = await deps.jobs.getJob((request.params as { id: string }).id, request.auth!.userId);
     if (!job) throw new AppHttpError(404, "JARVIS_JOB_NOT_FOUND", "Job not found.");
-    return { job: jobDto(job), steps: (await deps.jobs.listSteps(job.id)).map(stepDto) };
+    // for approval cards: the model's own words next to each tool call, and what the tool is, from code
+    const reasons = new Map<string, string>();
+    for (const m of job.transcript) {
+      if (m.role === "assistant" && m.tool_calls && typeof m.content === "string" && m.content.trim()) for (const c of m.tool_calls) reasons.set(c.id, m.content.trim().slice(0, 600));
+    }
+    const steps = (await deps.jobs.listSteps(job.id)).map((s) => {
+      const tool = deps.tools.get(s.toolId);
+      return {
+        ...stepDto(s),
+        reason: reasons.get(s.toolCallId) ?? null,
+        tool: tool ? { description: tool.description, scope: tool.scope, reversible: tool.sideEffect ? (tool.reversible ?? null) : "Nothing changes." } : null
+      };
+    });
+    return { job: jobDto(job), steps };
   });
+
+  // pause and resume take effect between steps: a running tool finishes first
+  for (const action of ["pause", "resume"] as const) {
+    app.post(`/api/v1/jarvis/jobs/:id/${action}`, { preHandler: requireClient, schema: { params: IdParams } }, async (request) => {
+      const userId = request.auth!.userId;
+      const jobId = (request.params as { id: string }).id;
+      if (!(await deps.jobs.requestPause(userId, jobId, action === "pause"))) throw new AppHttpError(409, "JARVIS_JOB_FINISHED", "That Job is finished or does not exist.");
+      await deps.jobs.audit({ userId, jobId, event: action === "pause" ? "job_paused" : "job_resumed" });
+      await deps.enqueueJob(jobId);
+      return { job: jobDto((await deps.jobs.getJob(jobId, userId))!) };
+    });
+  }
 
   app.post(
     "/api/v1/jarvis/jobs/:id/approve",

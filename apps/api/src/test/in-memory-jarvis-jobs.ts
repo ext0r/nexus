@@ -20,7 +20,7 @@ export class InMemoryJobRepository implements JobRepository {
   async createJob(input: NewJob) {
     const at = new Date();
     const job: JobRecord = {
-      id: randomUUID(), state: "QUEUED", outcome: null, model: null, cancelRequested: false, createdAt: at, updatedAt: at, finishedAt: null,
+      id: randomUUID(), state: "QUEUED", outcome: null, model: null, cancelRequested: false, pauseRequested: false, createdAt: at, updatedAt: at, finishedAt: null,
       ...input, skillVersionId: input.skillVersionId ?? null, skillInputs: input.skillInputs ?? null, dryRun: input.dryRun ?? false
     };
     this.jobs.push(job);
@@ -78,6 +78,14 @@ export class InMemoryJobRepository implements JobRepository {
     }
     for (const id of ids) await this.updateJob(id, { state: "OBSERVING" });
     return [...ids];
+  }
+
+  async requestPause(userId: string, jobId: string, pause: boolean) {
+    const j = this.jobs.find((x) => x.userId === userId && x.id === jobId && !["COMPLETED", "FAILED", "CANCELLED"].includes(x.state));
+    if (!j) return false;
+    j.pauseRequested = pause;
+    if (!pause && j.state === "PAUSED") j.state = "OBSERVING";
+    return true;
   }
 
   async requestCancel(userId: string, jobId?: string) {

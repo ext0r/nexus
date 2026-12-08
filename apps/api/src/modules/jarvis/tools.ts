@@ -42,6 +42,8 @@ export interface JarvisTool {
   alsoReads?: JarvisScope[];
   /** changes something outside Jarvis: needs approval at first, is checked afterwards, and is never replayed blindly */
   sideEffect: boolean;
+  /** for side-effect tools: how the owner can undo it, declared in code; absent = not known to be reversible */
+  reversible?: string;
   timeoutMs: number;
   run(userId: string, args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;
   /** reads the change back; required for every side-effect tool */
@@ -117,6 +119,7 @@ export function assistantTools(deps: AssistantToolDeps): JarvisTool[] {
     tool("list_reminders", "reminders:read"),
     tool("update_email", "mail:write", {
       sideEffect: true,
+      reversible: "Yes: the read, star and archive flags can be set back.",
       async verify(userId, args) {
         const detail = await deps.mailRepo?.getThreadDetail(String(args.thread_id ?? "").trim(), userId);
         if (!detail) return { ok: false, evidence: "The thread could not be read back." };
@@ -133,6 +136,7 @@ export function assistantTools(deps: AssistantToolDeps): JarvisTool[] {
     }),
     tool("track_package", "packages:write", {
       sideEffect: true,
+      reversible: "Yes: the package can be archived or removed from Packages.",
       timeoutMs: 45_000,
       async verify(userId, args) {
         const wanted = String(args.tracking_number ?? "").replace(/\s+/g, "").toUpperCase();
@@ -143,6 +147,7 @@ export function assistantTools(deps: AssistantToolDeps): JarvisTool[] {
     }),
     tool("add_reminder", "reminders:write", {
       sideEffect: true,
+      reversible: "Yes: the reminder can be deleted from Tasks.",
       timeoutMs: 15_000,
       async verify(userId, args) {
         const title = String(args.title ?? "").trim().slice(0, 200);

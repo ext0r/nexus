@@ -1,0 +1,1 @@
+ALTER TABLE "jarvis_jobs" ADD COLUMN "pause_requested" boolean DEFAULT false NOT NULL;

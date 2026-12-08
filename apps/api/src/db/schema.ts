@@ -679,6 +679,8 @@ export const jarvisJobs = pgTable(
     outcome: text("outcome"),
     model: text("model"),
     cancelRequested: boolean("cancel_requested").notNull().default(false),
+    /** the owner paused the Job: the runner stops between steps until it is resumed */
+    pauseRequested: boolean("pause_requested").notNull().default(false),
     // a Job that runs a skill: the exact version (so a resumed Job uses the same tools), its inputs, and whether it is a test
     skillVersionId: uuid("skill_version_id"),
     skillInputs: jsonb("skill_inputs"),

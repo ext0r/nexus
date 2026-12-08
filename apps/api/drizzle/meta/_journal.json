@@ -113,6 +113,13 @@
       "when": 1796757079779,
       "tag": "0015_jarvis_quota",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796757396621,
+      "tag": "0016_jarvis_job_pause",
+      "breakpoints": true
     }
   ]
 }

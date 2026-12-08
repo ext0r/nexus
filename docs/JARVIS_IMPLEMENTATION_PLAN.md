@@ -49,8 +49,9 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | `0013_jarvis_memory` | `CREATE EXTENSION vector`, `jarvis_memories`, full-text indexes on memories and `jarvis_messages` | `DROP TABLE jarvis_memories; DROP INDEX jarvis_messages_fts_idx; DROP EXTENSION vector;` |
 | `0014_jarvis_skills` | `jarvis_skills`, `jarvis_skill_versions`, 3 columns on `jarvis_jobs` | `DROP TABLE jarvis_skill_versions, jarvis_skills; ALTER TABLE jarvis_jobs DROP COLUMN skill_version_id, DROP COLUMN skill_inputs, DROP COLUMN dry_run;` |
 | `0015_jarvis_quota` | `jarvis_quota_events`, `jarvis_quota_blocks` (Gemini request count shared by all processes) | `DROP TABLE jarvis_quota_events, jarvis_quota_blocks;` |
+| `0016_jarvis_job_pause` | `jarvis_jobs.pause_requested` (boolean, default false) | `ALTER TABLE jarvis_jobs DROP COLUMN pause_requested;` |
 
-All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0015 together.
+All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0016 together.
 
 ### 2026-12-08: Milestone 2, step 1 (Jobs, tools, permissions, audit)
 
