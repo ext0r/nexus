@@ -49,6 +49,26 @@ public sealed class CompanionAgentTests : IDisposable
         public Task<int> EmergencyStopAsync(CancellationToken ct) { Calls.Add("stop"); return Task.FromResult(1); }
         public Task<CompanionStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new CompanionStatus("d", "PC", RotateFrom.AddDays(7), RotateFrom));
         public Task<CompanionRotated> RotateAsync(CancellationToken ct) { Calls.Add("rotate"); return Task.FromResult(new CompanionRotated("nx_dev_new", DateTimeOffset.UtcNow.AddDays(30))); }
+        public Exception? UploadFails;
+        public byte[]? Uploaded;
+        public Task UploadScreenshotAsync(string id, int attempt, byte[] jpeg, int? screen, CancellationToken ct)
+        {
+            Calls.Add($"screenshot {id} #{attempt} screen={screen?.ToString() ?? "all"}");
+            Uploaded = jpeg;
+            return UploadFails is { } e ? Task.FromException(e) : Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Takes a "screenshot": fixed bytes standing in for the real capture.</summary>
+    private sealed class ShotExecutor(Func<bool>? onRun = null) : ICommandExecutor
+    {
+        public static readonly byte[] Image = [0xFF, 0xD8, 0xFF, .. System.Text.Encoding.ASCII.GetBytes("UNIQUE-SCREEN-PIXELS-7f3a"), 0xFF, 0xD9];
+        public string? Refusal(string kind, JsonElement input) => null;
+        public Task<CommandOutcome> RunAsync(string kind, JsonElement input, CancellationToken ct)
+        {
+            onRun?.Invoke();
+            return Task.FromResult(new CommandOutcome(true, new ScreenshotCapture(Image, 1), null));
+        }
     }
 
     private sealed class FakeExecutor : ICommandExecutor
@@ -272,5 +292,105 @@ public sealed class CompanionAgentTests : IDisposable
         Assert.NotNull(x.Refusal("pc_open_app", JsonDocument.Parse("{\"app\":\"cmd\"}").RootElement));
         Assert.NotNull(x.Refusal("pc_open_app", JsonDocument.Parse("{}").RootElement));
         Assert.NotNull(x.Refusal("run_shell", JsonDocument.Parse("{}").RootElement));
+    }
+
+    private (CompanionAgent agent, FakeApi api) MakeShot(Func<bool>? onRun = null, Func<bool>? control = null)
+    {
+        var api = new FakeApi();
+        return (new CompanionAgent(api, new CommandJournal(JournalPath), new ShotExecutor(onRun), control ?? (() => true), (_, _) => { }), api);
+    }
+
+    [Fact]
+    public async Task A_screenshot_is_uploaded_once_and_never_written_to_the_journal()
+    {
+        var (agent, api) = MakeShot();
+        api.Polls.Enqueue([Cmd("s", "pc_screenshot")]);
+        await agent.RunOnceAsync(default);
+        Assert.Equal(["poll", "ack s #1", "start s #1", "screenshot s #1 screen=1"], api.Calls); // no result: the server records it
+        Assert.Equal(ShotExecutor.Image, api.Uploaded);
+        Assert.Equal("reported", new CommandJournal(JournalPath).Get("job:s")!.State);
+        Assert.DoesNotContain("UNIQUE-SCREEN-PIXELS", File.ReadAllText(JournalPath));
+        Assert.DoesNotContain(Convert.ToBase64String(ShotExecutor.Image)[4..20], File.ReadAllText(JournalPath));
+        // the next poll does not run or upload it again
+        api.Polls.Enqueue([Cmd("s", "pc_screenshot")]);
+        await agent.RunOnceAsync(default);
+        Assert.Single(api.Calls, c => c.StartsWith("screenshot"));
+    }
+
+    [Fact]
+    public async Task A_refused_or_cancelled_upload_was_settled_by_the_server_and_is_not_reported_again()
+    {
+        var (agent, api) = MakeShot();
+        api.UploadFails = new NexusApiException(409, "COMMAND_CANCELLED", "cancelled");
+        api.Polls.Enqueue([Cmd("s", "pc_screenshot")]);
+        await agent.RunOnceAsync(default);
+        Assert.DoesNotContain(api.Calls, c => c.StartsWith("result"));
+        Assert.Equal("reported", new CommandJournal(JournalPath).Get("job:s")!.State);
+    }
+
+    [Fact]
+    public async Task An_upload_that_did_not_get_through_is_reported_as_a_failure_without_the_image()
+    {
+        var (agent, api) = MakeShot();
+        api.UploadFails = new HttpRequestException("offline");
+        api.Polls.Enqueue([Cmd("s", "pc_screenshot")]);
+        await agent.RunOnceAsync(default);
+        Assert.Equal("result s False", api.Calls[^1]);
+        Assert.DoesNotContain("UNIQUE-SCREEN-PIXELS", File.ReadAllText(JournalPath));
+    }
+
+    [Fact]
+    public async Task An_emergency_stop_during_the_capture_drops_the_screenshot_on_this_PC()
+    {
+        var stopped = false;
+        var (agent, api) = MakeShot(onRun: () => stopped = true, control: () => !stopped);
+        api.Polls.Enqueue([Cmd("s", "pc_screenshot")]);
+        await agent.RunOnceAsync(default);
+        Assert.DoesNotContain(api.Calls, c => c.StartsWith("screenshot"));
+        Assert.Null(api.Uploaded);
+        Assert.Equal("result s False", api.Calls[^1]);
+    }
+
+    [Fact]
+    public void Screenshots_are_fitted_for_the_vision_model_and_a_missing_screen_is_refused()
+    {
+        using var wide = new System.Drawing.Bitmap(5120, 1440);
+        using (var g = System.Drawing.Graphics.FromImage(wide)) g.Clear(System.Drawing.Color.SteelBlue);
+        using var ms = new MemoryStream();
+        wide.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+        var fitted = ScreenshotImage.ForVision(ms.ToArray());
+        using var back = new System.Drawing.Bitmap(new MemoryStream(fitted));
+        Assert.Equal((2560, 720), (back.Width, back.Height));
+        Assert.True(fitted.Length <= ScreenshotImage.MaxBytes);
+
+        var x = new LocalExecutor();
+        Assert.Null(x.Refusal("pc_screenshot", JsonDocument.Parse("{}").RootElement));
+        Assert.Null(x.Refusal("pc_screenshot", JsonDocument.Parse("{\"screen\":0}").RootElement));
+        Assert.NotNull(x.Refusal("pc_screenshot", JsonDocument.Parse("{\"screen\":15}").RootElement)); // no PC here has 16 screens
+        Assert.NotNull(x.Refusal("pc_screenshot", JsonDocument.Parse("{\"screen\":\"0\"}").RootElement));
+    }
+
+    /// <summary>The real capture on this PC's desktop (in memory only; nothing is saved or sent).</summary>
+    [Fact]
+    [Trait("Category", "Desktop")]
+    public async Task Captures_the_real_desktop_per_monitor_DPI_and_each_screen()
+    {
+        var x = new LocalExecutor();
+        var all = await x.RunAsync("pc_screenshot", JsonDocument.Parse("{}").RootElement, default);
+        Assert.True(all.Ok, all.Error);
+        var shot = Assert.IsType<ScreenshotCapture>(all.Result);
+        Assert.Equal([0xFF, 0xD8, 0xFF], shot.Jpeg[..3]);
+        using var img = new System.Drawing.Bitmap(new MemoryStream(shot.Jpeg));
+        Assert.True(Math.Max(img.Width, img.Height) <= ScreenshotImage.MaxSide);
+        var screens = RemoteControlAgent.ListScreens();
+        for (var i = 0; i < screens.Count; i++)
+        {
+            var one = await x.RunAsync("pc_screenshot", JsonDocument.Parse($"{{\"screen\":{i}}}").RootElement, default);
+            Assert.True(one.Ok, one.Error);
+            using var s = new System.Drawing.Bitmap(new MemoryStream(((ScreenshotCapture)one.Result!).Jpeg));
+            // real pixels (per-monitor DPI): the screen's own size, or fitted to MaxSide keeping its shape
+            var expected = Math.Min(1.0, (double)ScreenshotImage.MaxSide / Math.Max(screens[i].Width, screens[i].Height));
+            Assert.Equal((int)Math.Round(screens[i].Width * expected), s.Width);
+        }
     }
 }

@@ -474,6 +474,9 @@ public sealed class CompanionConnection : ICompanionApi, IDisposable
     public Task<int> EmergencyStopAsync(CancellationToken ct) => Via(
         async s => (await s.RequestAsync("emergency_stop", null, ct)).GetProperty("cancelled").GetInt32(), () => _http.EmergencyStopAsync(ct));
 
+    // a screenshot is far over the socket's message size: always HTTPS
+    public Task UploadScreenshotAsync(string id, int attempt, byte[] jpeg, int? screen, CancellationToken ct) => _http.UploadScreenshotAsync(id, attempt, jpeg, screen, ct);
+
     // credential housekeeping stays on HTTPS
     public Task<CompanionStatus> StatusAsync(CancellationToken ct) => _http.StatusAsync(ct);
     public Task<CompanionRotated> RotateAsync(CancellationToken ct) => _http.RotateAsync(ct);

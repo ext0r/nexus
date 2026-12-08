@@ -65,6 +65,11 @@ public interface ICompanionApi
     Task<CompanionRotated> RotateAsync(CancellationToken ct);
     /// <summary>Emergency stop from this PC: the server cancels the owner's Jobs. Returns how many.</summary>
     Task<int> EmergencyStopAsync(CancellationToken ct);
+    /// <summary>
+    /// D4: the screenshot of this delivery of a running pc_screenshot command, once, over HTTPS (far over the socket's
+    /// message size). The server checks and analyses it and records the outcome itself; it keeps no image.
+    /// </summary>
+    Task UploadScreenshotAsync(string id, int attempt, byte[] jpeg, int? screen, CancellationToken ct);
 }
 
 /// <summary>
@@ -132,6 +137,8 @@ public sealed class CompanionClient : ICompanionApi, IDisposable
     public Task<CompanionRotated> RotateAsync(CancellationToken ct) => SendAsync<CompanionRotated>("rotate", null, ct);
     public async Task<int> EmergencyStopAsync(CancellationToken ct) => (await SendAsync<JsonElement>("stop", null, ct)).GetProperty("cancelled").GetInt32();
     public Task<WsTicket> WsTicketAsync(CancellationToken ct) => SendAsync<WsTicket>("ws-ticket", null, ct);
+    public Task UploadScreenshotAsync(string id, int attempt, byte[] jpeg, int? screen, CancellationToken ct) =>
+        SendAsync<JsonElement>(C(id) + "/screenshot", new { attempt, screen, image = Convert.ToBase64String(jpeg) }, ct);
 
     public void Dispose() => _http.Dispose();
 }
@@ -182,6 +189,41 @@ public sealed class CommandJournal
     }
 }
 
+/// <summary>A screenshot taken for Jarvis: uploaded once by the agent, never written to the journal.</summary>
+public sealed record ScreenshotCapture(byte[] Jpeg, int? Screen);
+
+/// <summary>Fits a screenshot for the vision model: at most MaxSide pixels on the long edge and MaxBytes as JPEG.</summary>
+public static class ScreenshotImage
+{
+    // shortcut: one size for every layout; several monitors captured together get small text, so ask for one screen
+    public const int MaxSide = 2560;
+    public const int MaxBytes = 4_500_000; // the server takes 5 MB
+
+    public static byte[] ForVision(byte[] jpeg)
+    {
+        using var src = new System.Drawing.Bitmap(new MemoryStream(jpeg));
+        var scale = Math.Min(1.0, (double)MaxSide / Math.Max(src.Width, src.Height));
+        if (scale >= 1.0 && jpeg.Length <= MaxBytes) return jpeg;
+        int w = Math.Max(16, (int)Math.Round(src.Width * scale)), h = Math.Max(16, (int)Math.Round(src.Height * scale));
+        using var dst = new System.Drawing.Bitmap(w, h);
+        using (var g = System.Drawing.Graphics.FromImage(dst))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(src, 0, 0, w, h);
+        }
+        var codec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+        foreach (var quality in new long[] { 85, 70, 55 })
+        {
+            using var p = new System.Drawing.Imaging.EncoderParameters(1);
+            p.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+            using var ms = new MemoryStream();
+            dst.Save(ms, codec, p);
+            if (ms.Length <= MaxBytes) return ms.ToArray();
+        }
+        throw new InvalidOperationException("The screenshot is too large to send.");
+    }
+}
+
 public interface ICommandExecutor
 {
     /// <summary>null when this PC runs the command; otherwise why it refuses.</summary>
@@ -210,12 +252,34 @@ public sealed class LocalExecutor : ICommandExecutor
     public string? Refusal(string kind, JsonElement input) => Elevated() ? "Nexus is running as administrator; Jarvis never acts elevated" : kind switch
     {
         "pc_disk_usage" => null,
+        "pc_screenshot" => ScreenIndex(input, out _) ? null : "That screen does not exist on this PC",
         "pc_open_app" => input.TryGetProperty("app", out var a) && a.ValueKind == JsonValueKind.String && Apps.ContainsKey(a.GetString()!) ? null : "That app is not on this PC's allowlist",
         _ => $"This PC does not know the command {kind}"
     };
 
+    /// <summary>No screen asked = all screens together; otherwise an index of a screen this PC has.</summary>
+    internal static bool ScreenIndex(JsonElement input, out int? screen)
+    {
+        screen = null;
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("screen", out var s) || s.ValueKind == JsonValueKind.Null) return true;
+        if (s.ValueKind != JsonValueKind.Number || !s.TryGetInt32(out var i) || i < 0 || i >= RemoteControlAgent.ListScreens().Count) return false;
+        screen = i;
+        return true;
+    }
+
     public async Task<CommandOutcome> RunAsync(string kind, JsonElement input, CancellationToken ct)
     {
+        if (kind == "pc_screenshot")
+        {
+            ScreenIndex(input, out var screen);
+            // the remote-control capture: per-monitor DPI, real pixels, one screen or all of them
+            try { return new CommandOutcome(true, new ScreenshotCapture(ScreenshotImage.ForVision(RemoteControlAgent.Capture(screen)), screen), null); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or System.Runtime.InteropServices.ExternalException or ArgumentException)
+            {
+                // the desktop is locked, on the secure desktop, or has no screen to read
+                return new CommandOutcome(false, null, "The screen is locked or unavailable; no screenshot was taken.");
+            }
+        }
         if (kind == "pc_disk_usage")
         {
             var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
@@ -377,11 +441,39 @@ public sealed class CompanionAgent : IDisposable
             try { outcome = await _executor.RunAsync(cmd.Kind, cmd.Input, timeout.Token); }
             catch (Exception ex) { outcome = new CommandOutcome(false, null, ex.Message); }
         }
+        if (outcome.Result is ScreenshotCapture shot)
+        {
+            if (await UploadAsync(cmd, shot, ct)) return;
+            outcome = _controlAllowed() ? new CommandOutcome(false, null, "The screenshot could not be uploaded.") : new CommandOutcome(false, null, "Stopped on this PC; the screenshot was discarded.");
+        }
         if (outcome.Error is { Length: > 900 }) outcome = outcome with { Error = outcome.Error[..900] }; // the server takes at most 1000
         var result = outcome.Result is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(outcome.Result);
         _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "finished", outcome.Ok, result, outcome.Error, cmd.Attempt));
-        if (cmd.Kind != "pc_disk_usage") _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
+        if (cmd.Kind is not ("pc_disk_usage" or "pc_screenshot")) _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
         await ReportAsync(_journal.Get(cmd.Key)!, ct);
+    }
+
+    /// <summary>
+    /// Sends a screenshot once. true = the server has it, or settled the command itself (cancelled, image refused);
+    /// either way the server records the outcome and the image goes no further. false = not sent.
+    /// </summary>
+    private async Task<bool> UploadAsync(CompanionCommand cmd, ScreenshotCapture shot, CancellationToken ct)
+    {
+        if (!_controlAllowed()) return false; // emergency stop while capturing: the image is dropped here
+        _notify("Jarvis took a screenshot", "You approved it in Nexus. It is analysed and not kept.");
+        try
+        {
+            await _api.UploadScreenshotAsync(cmd.Id, cmd.Attempt, shot.Jpeg, shot.Screen, ct);
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "reported", true, Attempt: cmd.Attempt));
+            return true;
+        }
+        catch (NexusApiException ex) when (ex.Status is 409 or 422)
+        {
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "reported", false, Error: ex.Code, Attempt: cmd.Attempt));
+            return true;
+        }
+        catch (NexusApiException ex) when (MeansEnrollAgain(ex)) { throw; }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { return false; }
     }
 
     private async Task ReportAsync(CommandJournal.Entry e, CancellationToken ct)

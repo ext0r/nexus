@@ -210,6 +210,24 @@ public class CompanionIntegrationTests(ITestOutputHelper output)
         Assert.Contains("declined", after.Error);
         Assert.Equal(3, exec.Runs);
 
+        // 8b. D4: a real screenshot of this PC's desktop (approved), uploaded over HTTPS and read by Claude Haiku 5.5.
+        // Only the step state and the answer's length are printed: the screen is private.
+        var look = await owner.CreateJobAsync("Use the pc_screenshot tool once to look at this PC's screen, then tell me in one sentence which applications are visible. Do nothing else.", null);
+        var asks = await WaitAsync(owner, look.Job.Id, d => d.Job.State == "AWAITING_APPROVAL" || JobWatch.IsFinished(d.Job.State));
+        var shotStep = Assert.Single(asks.Steps, st => st.Status == "awaiting_approval");
+        Assert.Equal("pc_screenshot", shotStep.ToolId);
+        Assert.Equal("pc:screen", shotStep.Tool?.Scope);
+        await owner.DecideStepAsync(look.Job.Id, shotStep.Id, true, shotStep.InputDigest);
+        var viewer = new CompanionAgent(companion, new CommandJournal(journalPath), new LocalExecutor(), () => true, (t, b) => output.WriteLine($"notify: {t}"));
+        var seen = await WaitAsync(owner, look.Job.Id, d => JobWatch.IsFinished(d.Job.State), () => viewer.RunOnceAsync(default));
+        foreach (var st in seen.Steps) output.WriteLine($"vision step {st.ToolId} {st.Status} error={st.Error ?? "(none)"}");
+        Assert.Equal("COMPLETED", seen.Job.State);
+        Assert.Contains(seen.Steps, st => st.ToolId == "pc_screenshot" && st.Status == "succeeded");
+        Assert.False(string.IsNullOrWhiteSpace(seen.Job.Outcome));
+        output.WriteLine($"vision answer: {seen.Job.Outcome!.Length} chars, model {seen.Job.Model}");
+        Assert.DoesNotContain("pixels", File.ReadAllText(journalPath), StringComparison.OrdinalIgnoreCase);
+        Assert.True(new FileInfo(journalPath).Length < 64_000); // no image in the journal
+
         // 9. test 22: revoked in the Security Center while the socket is up: closed at once; the owner stays signed in
         await Until(() => link.State == CompanionLinkState.Connected, "socket before revoke", 90);
         await owner.RevokeDeviceAsync(rowId);
