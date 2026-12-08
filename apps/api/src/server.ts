@@ -3,6 +3,7 @@ import "dotenv/config";
 import { Redis } from "ioredis";
 import { buildApp } from "./app.js";
 import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
+import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -169,6 +170,7 @@ async function main(): Promise<void> {
     statusService,
     reminderRepo,
     scheduledSendRepo,
+    jarvisRepo: new DrizzleJarvisRepository(dbClient.db),
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },

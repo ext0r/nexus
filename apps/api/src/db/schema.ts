@@ -597,3 +597,58 @@ export const scheduledSends = pgTable(
   },
   (table) => [index("scheduled_sends_status_idx").on(table.status, table.sendAt), index("scheduled_sends_user_idx").on(table.userId)]
 );
+
+// Jarvis agent platform (docs/JARVIS_ARCHITECTURE.md). Every row is scoped to one user.
+export const jarvisConversations = pgTable(
+  "jarvis_conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_conversations_user_idx").on(table.userId, table.updatedAt)]
+);
+
+export const jarvisMessages = pgTable(
+  "jarvis_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => jarvisConversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    content: text("content").notNull(),
+    // the model that wrote an assistant message; null for the owner's own messages
+    model: text("model"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_messages_conversation_idx").on(table.conversationId, table.createdAt)]
+);
+
+// One row per model request, failed ones included: which model handled what, and why a fallback happened.
+export const jarvisModelCalls = pgTable(
+  "jarvis_model_calls",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id").references(() => jarvisConversations.id, { onDelete: "set null" }),
+    purpose: text("purpose").notNull(),
+    model: text("model").notNull(),
+    ok: boolean("ok").notNull(),
+    error: text("error"),
+    promptTokens: integer("prompt_tokens"),
+    completionTokens: integer("completion_tokens"),
+    latencyMs: integer("latency_ms").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_model_calls_user_idx").on(table.userId, table.createdAt)]
+);

@@ -36,6 +36,10 @@ const EnvSchema = Type.Object({
   OPENROUTER_API_KEY: Type.String(),
   OPENROUTER_MODELS: Type.Array(Type.String()),
   JARVIS_MODELS: Type.Array(Type.String()),
+  JARVIS_LLM_BASE_URL: Type.String({ minLength: 1 }),
+  JARVIS_LLM_API_KEY: Type.String(),
+  JARVIS_AGENT_MODELS: Type.Array(Type.String()),
+  JARVIS_LLM_TIMEOUT_MS: Type.Number({ minimum: 1000 }),
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
   ELEVENLABS_MODEL: Type.String(),
@@ -124,6 +128,15 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .filter(Boolean),
     // questions asked by voice ("Jarvis"); OpenRouter falls back to OPENROUTER_MODELS after these
     JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "openai/gpt-6.2-sol").split(",").map((m) => m.trim()).filter(Boolean),
+    // Jarvis agent platform: any OpenAI-compatible endpoint. OpenRouter by default (AgentRouter refuses API clients).
+    JARVIS_LLM_BASE_URL: (envSource.JARVIS_LLM_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
+    JARVIS_LLM_API_KEY: envSource.JARVIS_LLM_API_KEY ?? envSource.OPENROUTER_API_KEY ?? "",
+    // tried in order: primary, then fallbacks
+    JARVIS_AGENT_MODELS: (envSource.JARVIS_AGENT_MODELS ?? "openai/gpt-6.2-sol,google/gemini-4-hydrogen,qwen/qwen4-35b-a3b")
+      .split(",")
+      .map((m) => m.trim())
+      .filter(Boolean),
+    JARVIS_LLM_TIMEOUT_MS: parseNumber(envSource.JARVIS_LLM_TIMEOUT_MS, 60_000, "JARVIS_LLM_TIMEOUT_MS"),
     ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
     ELEVENLABS_MODEL: envSource.ELEVENLABS_MODEL ?? "eleven_turbo_v2_5",
