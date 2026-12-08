@@ -16,7 +16,7 @@ clients ──HTTPS──> caddy ──> nexus-api ─────────�
 
 - **No separate `jarvis-api` container.** WebSocket sockets and their tickets live in `nexus-api` memory, and auth is a library there. A second API container would need its own copy of both. Jarvis routes are a module in `nexus-api`.
 - **`jarvis-worker`** (from Milestone 2): same `nexus-backend` image, its own entrypoint `dist/jarvis-worker.js`, so long agent runs never delay mail sync or reminders in `nexus-worker`. It publishes events to Redis; `nexus-api` relays them to the owner's sockets.
-- **Later, only when needed:** `jarvis-browser` (Playwright, memory-limited) and the desktop gateway, which can stay inside `nexus-api` because the desktop app already polls it.
+- **Later, only when needed:** `jarvis-browser` (Playwright, memory-limited). No desktop gateway service: the existing Nexus Windows app (`apps/windows-tray`, .NET 10 WPF) is the desktop companion and connects outbound to `nexus-api`. See [the desktop companion doc](JARVIS_DESKTOP_COMPANION.md).
 
 ## Subsystems
 
@@ -31,7 +31,7 @@ clients ──HTTPS──> caddy ──> nexus-api ─────────�
 | Memory dreaming | M4 | BullMQ job in `jarvis-worker`: reviews recent conversations, proposes memories, merges duplicates; uncertain or destructive changes become proposals the owner approves. |
 | Skills and stacks | M5 | Files in `jarvis/skills/<name>/` (SKILL.md, manifest.json, examples, tests) plus a `jarvis_skills` registry with version history. A new version stays a draft until its tests pass and the owner approves it. |
 | Voice | existing + M6 | Reuses `/api/v1/voice/speak` and `/transcribe` through a `VoiceProvider` adapter. |
-| Desktop companion | M7 | Extends the existing outbound-polling WPF agent; no inbound ports. |
+| Desktop companion | M2 (server side), M7 (input control) | The existing `Nexus.Tray` WPF app, extended: its Ask page becomes the Jarvis page; `RemoteControlAgent` becomes the executor for desktop tools; enrolled with a `companion:desktop` device token; outbound HTTPS/WSS only. Not a new app. The `Nexus.Agent` service stays telemetry only. Proposal awaiting approval: [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md). |
 
 ## Database schema
 

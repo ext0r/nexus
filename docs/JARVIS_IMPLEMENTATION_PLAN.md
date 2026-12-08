@@ -11,7 +11,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 4 | Dreaming | Consolidation job, duplicate merging, proposals for uncertain or destructive changes. |
 | 5 | Skills | Skill files + registry, versions and rollback, tests, "turn this into a skill", stacks. |
 | 6 | Workspace | Jarvis workspace in the web console (chat, tasks, memory, skills, integrations, activity, voice, settings), responsive; then desktop and iPhone parity. |
-| 7 | Desktop companion | Jarvis tools on the existing outbound WPF agent, with scopes, a status indicator and an emergency disconnect. |
+| 7 | Desktop companion | The existing `Nexus.Tray` app extended (not a new app): Jarvis chat and approvals on its Ask page (with M2/M6), enrollment token, master switch and emergency stop, WebSocket, then keyboard/mouse and (if approved) shell. Plan and audit: [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md), awaiting approval. |
 
 ## Acceptance checklist
 
@@ -33,6 +33,12 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 14 | Nexus shows live task progress | 2 + 6 | |
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
 | 16 | Completion requires verification | 2 | |
+
+### 2026-12-08: desktop app audit
+
+- **Inspected:** `apps/windows-tray` on `main` at `c717d8b` (structure, theme, API client, auth and DPAPI session, remote control, voice, tests), `agents/windows-agent`, `apps/scrapped-react-app` (legacy, unused).
+- **Tested:** `dotnet test`: 63 tray tests pass.
+- **Written:** JARVIS_DESKTOP_COMPANION.md. No desktop code changed; waiting for the owner's approval.
 
 ## Known gaps in Milestone 1
 
