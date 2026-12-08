@@ -174,7 +174,8 @@ export function narrowTools(registry: ToolRegistry, ids: string[], dryRun: boole
     ids.map((id) => {
       const tool = registry.get(id)!;
       // memory writes change nothing outside Nexus, but a test must not leave memories behind either
-      if (!dryRun || (!tool.sideEffect && !tool.scope.endsWith(":write"))) return tool;
+      // device tools too, reads included: a dry run never reaches the PC
+      if (!dryRun || (!tool.sideEffect && !tool.scope.endsWith(":write") && !tool.device)) return tool;
       const stub: JarvisTool = {
         ...tool,
         sideEffect: false, // nothing happens, so nothing to approve or verify

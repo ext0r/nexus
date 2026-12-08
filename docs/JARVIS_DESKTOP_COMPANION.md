@@ -155,7 +155,25 @@
 
 The database afterwards showed both commands at 1 attempt, the credential revoked, and the audit rows `companion_enrolled`, `companion_device_mismatch` and `device_revoked`. The stack was removed by name; production was unchanged.
 
+**Review fixes (advisor, 2026-12-08):**
+- **Cancel outcome.** A Job cancelled while a PC action ran now ends with what that action really did: finished, failed, or "may or may not have happened; check it" if it went silent. Tested, including lease expiry during cancel.
+- **Dry runs.** They stub every device tool, reads included.
+- **Dispatch race.** Two dispatches at once could collide on `step_id`. Found by the Postgres check, and fixed: any unique conflict now means "already dispatched". Three clean runs since.
+- **Rotation on Postgres.** Two rotations racing: one wins. The old token works during its grace, stops after it, and can not rotate again. Revocation refuses the current token.
+- **Agent.** A rejected report no longer blocks later commands. It refuses while running elevated. Apps launch by full path.
+
+**Evidence levels:**
+- **End to end:** enrolment, machine binding, the scope wall, a real read through the queue, decline with control off, revocation.
+- **Postgres:** delivery once, start against cancel, one result per key, sweep, rotation.
+- **In memory only:**
+  - server restart with a command in flight;
+  - cancel and emergency stop during a run;
+  - token expiry;
+  - a late result after uncertain;
+  - reconcile after a PC restart.
+
 **Not proven:**
+- `pc_open_app` has never launched anything for real. Only the fake executor and the declined path ran. The process names (Notepad, CalculatorApp, mspaint) and the Paint alias path are unverified, and an app that was already open may start no new process, so the read-back could fail.
 - With Qwen, no step had a "why" sentence (`reason` was empty on the cards).
 - Settings and the tray item have never been displayed.
 - Ctrl+Alt+End is registered when the window handle is created. A `--tray` start now creates the handle without showing the window (`main`, after `59d7213`). It has not been pressed in a live session. If another app owns the shortcut, registration fails silently; the tray item always works.

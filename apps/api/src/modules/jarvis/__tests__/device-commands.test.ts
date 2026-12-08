@@ -212,6 +212,20 @@ describe("Desktop commands (D2 state machine)", () => {
       v = await t.view(b);
       expect(v.job.state).toBe("CANCELLED");
       expect(v.steps[0]).toMatchObject({ status: "succeeded" }); // the record says what really happened
+      expect(v.job.outcome).toBe("Cancelled by the owner. pc_open_app had already started on the PC and finished.");
+
+      // cancelled while running, and the PC goes silent: the owner is told to check it
+      const c = await t.job("Open calculator", [[call("pc_open_app", { app: "calculator" })]]);
+      await t.approve(c);
+      const cc = await t.take();
+      await t.onPc(`/${cc.id}/start`);
+      await t.owned("POST", `/jobs/${c}/cancel`);
+      t.commands.rows.find((r) => r.id === cc.id)!.leaseExpiresAt = new Date(Date.now() - 1);
+      for (const j of await t.commands.sweep(new Date())) await t.runner.advance(j);
+      v = await t.view(c);
+      expect(v.job.state).toBe("CANCELLED");
+      expect(v.steps[0]!.status).toBe("uncertain");
+      expect(v.job.outcome).toContain("may or may not have happened; check it");
     } finally {
       await t.app.close();
     }
@@ -277,5 +291,7 @@ describe("Desktop commands (D2 state machine)", () => {
     const tools = narrowTools(new ToolRegistry(deviceTools()), ["pc_open_app", "pc_disk_usage"], true);
     expect(tools.get("pc_open_app")!.device).toBeUndefined();
     expect(tools.get("pc_open_app")!.sideEffect).toBe(false);
+    expect(tools.get("pc_disk_usage")!.device).toBeUndefined(); // reads too
+    expect(narrowTools(new ToolRegistry(deviceTools()), ["pc_disk_usage"], false).get("pc_disk_usage")!.device).toBe(true);
   });
 });

@@ -57,7 +57,7 @@ export class DrizzleDeviceCommandStore implements DeviceCommandStore {
   constructor(private readonly db: NexusDb) {}
 
   async dispatch(c: NewCommand, now: Date) {
-    await this.db.insert(jarvisDeviceCommands).values({ ...c, expiresAt: new Date(now.getTime() + PICKUP_MS) }).onConflictDoNothing({ target: jarvisDeviceCommands.key });
+    await this.db.insert(jarvisDeviceCommands).values({ ...c, expiresAt: new Date(now.getTime() + PICKUP_MS) }).onConflictDoNothing(); // key and step_id are both unique and name the same step: either conflict means "already dispatched"
     const [row] = await this.db.select().from(jarvisDeviceCommands).where(eq(jarvisDeviceCommands.key, c.key));
     return toRecord(row!);
   }

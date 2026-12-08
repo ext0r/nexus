@@ -6,6 +6,7 @@ import { runMigrations } from "../src/db/migrate.js";
 import { eq } from "drizzle-orm";
 import { devices, jarvisDeviceCommands, users } from "../src/db/schema.js";
 import { DrizzleDeviceCommandStore } from "../src/modules/jarvis/device-commands.js";
+import { DrizzleAuthRepository } from "../src/repositories/auth.repository.js";
 import { DrizzleJarvisRepository } from "../src/modules/jarvis/conversations.js";
 import { DrizzleJobRepository } from "../src/modules/jarvis/jobs.js";
 import { DrizzleMemoryStore, MemoryService } from "../src/modules/jarvis/memory.js";
@@ -118,6 +119,24 @@ const states = (await db.select().from(jarvisDeviceCommands)).map((c: { id: stri
 const byId = Object.fromEntries(states);
 assert.equal(byId[leased[2]!], "uncertain"); assert.ok(swept.flat().includes(cmdJob.id));
 assert.equal(states.filter(([, st]: string[]) => st === "pending").length, 7); ok("sweep: lost leases back to pending, a silent running one uncertain");
+// companion credential rotation on real SQL: conditional on the presented token, old token valid only in its grace
+const authA = new DrizzleAuthRepository(db), authB = new DrizzleAuthRepository(second.db);
+const comp = await authA.createDevice({ userId, name: "PC2", platform: "windows_companion", deviceFingerprint: "pc-2", tokenHash: "h-old", scopes: ["companion:desktop"], tokenExpiresAt: new Date(Date.now() + 3 * 86_400_000) });
+const grace = new Date(Date.now() + 300_000);
+const rot = await Promise.all([
+  authA.rotateDeviceToken(comp.id, { presentedHash: "h-old", tokenHash: "h-new-a", tokenExpiresAt: new Date(Date.now() + 30 * 86_400_000), previousValidUntil: grace }),
+  authB.rotateDeviceToken(comp.id, { presentedHash: "h-old", tokenHash: "h-new-b", tokenExpiresAt: new Date(Date.now() + 30 * 86_400_000), previousValidUntil: grace })
+]);
+assert.equal(rot.filter(Boolean).length, 1); ok("two rotations racing with the same token: exactly one wins");
+const winner = rot[0] ? "h-new-a" : "h-new-b";
+assert.equal((await authA.findDeviceByTokenHash(winner))?.id, comp.id);
+assert.equal((await authA.findDeviceByTokenHash("h-old"))?.previousTokenHash, "h-old"); ok("after rotation the new token works and the old one works during its grace");
+await db.update(devices).set({ previousTokenExpiresAt: new Date(Date.now() - 1000) }).where(eq(devices.id, comp.id));
+assert.equal(await authA.findDeviceByTokenHash("h-old"), null); ok("the old token stops at the end of its grace");
+assert.equal(await authA.rotateDeviceToken(comp.id, { presentedHash: "h-old", tokenHash: "h-x", tokenExpiresAt: new Date(), previousValidUntil: grace }), false); ok("a superseded token can not rotate again");
+await authA.revokeDevice(comp.id, userId, new Date());
+assert.equal(await authA.findDeviceByTokenHash(winner), null); ok("revoked: the current token is refused too");
+
 await second.close();
 await close();
 console.log("all live checks passed");

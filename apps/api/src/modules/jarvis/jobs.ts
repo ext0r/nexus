@@ -506,14 +506,22 @@ export class JobRunner {
   private async cancel(job: JobRecord): Promise<void> {
     // cancel refuses to start a PC action; one already running is waited for (it is not interrupted)
     let waiting = false;
+    const notes: string[] = []; // what a PC action that had already started really did, for the final outcome
     for (const s of await this.deps.repo.listSteps(job.id)) {
       if (s.status !== "dispatched" || !this.deps.commands) continue;
       const cmd = await this.deps.commands.forStep(s.id);
       const now = cmd && ((await this.deps.commands.transition(cmd.id, ["pending", "leased", "acknowledged"], { state: "cancelled", error: "Cancelled by the owner before it started." })) ?? (await this.deps.commands.forStep(s.id)));
       if (now?.state === "executing") waiting = true;
-      else if (now?.state === "succeeded") await this.deps.repo.updateStep(s.id, { status: "succeeded", result: now.result, finishedAt: this.now() });
-      else if (now?.state === "uncertain") await this.deps.repo.updateStep(s.id, { status: "uncertain", error: now.error });
-      else await this.deps.repo.updateStep(s.id, { status: now?.state === "failed" ? "failed" : "cancelled", ...(now ? { error: deviceError(now) } : {}), finishedAt: this.now() });
+      else if (now?.state === "succeeded") {
+        await this.deps.repo.updateStep(s.id, { status: "succeeded", result: now.result, finishedAt: this.now() });
+        notes.push(`${s.toolId} had already started on the PC and finished.`);
+      } else if (now?.state === "uncertain") {
+        await this.deps.repo.updateStep(s.id, { status: "uncertain", error: now.error });
+        notes.push(`${s.toolId} had already started on the PC and stopped reporting: it may or may not have happened; check it.`);
+      } else {
+        await this.deps.repo.updateStep(s.id, { status: now?.state === "failed" ? "failed" : "cancelled", ...(now ? { error: deviceError(now) } : {}), finishedAt: this.now() });
+        if (now?.state === "failed") notes.push(`${s.toolId} had already started on the PC and failed.`);
+      }
     }
     if (waiting) {
       if (!job.outcome) await this.deps.repo.updateJob(job.id, { outcome: "Cancelling: waiting for the PC to finish the action it already started." });
@@ -524,7 +532,8 @@ export class JobRunner {
         await this.deps.repo.updateStep(s.id, { status: "cancelled", finishedAt: this.now() });
       }
     }
-    await this.deps.repo.updateJob(job.id, { state: "CANCELLED", outcome: job.outcome ?? "Cancelled by the owner.", finishedAt: this.now() });
+    const outcome = notes.length ? `Cancelled by the owner. ${notes.join(" ")}` : job.outcome?.startsWith("Cancelling:") ? "Cancelled by the owner." : (job.outcome ?? "Cancelled by the owner.");
+    await this.deps.repo.updateJob(job.id, { state: "CANCELLED", outcome, finishedAt: this.now() });
     await this.deps.repo.audit({ userId: job.userId, jobId: job.id, event: "job_cancelled" });
     this.publish(job, "jarvis.job", { state: "CANCELLED" });
   }

@@ -73,9 +73,10 @@ describe("Gemini quota", () => {
     expect(t.store.blocks.get(HYDROGEN)!.toISOString()).toBe("2026-12-09T08:00:00.000Z");
     const shared = setup(() => ok("never")); // another process with the same store
     (shared as { store: InMemoryQuotaStore }).store.blocks = t.store.blocks;
-    t.advance(60_000);
-    expect((await t.gw.complete(ask())).attempts[0]!.error).toContain("blocked by the provider until 2026-12-09T08:00");
+    // the other process has no cooldown of its own: only the shared block stops it
+    expect((await shared.gw.complete(ask())).attempts[0]!.error).toContain("blocked by the provider until 2026-12-09T08:00");
     expect(t.sent.filter((s) => s === "google")).toHaveLength(1);
+    expect(shared.sent.filter((s) => s === "google")).toHaveLength(0);
 
     const m = setup(() => googleError(429, "GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "27s"));
     await m.gw.complete(ask());
