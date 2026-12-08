@@ -187,7 +187,7 @@ public partial class MainWindow
         head.Children.Add(new TextBlock { Text = job.Objective, FontSize = 18, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         body.Children.Add(head);
         var meta = StateLabel(job) + (job.Model is null ? "" : "  ·  " + job.Model) + (job.DryRun ? "  ·  dry run" : "");
-        body.Children.Add(new TextBlock { Text = meta, Foreground = (Brush)FindResource("Muted"), FontSize = 13, Margin = new Thickness(0, 4, 0, 10) });
+        body.Children.Add(new TextBlock { Text = meta, Foreground = (Brush)FindResource("Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) });
         if (job.Outcome is { Length: > 0 } outcome)
             body.Children.Add(new TextBlock { Text = outcome, TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 0, 0, 10) });
 
@@ -211,14 +211,29 @@ public partial class MainWindow
     private UIElement ApprovalCard(JarvisJob job, JarvisStep step)
     {
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = "Jarvis wants to: " + ToolLabel(step.ToolId), FontSize = 15, FontWeight = FontWeights.SemiBold });
+        stack.Children.Add(new TextBlock { Text = "Jarvis wants to: " + ToolLabel(step.ToolId), FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         void Line(string label, string text) => stack.Children.Add(new TextBlock { Text = label + ": " + text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Foreground = (Brush)FindResource("Text2") });
+        var pc = step.Input.ValueKind == JsonValueKind.Object && step.Input.TryGetProperty("deviceName", out var dn) ? dn.GetString() : null;
+        if (pc is not null && !_controlOn)
+        {
+            // the server would queue it; this PC would decline it: say so before the owner decides
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Control of this PC is switched off in Settings. If you approve, this PC declines it and nothing runs.",
+                FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = (Brush)FindResource("CriticalText")
+            });
+        }
+        if (pc is not null) Line("On", pc);
+        Line("Affects", step.ToolId == "pc_screenshot" ? "what is on your primary screen right now, read once" : DescribeInput(step.Input));
         Line("Why", step.Reason ?? "Jarvis gave no reason. The Job's objective: " + job.Objective);
+        Line("Needs approval because", ApprovalReason(step));
         Line("Tool", step.Tool is { } t ? $"{step.ToolId} ({t.Scope}). {t.Description}" : step.ToolId);
-        Line("Affects", DescribeInput(step.Input));
         Line("Reversible", step.Tool?.Reversible ?? "Not known to be reversible.");
         if (step.ApprovalExpiresAt is { } exp && DateTime.TryParse(exp, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out var at))
-            Line("Expires", at.ToLocalTime().ToString("HH:mm") + " if you do not decide");
+        {
+            var left = (int)Math.Ceiling((at - DateTime.UtcNow).TotalMinutes);
+            Line("Expires", at.ToLocalTime().ToString("HH:mm") + (left > 0 ? $" (in {left} min)" : " (expired)") + " if you do not decide; then it does not run");
+        }
 
         async Task Decide(Button b, bool approve)
         {
@@ -364,19 +379,41 @@ public partial class MainWindow
         "succeeded" => s.SideEffect ? (s.Verified == true ? "done, checked" : "done, not confirmed") : "done",
         "running" => "running",
         "dispatched" => "sent to the PC",
-        "planned" or "approved" => "next",
+        "planned" => "next",
+        "approved" => "approved, about to run",
         "denied" => "rejected",
         "expired" => "approval expired, not run",
         "uncertain" => "may or may not have happened",
         _ => s.Status
     };
 
-    private static string ToolLabel(string toolId) => Cap(toolId.Replace('_', ' '));
+    // what the owner is asked to allow, in words; other tools keep their id spelled out
+    private static readonly Dictionary<string, string> ToolNames = new()
+    {
+        ["pc_open_app"] = "Open an app on your PC",
+        ["pc_close_app"] = "Close an app on your PC",
+        ["pc_screenshot"] = "Take a screenshot of your PC",
+        ["pc_media_play_pause"] = "Play or pause media on your PC",
+        ["pc_media_next"] = "Skip to the next track on your PC",
+        ["pc_media_previous"] = "Go back a track on your PC"
+    };
+
+    private static string ToolLabel(string toolId) => ToolNames.TryGetValue(toolId, out var name) ? name : Cap(toolId.Replace('_', ' '));
+
+    /// <summary>Why this step waits for the owner, from what the server says the tool is.</summary>
+    private static string ApprovalReason(JarvisStep step) => step.Tool?.Scope switch
+    {
+        "pc:screen" => "it reads what is on your screen; every screenshot is approved on its own.",
+        "pc:apps:manage" => "closing an app always asks, even at full trust. The app itself protects unsaved work.",
+        _ when step.SideEffect => $"it changes something, and {step.Tool?.Scope ?? "this permission"} asks before each action.",
+        _ => $"{step.Tool?.Scope ?? "this permission"} asks before each use."
+    };
 
     private static string DescribeInput(JsonElement input)
     {
         if (input.ValueKind != JsonValueKind.Object) return input.ToString();
-        var parts = input.EnumerateObject().Select(p => $"{p.Name.Replace('_', ' ')} = {(p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.GetRawText())}").ToList();
+        // the target PC has its own line; its internal id means nothing to the owner
+        var parts = input.EnumerateObject().Where(p => p.Name is not ("device" or "deviceName")).Select(p => $"{p.Name.Replace('_', ' ')} = {(p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.GetRawText())}").ToList();
         return parts.Count == 0 ? "nothing specific" : string.Join("; ", parts);
     }
 
