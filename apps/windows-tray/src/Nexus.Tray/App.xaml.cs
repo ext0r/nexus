@@ -44,7 +44,12 @@ public partial class App : Application
         ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(ShowWindow), null, Timeout.Infinite, executeOnlyOnce: false);
 
         if (!e.Args.Contains("--tray")) ShowWindow();
-        else _ = _window.StartSessionAsync(); // hidden start still signs in, so tracking and the wake word run
+        else
+        {
+            // a handle without showing the window: registers the global shortcuts (Ctrl+Alt+End emergency stop) on a hidden start
+            new System.Windows.Interop.WindowInteropHelper(_window).EnsureHandle();
+            _ = _window.StartSessionAsync(); // hidden start still signs in, so tracking and the wake word run
+        }
     }
 
     private void ShowWindow()
