@@ -24,9 +24,9 @@ clients ──HTTPS──> caddy ──> nexus-api ─────────�
 |---|---|---|
 | Model gateway | `modules/jarvis/gateway.ts` | `ModelGateway` interface; `RoutedGateway` walks `JARVIS_MODEL_ROUTES` (ordered `provider:model` pairs). Provider adapters: `ResponsesProvider` (AgentRouter, OpenAI Responses format) and `ChatCompletionsProvider` (OpenRouter). Each provider has its own key. It retries 429/5xx/timeouts, skips routes that refuse, treats empty answers as failures, and logs every attempt as `provider:model` in `jarvis_model_calls`. It never runs tools, so a fallback can not repeat an action. GPT models are refused on OpenRouter at startup (owner's rule). |
 | Conversations | `modules/jarvis/conversations.ts` | Stored server-side; the client sends only the new message. The last 40 messages go to the model; older context comes back through memory retrieval (M3). |
-| Orchestrator | M2 | Task state machine in Postgres (`QUEUED → PLANNING → AWAITING_APPROVAL → EXECUTING → OBSERVING → VERIFYING → COMPLETED`, plus `FAILED`, `PAUSED`, `CANCELLED`, `AWAITING_INPUT`). Each step is a row, written before and after it runs, so a restarted worker resumes from the last finished step. Whether LangGraph.js does this is decided by a spike at the start of M2 (ESM, Node 22, Postgres checkpointer on our pool). If it does not fit, the failure is recorded here and the plain state machine is used. |
-| Tool registry | M2 | One table of tool definitions in code (id, schemas, scope, timeout, retry policy, idempotency key rule). The 17 existing assistant tools move behind it first. MCP clients register through the same interface. |
-| Permission engine | M2 | Checked in code before every tool call. See the security model. |
+| Orchestrator (Jobs) | `modules/jarvis/jobs.ts`, `jarvis-worker.ts` | `JobRunner`: a Job state machine in Postgres (`QUEUED → PLANNING → AWAITING_APPROVAL → EXECUTING → OBSERVING → VERIFYING → COMPLETED`, plus `FAILED`, `PAUSED`, `CANCELLED`, `AWAITING_INPUT`). Each step is a row, written before and after it runs, so a restarted worker resumes from the last finished step. A Job completes only if every change was read back. Decided against LangGraph.js: it would add a second state store next to the step rows. Runs in `jarvis-worker` (BullMQ queue `jarvis-jobs`, concurrency 1). |
+| Tool registry | `modules/jarvis/tools.ts` | Tool definitions in code: id, schema (taken from the assistant's `ASSISTANT_TOOLS`), scope, side effect, timeout, read-back check. 10 of the 17 assistant tools are in (7 reads, 3 changes); PC control waits for the desktop companion. Refuses free-form command parameters and changes without a check. MCP clients will register through the same interface. |
+| Permission engine | `modules/jarvis/permissions.ts` | Checked in code before every tool call. See the security model. |
 | Memory | M3 | `jarvis_memories` with category, status (`confirmed`, `observed`, `inferred`, `unverified`), confidence, source, entity, versions, and a `vector(1536)` embedding. Hybrid retrieval: pgvector cosine + `pg_trgm` keyword + recency. |
 | Memory dreaming | M4 | BullMQ job in `jarvis-worker`: reviews recent conversations, proposes memories, merges duplicates; uncertain or destructive changes become proposals the owner approves. |
 | Skills and stacks | M5 | Files in `jarvis/skills/<name>/` (SKILL.md, manifest.json, examples, tests) plus a `jarvis_skills` registry with version history. A new version stays a draft until its tests pass and the owner approves it. |
@@ -43,14 +43,12 @@ Built in Milestone 1 (migration `0010_jarvis_foundation`):
 | `jarvis_messages` | id, conversation_id, user_id, role, content, model (which model wrote it), created_at |
 | `jarvis_model_calls` | one row per model attempt: model, ok, error, prompt/completion tokens, latency, purpose, conversation |
 
+Built in M2 step 1 (migration `0011_jarvis_jobs`): `jarvis_jobs`, `jarvis_job_steps` (unique `idempotency_key`), `jarvis_audit`, `jarvis_permissions` (primary key user + scope, level 0–4). They replace the `jarvis_tasks` rows below; see `db/schema.ts`.
+
 Planned (proposed, may change when built):
 
 | Table | Milestone | Key columns |
 |---|---|---|
-| `jarvis_tasks` | M2 | objective, conversation_id, state, plan (jsonb), autonomy level, approval_expires_at, outcome, verification (jsonb), cancel_requested |
-| `jarvis_task_steps` | M2 | task_id, seq, kind, tool_id, input, output, status, idempotency_key (unique), started_at, finished_at |
-| `jarvis_audit` | M2 | actor, tool_id, task_id, decision (allowed/denied/approved), input digest, result summary |
-| `jarvis_permissions` | M2 | scope, level (observe/prepare/approved/earned), granted_at, revoked_at |
 | `jarvis_memories` | M3 | category, content, status, confidence, source (jsonb), entity, superseded_by, embedding vector(1536) |
 | `jarvis_memory_proposals` | M4 | change kind, before/after, reason, status |
 | `jarvis_skills`, `jarvis_skill_versions`, `jarvis_stacks` | M5 | name, version, manifest, status (draft/tested/approved), test results, dependencies |
@@ -77,4 +75,6 @@ Reused: `DATABASE_URL`, `REDIS_URL`, JWT secrets, `ELEVENLABS_*`, `OPENROUTER_AP
 
 Implemented (M1): `POST /api/v1/jarvis/chat`, `GET /api/v1/jarvis/conversations`, `GET /api/v1/jarvis/conversations/:id`. All need a `client:full` token.
 
-Planned: `/tasks` (+ `approve`, `cancel`) and WebSocket events `jarvis.task`, `jarvis.tool`, `jarvis.approval`, `jarvis.message.delta` in M2; `/memory` in M3; `/skills` in M5; `/integrations`, `/activity` in M2; `/voice/session` in M6.
+Implemented (M2 step 1): `POST/GET /jobs`, `GET /jobs/:id`, `POST /jobs/:id/approve`, `POST /jobs/:id/resolve`, `POST /jobs/:id/cancel`, `POST /stop`, `GET /activity`, `GET /permissions`, `PUT /permissions/:scope`. Socket events `jarvis.job`, `jarvis.step`, `jarvis.approval` go from `jarvis-worker` through Redis channel `jarvis:events` to `nexus-api`.
+
+Planned: `jarvis.message.delta` streaming in M2; `/memory` in M3; `/skills` in M5; `/integrations`, `/activity` in M2; `/voice/session` in M6.

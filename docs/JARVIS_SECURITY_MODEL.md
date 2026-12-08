@@ -4,7 +4,7 @@ Rules in this file are enforced by application code. The model's instructions re
 
 **Status (2026-12-08):** only *Isolation*, the model-call part of *Audit*, and the secrets handling of the model gateway are built (Milestone 1). Jarvis has no tools yet, so nothing it does can change anything. Every other section is the design that Milestone 2 implements and tests.
 
-## Autonomy levels (design, M2)
+## Autonomy levels (built, M2 step 1)
 
 | Level | Allows | Examples |
 |---|---|---|
@@ -13,17 +13,17 @@ Rules in this file are enforced by application code. The model's instructions re
 | 3 Approved execution | an action after the owner approves that exact action | send an email, restart a service, change infrastructure |
 | 4 Earned autonomy | a tested, low-risk workflow the owner has approved to run unattended | scheduled health checks |
 
-Every tool declares its scope and minimum level. Before each call the permission engine checks the scope grant, the level, and for level 3 a live, unexpired approval tied to that task step's input digest. A revoked grant takes effect on the next call because grants are read from the database each time, not cached. Payments and purchases are never level 4.
+Every tool declares its scope and whether it changes anything (`modules/jarvis/tools.ts`). Before each call `PermissionEngine` reads the owner's level for that scope from `jarvis_permissions` (no cache): 0 denies, reads need 1, changes need 3 and then an approval, and run unasked only at 4. Unset scopes default to 1 for reads and 3 for changes. A revocation applies to the next call, including a step that was already approved (tested). Payments and purchases are never level 4; no such tool exists yet.
 
-## Approvals (design, M2)
+## Approvals (built, M2 step 1)
 
-An approval names one task step and the digest of its input, and expires (default 15 minutes). If the plan changes the input, it needs a new approval. Cancel and the emergency stop set a flag that the worker checks before every step and while waiting on a tool.
+An approval names one Job step and the SHA-256 digest of its tool and input, and expires after 15 minutes (`jarvis-worker` sweeps every 30 s). A different digest is refused with 409, so a changed plan needs a new approval. Approving only succeeds while the step is still waiting, so a late click can not undo an expiry. Cancel and the emergency stop set a flag the worker checks before every step. shortcut: a tool already running is not interrupted; it finishes (within its timeout) and then the Job stops.
 
-## Idempotency (design, M2; the gateway part is built)
+## Idempotency (built, M2 step 1)
 
-Each side-effecting step gets an idempotency key (task id + step number + input digest) under a unique index. A resumed or retried task skips steps whose key is already marked done and re-verifies them instead of repeating them. The model gateway never executes tools, so switching models can not replay an action.
+Each step is written before it runs, with the key `jobId:seq` under a unique index and its input digest. A restarted worker re-runs an interrupted read, but an interrupted or timed-out change becomes `uncertain`: the Job waits in `AWAITING_INPUT` until the owner says whether it happened (`POST /jobs/:id/resolve`). Nothing is replayed. A finished step whose result never reached the transcript is reported to the model from its row, not run again. The model gateway never executes tools, so switching models can not replay an action.
 
-## Untrusted content (M1 prompt rule built; tool-result handling M2)
+## Untrusted content (built)
 
 Email bodies, web pages, documents, file contents and tool results are data. They go to the model inside tool results, never as system or owner turns. Instructions found in them are not followed. A tool call is accepted only if the tool exists in the current task's allowed set, and actions above level 2 need the owner's approval whatever the model was told.
 
@@ -31,9 +31,9 @@ Email bodies, web pages, documents, file contents and tool results are data. The
 
 API keys live only in the VPS `.env` and are read by the server. They never appear in prompts, skill files, client responses or logs (Fastify redaction covers `authorization` headers). Error text from providers is trimmed before it is stored, and request headers are never stored. Connector credentials are stored encrypted with `NEXUS_ENCRYPTION_KEY`, like mail accounts today.
 
-## Audit (model calls built; tool calls M2)
+## Audit (built)
 
-Every tool call writes a `jarvis_audit` row (allowed, denied or approved; who approved it; a digest of the input and a summary of the result) before the result goes back to the model. Every model attempt is already logged in `jarvis_model_calls` (M1).
+Every tool call writes a `jarvis_audit` row for the permission decision (allow, needs approval, deny with reason) and one for the outcome (executed with the verification evidence, failed, or uncertain) before the result goes back to the model. Approvals, declines, expiries, cancels, emergency stops and permission changes are rows too. The owner reads them at `GET /api/v1/jarvis/activity`. Inputs and results live on the step row (`jarvis_job_steps`). Every model attempt is logged in `jarvis_model_calls`.
 
 ## Isolation (built, tested)
 
