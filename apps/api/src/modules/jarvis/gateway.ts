@@ -133,7 +133,7 @@ export class OpenAICompatibleGateway implements ModelGateway {
       throw new AttemptFailure(errorText(err), true); // network error or timeout
     }
     const body = (await res.json().catch(() => ({}))) as {
-      choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
+      choices?: Array<{ finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
       error?: { message?: string };
     };
@@ -141,6 +141,10 @@ export class OpenAICompatibleGateway implements ModelGateway {
     if (!res.ok || !message) {
       const text = body.error?.message ?? `HTTP ${res.status}`;
       throw new AttemptFailure(text.slice(0, 300), res.status === 429 || res.status >= 500 || res.ok);
+    }
+    // reasoning models can spend the whole token budget thinking and return nothing: that is a failure, not an answer
+    if (!message.content?.trim() && !message.tool_calls?.length) {
+      throw new AttemptFailure(`empty answer (finish_reason: ${body.choices?.[0]?.finish_reason ?? "unknown"})`, false);
     }
     return {
       message: { content: message.content ?? null, ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}) },

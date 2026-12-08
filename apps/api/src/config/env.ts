@@ -130,7 +130,8 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "openai/gpt-6.2-sol").split(",").map((m) => m.trim()).filter(Boolean),
     // Jarvis agent platform: any OpenAI-compatible endpoint. OpenRouter by default (AgentRouter refuses API clients).
     JARVIS_LLM_BASE_URL: (envSource.JARVIS_LLM_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
-    JARVIS_LLM_API_KEY: envSource.JARVIS_LLM_API_KEY ?? envSource.OPENROUTER_API_KEY ?? "",
+    // || not ??: an empty JARVIS_LLM_API_KEY= copied from .env.example must still fall back
+    JARVIS_LLM_API_KEY: envSource.JARVIS_LLM_API_KEY || envSource.OPENROUTER_API_KEY || "",
     // tried in order: primary, then fallbacks
     JARVIS_AGENT_MODELS: (envSource.JARVIS_AGENT_MODELS ?? "openai/gpt-6.2-sol,google/gemini-4-hydrogen,qwen/qwen4-35b-a3b")
       .split(",")

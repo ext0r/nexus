@@ -14,6 +14,11 @@ const VALID_ENV = {
 };
 
 describe("loadConfig", () => {
+  it("falls back to the OpenRouter key when JARVIS_LLM_API_KEY is empty", () => {
+    expect(loadConfig({ ...VALID_ENV, OPENROUTER_API_KEY: "or-key", JARVIS_LLM_API_KEY: "" }).JARVIS_LLM_API_KEY).toBe("or-key");
+    expect(loadConfig({ ...VALID_ENV, OPENROUTER_API_KEY: "or-key", JARVIS_LLM_API_KEY: "own" }).JARVIS_LLM_API_KEY).toBe("own");
+  });
+
   it("loads and parses valid configuration", () => {
     const config = loadConfig({
       ...VALID_ENV,

@@ -34,6 +34,11 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
 | 16 | Completion requires verification | 2 | |
 
+## Known gaps in Milestone 1
+
+- No streaming, no tools, no `jarvis-worker`, no LangGraph decision: all Milestone 2.
+- If the first turn of a new conversation fails, the 502 carries no conversation id, so the saved message has no visible home and a retry starts a new conversation. Fix in M2 by returning the id with the error.
+
 ## Risks
 
 | Risk | Mitigation |
@@ -59,6 +64,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 
 - **Inspected:** repo structure, API conventions, auth, migrations, worker, realtime hub, assistant; VPS resources, containers, images, Postgres extensions, reboot history; OpenRouter model capabilities and embeddings.
 - **Implemented:** `modules/jarvis/gateway.ts`, `modules/jarvis/conversations.ts`, `modules/jarvis/routes.ts`, migration `0010_jarvis_foundation`, `JARVIS_LLM_*` settings, these four documents.
-- **Tested:** `tsc` clean. Vitest: 33 files, 103 tests pass (2 new files, 8 new tests: fallback order and retries, truthful failure, history replay, user isolation, auth). Migrations 0000–0010 on a fresh PG16 + Timescale, re-run as a no-op, data intact after a DB restart.
-- **Failed:** nothing.
+- **Tested:** `tsc` clean. Vitest: 33 files, 105 tests pass (10 new: fallback order and retries, empty answers, truthful failure, history replay, user isolation, auth, key fallback). Migrations 0000–0010 on a fresh PG16 + Timescale, re-run as a no-op, data intact after a DB restart. Live calls from the VPS through the gateway: GPT-6.2-sol and Qwen passed plain, tool and JSON-schema requests.
+- **Failed:** Gemini returned empty answers at small token limits (reasoning used the budget). Fixed: an empty answer now counts as a failed attempt, so the next model answers.
+- **Commits:** `2220f57` (docs), `197de78` (foundation), plus the follow-up that adds the empty-answer fix and these corrections.
 - **Remains:** deploy of M1 (waiting for the owner's go-ahead), then Milestone 2.

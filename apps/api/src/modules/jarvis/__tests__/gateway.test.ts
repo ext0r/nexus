@@ -53,6 +53,13 @@ describe("model gateway", () => {
     expect((err as Error).message).toContain("bad key");
   });
 
+  it("treats an empty answer as a failure and falls back", async () => {
+    const { gw } = gateway([reply(200, { choices: [{ finish_reason: "length", message: { content: null } }] }), ok("From Qwen.")]);
+    const res = await gw.complete({ messages: [{ role: "user", content: "hi" }], maxTokens: 20 });
+    expect(res.model).toBe("fallback-1");
+    expect(res.attempts[0]).toMatchObject({ model: "primary", ok: false, error: "empty answer (finish_reason: length)" });
+  });
+
   it("is not configured without a key or models", () => {
     expect(new OpenAICompatibleGateway({ baseUrl: "x", apiKey: "", models: ["m"], timeoutMs: 1000 }).configured).toBe(false);
     expect(new OpenAICompatibleGateway({ baseUrl: "x", apiKey: "k", models: [], timeoutMs: 1000 }).configured).toBe(false);
