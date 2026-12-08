@@ -6,7 +6,7 @@ Evidence for model routing, collected on 2026-12-08. No API key, header value or
 
 **Configuration.** Route `agentrouter:gpt-6.2-sol` through `ResponsesProvider` (`modules/jarvis/gateway.ts`). It sends `POST https://agentrouter.org/v1/responses` with `Authorization: Bearer <AGENTROUTER_API_KEY>`, `User-Agent: Nexus-Jarvis/1.0`, and a Responses body (`model`, `instructions`, `input`, `max_output_tokens`, `store: false`). The key comes from the owner's key file: 51 characters, prefix `sk-`. The production `.env` has no `AGENTROUTER_API_KEY` yet. GPT is never routed through OpenRouter; `loadConfig` refuses that at startup.
 
-**Probes.** Run with `ar-diag.mjs` (outside the repo) from the owner's PC and from the VPS. Each probe is our gateway request plus controls: no key, a fake key, `GET /v1/models`, `/v1/chat/completions`, and the site root.
+**Probes.** Run with `apps/api/scripts/jarvis-agentrouter-diag.mjs` from the owner's PC and from the VPS. Each probe is our gateway request plus controls: no key, a fake key, `GET /v1/models`, `/v1/chat/completions`, and the site root.
 
 | | Owner's PC (home connection) | VPS (AWS, AS16509) |
 |---|---|---|

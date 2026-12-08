@@ -10,7 +10,8 @@ import { InMemoryNotificationRepository } from "../../../test/in-memory-notifica
 import { JarvisChat } from "../conversations.js";
 import type { CompletionRequest, CompletionResult, ModelGateway, ToolCall } from "../gateway.js";
 import { JobRunner } from "../jobs.js";
-import { fuse, MemoryService, type MemoryRecord } from "../memory.js";
+import { fuse, MemoryService, OpenRouterEmbedder, type MemoryRecord } from "../memory.js";
+import { narrowTools } from "../skills.js";
 import { memoryTools } from "../memory-tools.js";
 import { PermissionEngine } from "../permissions.js";
 import { ToolRegistry } from "../tools.js";
@@ -142,6 +143,45 @@ describe("Jarvis memory", () => {
     const [step] = await t.jobs.listSteps(job.id);
     expect(step).toMatchObject({ toolId: "recall_memory", status: "denied", idempotencyKey: `${job.id}:0` });
     expect(t.jobs.auditLog.map((a) => a.event)).toContain("decision_deny");
+  });
+
+  it("Jarvis can not demote or replace what the owner confirmed; a re-run correction reports the version it made", async () => {
+    const t = setup();
+    const correct = memoryTools(t.memory).find((x) => x.id === "correct_memory")!;
+    const { memory: owned } = await t.memory.remember({ userId: "u1", content: "My bank is Monzo.", category: "fact", status: "confirmed", confidence: 1, source: { kind: "owner" } });
+    expect(await correct.run("u1", { memory_id: owned.id, content: "My bank is Monzo." })).toEqual({ error: "The owner confirmed that memory; ask the owner to change it instead." });
+    expect(await correct.run("u1", { memory_id: owned.id, content: "My bank is Barclays." })).toEqual({ error: "The owner confirmed that memory; ask the owner to change it instead." });
+    expect(await t.store.get(owned.id, "u1")).toMatchObject({ status: "confirmed", confidence: 1, supersededBy: null });
+
+    const { memory: guess } = await t.memory.remember({ userId: "u1", content: "The owner runs on Tuesdays.", category: "routine", status: "inferred", confidence: 0.6, source: { kind: "conversation" } });
+    const first = (await correct.run("u1", { memory_id: guess.id, content: "The owner runs on Thursdays." })) as { id: string };
+    const again = (await correct.run("u1", { memory_id: guess.id, content: "The owner runs on Thursdays." })) as { id: string };
+    expect(again.id).toBe(first.id);
+  });
+
+  it("a dry run stubs memory writes too, so a test leaves nothing behind", async () => {
+    const t = setup();
+    const dry = narrowTools(new ToolRegistry(memoryTools(t.memory)), ["remember", "recall_memory"], true);
+    expect(await dry.get("remember")!.run("u1", { content: "Test fact.", category: "fact" })).toMatchObject({ simulated: true });
+    expect(t.store.rows).toEqual([]);
+    expect(await dry.get("recall_memory")!.run("u1", { query: "test" })).toMatchObject({ memories: [] }); // reads still run
+  });
+
+  it("after a 429 the embedder makes no request until the reset", async () => {
+    let calls = 0;
+    let clock = 1_000_000;
+    const fetchImpl = (async () => {
+      calls++;
+      return new Response(JSON.stringify({ error: { message: "Rate limit exceeded" } }), { status: 429, headers: { "retry-after": "120" } });
+    }) as unknown as typeof fetch;
+    const e = new OpenRouterEmbedder({ baseUrl: "https://or.test", apiKey: "k", model: "m", timeoutMs: 1000, fetchImpl, now: () => clock });
+    await expect(e.embed(["a"])).rejects.toMatchObject({ attempt: { errorKind: "rate_limited", httpStatus: 429 } });
+    clock += 60_000;
+    await expect(e.embed(["b"])).rejects.toMatchObject({ attempt: { errorKind: "rate_limited", latencyMs: 0, error: expect.stringContaining("skipped") } });
+    expect(calls).toBe(1);
+    clock += 61_000;
+    await expect(e.embed(["c"])).rejects.toThrow();
+    expect(calls).toBe(2);
   });
 
   it("ranks by both lists, then by status and confidence", () => {

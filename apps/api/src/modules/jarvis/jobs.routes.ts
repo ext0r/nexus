@@ -107,6 +107,8 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
         reply.code(202);
         return { job: jobDto(job) };
       }
+      // a dry run only exists for skills; never let the flag be dropped and the Job run for real
+      if (body.dryRun) throw new AppHttpError(400, "JARVIS_DRY_RUN_NEEDS_SKILL", "Dry runs are for skills; give a skill to test.");
       const objective = body.objective?.trim() ?? "";
       if (!objective) throw new AppHttpError(400, "JARVIS_EMPTY", "Describe the Job first.");
       const job = await deps.jobs.createJob({ userId, objective, conversationId: body.conversationId ?? null, transcript: [{ role: "user", content: objective }] });

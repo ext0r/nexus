@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { NexusDb } from "../../db/client.js";
 import { jarvisMemories, jarvisMessages } from "../../db/schema.js";
-import type { ModelAttempt } from "./gateway.js";
+import { retryAtFrom, type ModelAttempt } from "./gateway.js";
 
 /**
  * Jarvis memory: facts about the owner that outlive a conversation, a model switch and a restart.
@@ -88,8 +88,11 @@ export class EmbeddingError extends Error {
 
 /** OpenRouter embeddings; the default model is free (nvidia/nemotron-3.5-embed-1b:free, 2048 dims, checked 2026-12-08). */
 export class OpenRouterEmbedder implements Embedder {
+  /** after a 429, no request until this time: a doomed call would only spend the free allowance */
+  private restUntil = 0;
+
   constructor(
-    private readonly opts: { baseUrl: string; apiKey: string; model: string; timeoutMs: number; fetchImpl?: typeof fetch }
+    private readonly opts: { baseUrl: string; apiKey: string; model: string; timeoutMs: number; fetchImpl?: typeof fetch; now?: () => number }
   ) {}
 
   get model(): string {
@@ -103,6 +106,8 @@ export class OpenRouterEmbedder implements Embedder {
       throw new EmbeddingError(error, { model: name, ok: false, error, latencyMs: Date.now() - started, ...extra });
     };
     if (!this.opts.apiKey) fail("provider has no API key", { errorKind: "no_key" });
+    const now = this.opts.now?.() ?? Date.now();
+    if (this.restUntil > now) fail(`skipped: rate limited until ${new Date(this.restUntil).toISOString()}`, { errorKind: "rate_limited", latencyMs: 0 });
     let res: Response;
     try {
       res = await (this.opts.fetchImpl ?? fetch)(`${this.opts.baseUrl}/embeddings`, {
@@ -116,6 +121,7 @@ export class OpenRouterEmbedder implements Embedder {
     }
     const body = (await res.json().catch(() => null)) as { model?: string; data?: Array<{ embedding?: number[] }>; error?: { message?: string } } | null;
     const vectors = body?.data?.map((d) => d.embedding ?? []) ?? [];
+    if (res.status === 429) this.restUntil = retryAtFrom(res.headers, now);
     if (!res.ok || vectors.length !== texts.length || vectors.some((v) => v.length !== EMBEDDING_DIMS)) {
       return fail(`HTTP ${res.status}: ${body?.error?.message ?? "no usable embeddings"}`.slice(0, 300), {
         httpStatus: res.status,
@@ -263,10 +269,18 @@ export class MemoryService {
   async correct(input: { userId: string; id: string; content: string; status: MemoryStatus; confidence: number; source: MemorySource }): Promise<MemoryRecord> {
     const old = await this.deps.store.get(input.id, input.userId);
     if (!old) throw new MemoryError("No memory with that id.");
-    if (old.supersededBy) throw new MemoryError("That memory was already corrected; correct the current version.");
     const content = input.content.replace(/\s+/g, " ").trim().slice(0, 1000);
     const normalized = normalize(content);
     if (!normalized) throw new MemoryError("The correction is empty.");
+    const byOwner = input.source.kind === "owner";
+    if (old.supersededBy) {
+      // a re-run of a correction that already happened: report the version it produced
+      const next = await this.deps.store.get(old.supersededBy, input.userId);
+      if (next && normalize(next.content) === normalized) return next;
+      throw new MemoryError("That memory was already corrected; correct the current version.");
+    }
+    // what the owner confirmed only the owner changes; Jarvis can point out a conflict, not overwrite it
+    if (!byOwner && old.status === "confirmed") throw new MemoryError("The owner confirmed that memory; ask the owner to change it instead.");
     if (normalized === normalize(old.content)) return (await this.deps.store.update(old.id, input.userId, { status: input.status, confidence: clamp(input.confidence) }))!;
     const clash = await this.deps.store.findActive(input.userId, normalized);
     if (clash) throw new MemoryError(`That is already stored as memory ${clash.id}.`);

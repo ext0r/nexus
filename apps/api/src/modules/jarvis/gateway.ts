@@ -136,7 +136,7 @@ interface Posted {
 }
 
 /** When a rate-limited route may be tried again: Retry-After, else OpenRouter's X-RateLimit-Reset, else in a minute. */
-function retryAtFrom(headers: Headers, now = Date.now()): number {
+export function retryAtFrom(headers: Headers, now = Date.now()): number {
   const after = Number(headers.get("retry-after"));
   if (after > 0) return now + Math.min(after, 86_400) * 1000;
   const reset = Number(headers.get("x-ratelimit-reset"));

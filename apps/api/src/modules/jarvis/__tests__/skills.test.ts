@@ -123,6 +123,7 @@ describe("Jarvis skills", () => {
       const view = await t.api("GET", `/jobs/${run.body.job.id}`);
       expect(view.body.job.state).toBe("AWAITING_APPROVAL"); // approving the skill did not approve its actions
       expect((await t.api("POST", "/jobs", { skill: "note-taker", inputs: {} })).status).toBe(400); // required input missing
+      expect((await t.api("POST", "/jobs", { objective: "Add a note", dryRun: true })).status).toBe(400); // dry run without a skill never runs for real
     } finally {
       await t.app.close();
     }
