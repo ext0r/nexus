@@ -1,6 +1,6 @@
 # Jarvis desktop companion
 
-**Status (2026-12-08): D1, D2 and D3 are built and integration-tested on a throwaway stack. D4–D6 are not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
+**Status (2026-12-08): D1–D4 are built and integration-tested on a throwaway stack. D5 and D6 are not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
 ## Progress
 
@@ -14,7 +14,8 @@
 | D2 desktop: enrollment UI, DPAPI credential, journal, agent, master switch, emergency stop | Built and tested (11 agent unit tests, plus an end-to-end test against a throwaway API). The Settings card and tray item were compiled but never displayed on screen. | `main` `59d7213` |
 | D3 server: shared command service, attempt fencing, owner's runtime switch, companion WebSocket, machine key, server-side argument validation | Built and tested (see the D3 test record) | `server` `5c17ced`…`18c2cb6`, migration 0019; wire reference: [JARVIS_COMPANION_PROTOCOL.md](JARVIS_COMPANION_PROTOCOL.md) |
 | D3 desktop: machine key (DPAPI), signed calls, socket link with polling fallback, connection state in Settings, emergency stop over the live link | Built and tested (unit tests, plus an end-to-end test against a throwaway API). The Settings card was compiled but not displayed on screen. | `main` `6a85f76` |
-| D4–D6 vision step, named commands, keyboard/mouse | Not started | |
+| D4 PC vision: approved screenshot, analysed by Claude Haiku 5.5 only | Built and tested (see the D4 test record) | `server` `8bd2e9b`, `main` `aeec4f4`; no migration |
+| D5–D6 named commands, keyboard/mouse | Not started | |
 
 **D1 limits, stated plainly:**
 - Pause, cancel and Stop all take effect between steps. A tool that is already running finishes; nothing interrupts it yet.
@@ -353,7 +354,60 @@ The server's permission engine decides first; the app adds its own checks:
 - It also ends on disconnect (no server heartbeat for 10 s), session lock (`WTS_SESSION_LOCK`), and when the input desktop is not the default desktop (UAC/secure desktop: `OpenInputDesktop` check before every event).
 - Input goes through `SendInput` from the app running as the signed-in user, never elevated. Windows itself blocks injection into elevated windows (UIPI); the app reports that as a failure rather than trying to get around it.
 
-## Vision
+## D4 PC vision (2026-12-08)
+
+**Flow.**
+1. The model calls `pc_screenshot` (scope `pc:screen`, optional `screen` index 0–15).
+2. The tool is read-only but marked `sensitive`, so the owner approves every capture (default level 3). Setting the scope to 0 blocks it. It never earns autonomy by default.
+3. The approved command goes through the normal queue: lease, ack, start (90 s plus 30 s lease).
+4. The tray checks the screen index against its real monitors. It captures with the existing `RemoteControlAgent.Capture` (per-monitor DPI; null captures every screen), fits the image to 2560 px on the long edge and at most 4.5 MB as JPEG, and shows "Jarvis took a screenshot".
+5. The tray uploads the image once to `POST /api/v1/jarvis/companion/commands/:id/screenshot`. The call is signed HTTPS with the companion credential, the delivery's attempt, and a body limit of about 7 MB. It never uses the socket, whose messages are capped at 16 KiB.
+6. The API accepts only the PC running that command on that attempt. It checks the image by content (PNG signature, IHDR and IEND, or JPEG SOI, SOF and EOI), at most 5 MB and 16–8000 px per side. It then replies 202 and analyses the image in memory.
+7. The analysis is one Claude Haiku 5.5 call through a gateway whose only route is `anthropic:claude-haiku-5-5`. That route shares the Haiku daily cap and is never sent to Google or any free tier. The call uses strict JSON output (`screen_observation`): summary, active window, applications, visible text, dialogs, errors with likely meaning, UI elements, state, and `seen` / `inferred` / `cannot_determine` with a confidence level.
+8. The text observation and `analysedBy` become the command result, so the Job model continues with them. The model call is logged with purpose `vision`, the provider and `image_input`.
+
+**Privacy.**
+- The image exists only in request memory. The command result, Job steps, messages, model-call log and journal hold text only.
+- No public URL. Server logs carry neither the body nor the image.
+- If Haiku fails, the step fails with "could not be analysed"; no other model is asked.
+
+**Failure cases.**
+- A refused image (422) or a cancelled Job (409) is settled by the server. The tray does not report again.
+- A failed upload, a locked or unavailable screen, or an emergency stop during capture is reported by the tray as ok:false, without the image.
+
+**Not done.** Vision does not authorize anything: actions after it still need their own approval and the queue (tested). The tool cannot capture a single window, only screens. The Ask page shows the answer as text; it does not show the image. All screens captured together on a wide layout give small text, so the model may say it cannot read it.
+
+## D4 test record (2026-12-08)
+
+Test numbers follow the D4 brief. M = mocked vision model, server suite (`screenshot.test.ts`, 12 tests). L = real Claude Haiku 5.5. E = end to end on the throwaway stack with this PC's real desktop.
+
+| # | Test | Evidence |
+|---|---|---|
+| 1 | Authorized capture | M; E: approved, captured, uploaded, analysed, Job COMPLETED |
+| 2 | Unauthorized | M: owner session, another PC, a wrong attempt, unsigned or before start are refused; no approval means no capture; a denial or the scope at 0 blocks it |
+| 3 | Disconnected PC | M: no capture, and a truthful failure |
+| 4 | Locked screen | M (reported failure, nothing analysed); tray unit: capture errors become "locked or unavailable". Not reproduced on a really locked desktop |
+| 5 | Multi-monitor | M (screen 1; 99 refused by the schema); tray `Desktop` test captured each of this PC's screens at its real per-monitor-DPI size; E captured all screens (2560×760 after fitting) |
+| 6 | Cancellation during capture | M: the upload is refused (409), nothing analysed; tray unit: emergency stop drops the image |
+| 7–10 | Valid, malformed, oversized, wrong format | M: PNG and JPEG pass. A truncated PNG or JPEG, GIF, SVG, over 8000 px or under 16 px are refused by content (422) and never analysed. A body over the limit or not base64 is refused before the check (400/413) |
+| 11 | Not in logs | M (captured logs); E: zero image data in API and worker logs |
+| 12 | Never sent to Google's free tier | M: production-like gateway with stubbed fetch, only `api.anthropic.com`; L: the same; E: the only image call is `anthropic:claude-haiku-5-5` |
+| 13 | Not retained | M; tray unit (journal); E: no image data in command results, steps or messages |
+| 14 | Real model request | L: 3 images, 4 calls, about $0.002 |
+| 15 | Identifies the app | L: "Notepad", title "groceries.txt - Notepad" |
+| 16 | Extracts text and dialogs | L: the list's lines; the dialog's title, message and Retry and Cancel buttons |
+| 17 | Interprets an error | L: 0x80070070 explained as "drive E: likely does not have enough free space" |
+| 18 | Uncertainty | L: an unreadable screen gave confidence low, four `cannot_determine` items and none of the hidden words |
+| 19 | Provider failure | M: the step fails truthfully; the image is dropped and no other model is asked |
+| 20 | Correct conversation | M: the vision call is logged against the Job's conversation |
+| 21 | No approval bypass | M: an on-screen instruction to act still needs approval |
+| 22 | Actions still use the queue | M |
+| 23 | Cancellation | M (as 6) |
+| 24 | D1–D3 still green | Server 231 pass, 9 skipped (live tests). Tray 100 pass, 9 skipped (integration). On the stack: the 8 D1 integration tests and `EnrollRunRefuseAndRevoke` (D2, D3, plus the D4 step) pass on Haiku 5.5 |
+
+The live images were drawn test screens (System.Drawing): Notepad with a list, a backup error dialog, and the Notepad screen shrunk to 64×40 and scaled back up. They are not committed. Run the live test with `NEXUS_LIVE_ANTHROPIC=1`, `ANTHROPIC_API_KEY` and `NEXUS_LIVE_IMAGES`.
+
+## Vision (before D4)
 
 Superseded by the provider work (see [JARVIS_PROVIDER_DIAGNOSTICS.md](JARVIS_PROVIDER_DIAGNOSTICS.md)). Image requests use only `JARVIS_VISION_ROUTES`, which are free OpenRouter models verified with a real image: Nemotron 3.5 Super VL, Nemotron 3 Nano Omni and `openrouter/free`; Gemma 4 is unverified. If every one fails, the request reports that the image could not be analysed; a text model never guesses. Gemini 4 Hydrogen on the Google key is not a vision route yet, because its image test got only 503s.
 

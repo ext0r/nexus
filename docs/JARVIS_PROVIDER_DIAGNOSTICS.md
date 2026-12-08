@@ -172,3 +172,7 @@ How it works (`modules/jarvis/quota.ts`, tables `jarvis_quota_events` and `jarvi
 - No `temperature` (Haiku 5.5 rejects sampling parameters), no prefill (refused before sending), no `fallbacks` parameter. A safety refusal (`stop_reason: "refusal"`) ends the request: no other model is asked.
 - Limits: the route is capped through the Postgres quota store (`JARVIS_ANTHROPIC_RPD/RPM/TPM`, defaults 300/day, 20/min, 400K input tokens/min) and never retried. Estimated cost per call in `jarvis_model_calls.cost_usd` (migration 0020), from published prices; it is not the account balance.
 - Live acceptance (`NEXUS_LIVE_ANTHROPIC=1`, `anthropic.live.test.ts`): chat turn, structured output, a multi-step Job (read tool, approval, change after approval, verification, truthful report), fallback on a real 401. 5 calls, 3,223 tokens, estimated $0.000411.
+
+### Screenshots (D4)
+
+PC screenshots never use `JARVIS_VISION_ROUTES`. The API builds a separate gateway whose only route is `anthropic:claude-haiku-5-5`, sharing the Haiku cap. If Haiku fails, the screenshot is not analysed. Free routes (including Google's free tier) stay for images the owner sends in chat. Live check on 2026-12-08: 3 drawn screens read correctly, and an unreadable one was marked low confidence. A real desktop end to end cost about $0.0015 per screenshot (3,860 input and 2,280 output tokens, adaptive thinking included).
