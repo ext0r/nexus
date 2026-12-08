@@ -1,6 +1,6 @@
 # Jarvis desktop companion
 
-**Status (2026-12-08): D1 and D2 are built and integration-tested on a throwaway stack. D3–D6 are not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
+**Status (2026-12-08): D1, D2 and D3 are built and integration-tested on a throwaway stack. D4–D6 are not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
 ## Progress
 
@@ -12,7 +12,8 @@
 | D2 server: companion credential | Built and tested. Enrol with a fresh 2FA code (locks after wrong codes); `companion:desktop` only on `/jarvis/companion/*` (403 on 25 owner and agent routes); bound to the machine (`X-Nexus-Device-Id`); 30 days, rotation in the last 7 with a 5-minute grace; revoke in the Security Center; kill switch `JARVIS_COMPANION_ENABLED` (default off) | `server` `99b9ee5`, `cecf7b3`, migration 0017 |
 | D2 server: command protocol | Built and tested (in-memory protocol tests, plus Postgres races with two pools) | `server`, migration 0018 |
 | D2 desktop: enrollment UI, DPAPI credential, journal, agent, master switch, emergency stop | Built and tested (11 agent unit tests, plus an end-to-end test against a throwaway API). The Settings card and tray item were compiled but never displayed on screen. | `main` `59d7213` |
-| D3 WebSocket (polling today: 5 s while a Job is unfinished, 30 s otherwise) | Not started | |
+| D3 server: shared command service, attempt fencing, owner's runtime switch, companion WebSocket, machine key, server-side argument validation | Built and tested (see the D3 test record) | `server` `5c17ced`…`18c2cb6`, migration 0019; wire reference: [JARVIS_COMPANION_PROTOCOL.md](JARVIS_COMPANION_PROTOCOL.md) |
+| D3 desktop: machine key (DPAPI), signed calls, socket link with polling fallback, connection state in Settings, emergency stop over the live link | Built and tested (unit tests, plus an end-to-end test against a throwaway API). The Settings card was compiled but not displayed on screen. | `main` `6a85f76` |
 | D4–D6 vision step, named commands, keyboard/mouse | Not started | |
 
 **D1 limits, stated plainly:**
@@ -88,7 +89,7 @@
 1. **Outbound only, HTTPS only.** The companion connects out through Caddy. No port opens on the PC.
 2. **A device credential per machine** (policy below). Desktop commands are only handed to, and results only accepted from, that credential.
 3. **Durable commands with uncertain-outcome handling** (protocol below).
-4. **Push, with polling as fallback.** The app opens the existing realtime WebSocket (one-time ticket, then `wss://`) for Job progress, approval requests and new commands. If the socket drops, it falls back to polling.
+4. **Push, with polling as fallback (D3).** The companion has its own WebSocket, `/api/v1/jarvis/companion/ws`, separate from the owner's realtime socket. A single-use ticket goes in the first message, then a machine-key proof. The socket only announces work; the PC pulls through the same service as HTTPS. If the socket drops, the PC polls over HTTPS. Details: [JARVIS_COMPANION_PROTOCOL.md](JARVIS_COMPANION_PROTOCOL.md).
 5. **Results are untrusted.** Screenshots, window text and command output go back to the model as tool results (data), never as instructions.
 
 ## Device credential policy (`companion:desktop`)
@@ -96,7 +97,7 @@
 | Requirement | Design |
 |---|---|
 | Narrow scope | A new `DeviceScope` value `companion:desktop`. It is accepted only by `/api/v1/jarvis/companion/*` routes. `requireScopes(["client:full"])` already rejects any token without that scope, so the credential can never call the rest of the API. Tests prove this per route group. |
-| Bound to the device | Stored in the existing `devices` table (`platform = windows_desktop`, `device_fingerprint` = the app's device id). Every companion request sends `X-Nexus-Device-Id`; the server rejects a token whose row has a different fingerprint. |
+| Bound to the device | Stored in the existing `devices` table (`platform = windows_companion`, `device_fingerprint` = the app's device id). Every companion request sends `X-Nexus-Device-Id`; the server rejects a token whose row has a different fingerprint. The device id alone is not proof. Since D3, every request and the socket are also signed with the PC's machine key (`devices.public_key`), so a stolen token plus a copied device id is refused. |
 | Enrollment | From the signed-in app, with a **fresh TOTP code** (step-up), so a stolen refresh token alone can not enroll a new machine. Owner-only. |
 | Expiry | 30 days (`token_expires_at`, a new nullable column; existing agent tokens keep `null` = no expiry, unchanged). |
 | Rotation | From 7 days before expiry, the app calls `/companion/rotate` with the current token and gets a new one. The old token stays valid for 5 minutes, then stops. A token past expiry can not rotate; the app re-enrolls (TOTP again). |
@@ -178,6 +179,65 @@ The database afterwards showed both commands at 1 attempt, the credential revoke
 - Settings and the tray item have never been displayed.
 - Ctrl+Alt+End is registered when the window handle is created. A `--tray` start now creates the handle without showing the window (`main`, after `59d7213`). It has not been pressed in a live session. If another app owns the shortcut, registration fails silently; the tray item always works.
 - Cancel does not interrupt a running action. The two built actions finish within seconds.
+
+## D3 test record (2026-12-08)
+
+The wire reference is [JARVIS_COMPANION_PROTOCOL.md](JARVIS_COMPANION_PROTOCOL.md). Test numbers follow the D3 brief.
+
+| # | Test | Evidence |
+|---|---|---|
+| 1 | A valid ticket connects | Server socket test, real loopback listener; tray end-to-end |
+| 2 | An expired ticket is refused | Server socket test |
+| 3 | A reused ticket is refused | Server socket test |
+| 4 | A ticket bound to another companion is refused | Server socket test: a ticket authenticates only its own device row, and the proof must match that row's key. Signature tests cover a stolen token with another key, and the tray end-to-end shows `SIGNATURE_INVALID` and `DEVICE_MISMATCH` |
+| 5 | A revoked companion is refused | Server socket test; tray end-to-end: revoking in the Security Center closed the live socket, and the tray asked to enroll again |
+| 6 | An expired credential is refused | Server socket test: ticket refused, and the live socket closed on the 5-second check |
+| 7 | The kill switch prevents connections | Server socket test: `JARVIS_COMPANION_ENABLED=false` and the owner's switch |
+| 8 | No ticket or credential in logs | Server: captured debug log after success, reuse and mismatch. Tray: the link log in the end-to-end run |
+| 9 | Command delivered over the socket | Server socket test; tray end-to-end: a real disk read with zero HTTPS polls or command calls while connected |
+| 10 | Ack updates durable state | Server socket test (the store row) |
+| 11 | Result updates the Job | Server socket test; tray end-to-end (Job COMPLETED) |
+| 12 | A duplicate notification doesn't execute twice | Server socket test (a second poll leases nothing); tray agent journal tests |
+| 13 | Polling and socket can't claim the same command | **Postgres**: socket and HTTPS polls at once from two pools, 8 commands each delivered once; start racing over both, one executing row. Also in-memory wiring |
+| 14 | Lease expiry and recovery | **Postgres**: the sweep; the stale-delivery race (attempt 1 vs 2); attempt fencing over HTTPS |
+| 15 | An uncertain execution isn't replayed | D2 Postgres and protocol tests (unchanged); tray: `started` → reconcile, never run |
+| 16 | Journal reconciliation after reconnect | Tray agent tests: lost start reply → `not_started` → reconcile `refused` → a new delivery may run once; server: a retried start after a stop is refused |
+| 17 | A disconnect falls back to polling | Tray end-to-end: socket dropped → Polling fallback → a disk read delivered over HTTPS |
+| 18 | A reconnect restores the socket | Tray end-to-end: Connected again with exactly one fresh ticket |
+| 19 | A server restart doesn't duplicate commands | Tray end-to-end: API and worker restarted while connected → Disconnected → Connected; executor count unchanged |
+| 20 | A companion restart doesn't duplicate commands | Tray agent tests (journal across a new process); D2 end-to-end |
+| 21 | Credential rotation is safe | D2 tests (conditional rotate, Postgres race); token rotation keeps the machine key (server signature test after rotation) |
+| 22 | Revocation ends an active connection | Server socket test; tray end-to-end |
+| 23 | The kill switch ends active delivery | Server: switch → socket closed, poll and start refused, a running action's result still accepted. Tray end-to-end |
+| 24 | Malformed or oversized messages are refused | Server socket test: bad JSON, unknown type, extra field, binary, >16 KiB (1009), rate limit |
+| 25–29 | Tool argument validation | Server `5c17ced`: allowlisted ids, paths, shell strings, extra fields, bad disk-usage arguments, never queued |
+
+**Results on 2026-12-08:**
+
+**Server**
+- `tsc` is clean.
+- Vitest: 44 files, 208 tests pass.
+- `jarvis-db-check` on a throwaway Postgres: 40 checks pass. All 20 migrations (0000–0019) applied.
+
+**Tray**
+- Build: 0 warnings.
+- Unit tests: 93 pass, 9 skipped. The 9 are the integration tests, which skip without `NEXUS_IT_URL`.
+
+**Throwaway VPS stack (production untouched)**
+- All 8 D1 Jarvis integration tests pass.
+- The companion end-to-end test passes (1 min 57 s).
+
+**Two failed runs, both caused by my setup or test, not by the product:**
+- The first D1 run failed four tests because I started the worker before the API had migrated.
+- The first companion run expected 403 where an unsigned companion token now gets 401 `SIGNATURE_REQUIRED`. The assertion was updated.
+
+**Not proven:**
+- **TLS and Caddy.** The tests used plain `ws` through an SSH tunnel. `wss://` through Caddy (`@realtime` now includes the companion path) is untested.
+- **The UI was never displayed.** The Settings connection line was compiled, never shown on screen.
+- **Sleep and wake** is wired to `PowerModeChanged`; a real sleep was not tested.
+- **Emergency stop** was tested through the link's API. Ctrl+Alt+End and the tray item were not pressed.
+- **`pc_open_app`** was never launched for real.
+- **TPM.** The machine key is software-protected (DPAPI); no TPM is used.
 
 ## D2 command state machine (server built, 2026-12-08)
 

@@ -52,9 +52,10 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | `0016_jarvis_job_pause` | `jarvis_jobs.pause_requested` (boolean, default false) | `ALTER TABLE jarvis_jobs DROP COLUMN pause_requested;` |
 | `0017_companion_credentials` | `devices.token_expires_at`, `previous_token_hash`, `previous_token_expires_at` (all nullable) + index | `DROP INDEX devices_previous_token_idx; ALTER TABLE devices DROP COLUMN token_expires_at, DROP COLUMN previous_token_hash, DROP COLUMN previous_token_expires_at;` (revoke companion devices first: `UPDATE devices SET revoked_at = now() WHERE platform = 'windows_companion';`) |
 | `0018_jarvis_device_commands` | table `jarvis_device_commands` (one row per device step; key unique) | Cancel `AWAITING_DEVICE` Jobs first (see the companion doc), then `DROP TABLE jarvis_device_commands;` |
+| `0019_companion_identity_switch` | `devices.public_key` (nullable text: the companion's machine key) and `users.companion_disabled` (boolean, default false: the owner's runtime switch) | `ALTER TABLE devices DROP COLUMN public_key; ALTER TABLE users DROP COLUMN companion_disabled;` The D2 image ignores both columns, so rolling back the code alone is enough. |
 
 
-All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0018 together.
+All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0019 together. 0010–0019 contain no DROP, RENAME, type change or new NOT NULL without a default (checked 2026-12-08), and all 20 applied cleanly to a fresh throwaway Postgres.
 
 ### 2026-12-08: Milestone 2, step 1 (Jobs, tools, permissions, audit)
 
