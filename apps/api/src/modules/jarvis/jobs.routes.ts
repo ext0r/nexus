@@ -234,7 +234,7 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
     const set = new Map((await deps.permissions.list(request.auth!.userId)).map((p) => [p.scope, p.level]));
     return {
       permissions: scopes.map((scope) => {
-        const writes = deps.tools.list().some((t) => t.scope === scope && t.sideEffect);
+        const writes = deps.tools.list().some((t) => t.scope === scope && (t.sideEffect || t.sensitive === true));
         return { scope, level: set.get(scope) ?? (writes ? 3 : 1), isDefault: !set.has(scope) };
       })
     };

@@ -28,10 +28,11 @@ export class PermissionEngine {
       if ((await this.store.getLevel(userId, scope)) === 0) return { kind: "deny", reason: `The owner revoked ${scope}, and this tool returns ${scope} data.` };
     }
     const set = await this.store.getLevel(userId, tool.scope);
-    const level = set ?? (tool.sideEffect ? DEFAULT_WRITE : DEFAULT_READ);
+    const asks = tool.sideEffect || tool.sensitive === true;
+    const level = set ?? (asks ? DEFAULT_WRITE : DEFAULT_READ);
     if (level === 0) return { kind: "deny", reason: `The owner revoked ${tool.scope}.` };
-    if (!tool.sideEffect) return { kind: "allow" };
-    if (level < 3) return { kind: "deny", reason: `${tool.scope} is limited to ${level === 1 ? "observing" : "preparing"}; this action changes something.` };
+    if (!asks) return { kind: "allow" };
+    if (level < 3) return { kind: "deny", reason: `${tool.scope} is limited to ${level === 1 ? "observing" : "preparing"}; this ${tool.sideEffect ? "action changes something" : "reads something private"}.` };
     return level === 4 ? { kind: "allow" } : { kind: "needs_approval" };
   }
 }

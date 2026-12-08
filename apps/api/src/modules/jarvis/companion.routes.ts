@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AppConfig } from "../../config/env.js";
+import { registerScreenshotRoute, type ScreenshotDeps } from "./screenshot.js";
 import { decryptSecret } from "../../crypto/encryption.js";
 import { LoginGuard, type TotpReplayGuard } from "../../crypto/login-guard.js";
 import { generateOpaqueToken, hashToken } from "../../crypto/tokens.js";
@@ -146,7 +147,14 @@ export const JournalField = Type.Union([Type.Literal("none"), Type.Literal("rece
 /** HTTPS transport for the PC's commands (the polling fallback); the WebSocket calls the same service. */
 export function registerCompanionCommandRoutes(
   app: FastifyInstance,
-  deps: { config: AppConfig; authRepo: AuthRepository; service: CompanionCommandService; gate: (deviceId: string) => Promise<void> }
+  deps: {
+    config: AppConfig;
+    authRepo: AuthRepository;
+    service: CompanionCommandService;
+    gate: (deviceId: string) => Promise<void>;
+    /** D4: screenshot upload and analysis; without it the PC's upload route does not exist */
+    screenshot?: Omit<ScreenshotDeps, "service">;
+  }
 ): void {
   const requireCompanion = requireScopes(deps.config, deps.authRepo, ["companion:desktop"]);
   const enabled = async () => {
@@ -171,6 +179,8 @@ export function registerCompanionCommandRoutes(
     { ...pre, schema: { params: CommandParams, body: Type.Object({ attempt: AttemptField, reason: Type.String({ minLength: 1, maxLength: 300 }) }) } },
     async (r) => svc.decline(...ids(r), (r.body as { attempt: number }).attempt, (r.body as { reason: string }).reason)
   );
+  // the screenshot of a running pc_screenshot command (HTTPS only: far over the socket's message size); gated like a start
+  if (deps.screenshot) registerScreenshotRoute(app, gated, { ...deps.screenshot, service: svc });
   app.post(
     "/api/v1/jarvis/companion/commands/:id/reconcile",
     { ...pre, schema: { params: CommandParams, body: Type.Object({ journal: JournalField, attempt: AttemptField, ...OutcomeFields }) } },

@@ -92,6 +92,15 @@ export class CompanionCommandService {
     return view(done);
   }
 
+  /** The running pc_screenshot delivery an upload belongs to, and whether its Job was stopped meanwhile. */
+  async screenshotTarget(deviceId: string, id: string, attempt: number) {
+    const cmd = await this.own(deviceId, id);
+    if (cmd.kind !== "pc_screenshot") throw new AppHttpError(409, "COMMAND_KIND", "This command does not take a screenshot.");
+    if (cmd.state !== "executing" || cmd.attempts !== attempt) throw conflict(cmd, attempt);
+    const job = await this.deps.jobs.getJob(cmd.jobId);
+    return { userId: cmd.userId, conversationId: job?.conversationId ?? null, cancelled: !job || job.cancelRequested || TERMINAL_STATES.has(job.state) };
+  }
+
   async result(deviceId: string, id: string, body: Outcome) {
     return this.settle(await this.own(deviceId, id), body);
   }

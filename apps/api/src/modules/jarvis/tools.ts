@@ -16,6 +16,7 @@ export type JarvisScope =
   | "packages:write"
   | "pc:read"
   | "pc:control"
+  | "pc:screen"
   | "servers:read"
   | "reminders:read"
   | "reminders:write"
@@ -46,6 +47,8 @@ export interface JarvisTool {
   /** for side-effect tools: how the owner can undo it, declared in code; absent = not known to be reversible */
   reversible?: string;
   timeoutMs: number;
+  /** reads something private (the PC's screen): asks the owner each time, like a change, until granted level 4 */
+  sensitive?: true;
   /** runs on the owner's PC: the runner dispatches a device command instead of calling run */
   device?: true;
   run(userId: string, args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;

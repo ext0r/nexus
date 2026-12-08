@@ -52,6 +52,7 @@ import { registerProfileRoutes } from "./routes/profile.routes.js";
 import { registerReminderRoutes, type ReminderRepository } from "./modules/reminders/reminders.js";
 import { JarvisChat, type JarvisRepository } from "./modules/jarvis/conversations.js";
 import { createJarvisGateway, quotaFromConfig, type ModelGateway } from "./modules/jarvis/gateway.js";
+import { ANTHROPIC_MODEL } from "./modules/jarvis/anthropic-provider.js";
 import type { QuotaStore } from "./modules/jarvis/quota.js";
 import { registerJarvisRoutes } from "./modules/jarvis/routes.js";
 import { registerJarvisJobRoutes } from "./modules/jarvis/jobs.routes.js";
@@ -94,6 +95,9 @@ export interface AppDependencies {
   jarvisPermissions?: PermissionStore;
   jarvisMemoryStore?: MemoryStore;
   jarvisSkills?: SkillRepository;
+  /** tests: the screenshot analyser (production routes it to Claude Haiku 5.5 only) and a hook to await its work */
+  jarvisScreenshotVision?: ModelGateway;
+  trackScreenshotAnalysis?: (analysis: Promise<void>) => void;
   /** shared request count for capped routes (Gemini free tier) */
   jarvisQuota?: QuotaStore;
   jarvisCommands?: DeviceCommandStore;
@@ -345,7 +349,18 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         const enqueue = deps.enqueueJarvisJob;
         const gate = companionGate(config, authRepo);
         const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id), gate });
-        registerCompanionCommandRoutes(app, { config, authRepo, service, gate });
+        // screenshots go to Claude Haiku 5.5 only: a gateway whose one vision route is Anthropic's, sharing the Haiku cap
+        const vision =
+          deps.jarvisScreenshotVision ??
+          createJarvisGateway({ ...config, JARVIS_MODEL_ROUTES: [], JARVIS_VISION_ROUTES: [{ provider: "anthropic", model: ANTHROPIC_MODEL }] }, undefined, quotaFromConfig(config, deps.jarvisQuota));
+        const jarvisRepo = deps.jarvisRepo;
+        registerCompanionCommandRoutes(app, {
+          config,
+          authRepo,
+          service,
+          gate,
+          screenshot: { vision, modelLog: jarvisRepo, ...(deps.trackScreenshotAnalysis ? { track: deps.trackScreenshotAnalysis } : {}) }
+        });
         registerCompanionSocket(app, { config, authRepo, hub: companionHub, service, commands: deps.jarvisCommands, gate });
       }
       if (memory && deps.jarvisMemoryStore) {
