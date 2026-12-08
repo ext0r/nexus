@@ -302,7 +302,8 @@ export class Assistant {
     return { ...(body.model ? { model: body.model } : {}), message };
   }
 
-  private async runTool(
+  /** Also used by the Jarvis tool registry, so both share one implementation of every tool. */
+  async runTool(
     userId: string,
     name: string,
     args: Args,

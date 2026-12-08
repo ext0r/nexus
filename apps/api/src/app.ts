@@ -46,6 +46,10 @@ import { registerReminderRoutes, type ReminderRepository } from "./modules/remin
 import { JarvisChat, type JarvisRepository } from "./modules/jarvis/conversations.js";
 import { createJarvisGateway, type ModelGateway } from "./modules/jarvis/gateway.js";
 import { registerJarvisRoutes } from "./modules/jarvis/routes.js";
+import { registerJarvisJobRoutes } from "./modules/jarvis/jobs.routes.js";
+import type { JobRepository } from "./modules/jarvis/jobs.js";
+import type { PermissionStore } from "./modules/jarvis/permissions.js";
+import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -73,6 +77,12 @@ export interface AppDependencies {
   jarvisRepo?: JarvisRepository;
   /** tests pass a fake; production builds one from the JARVIS_LLM_* settings */
   jarvisGateway?: ModelGateway;
+  jarvisJobs?: JobRepository;
+  jarvisPermissions?: PermissionStore;
+  /** tests pass their own tools; production wraps the assistant's */
+  jarvisTools?: ToolRegistry;
+  /** hands a Job to jarvis-worker; Jobs routes are only registered when this is set */
+  enqueueJarvisJob?: (jobId: string) => Promise<void>;
   registerExtraRoutes?: (app: FastifyInstance, deps: AppDependencies) => Promise<void> | void;
 }
 
@@ -263,6 +273,27 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   if (deps.jarvisRepo) {
     const gateway = deps.jarvisGateway ?? createJarvisGateway(config);
     registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat: new JarvisChat(deps.jarvisRepo, gateway) });
+    if (deps.jarvisJobs && deps.jarvisPermissions && deps.enqueueJarvisJob) {
+      const tools =
+        deps.jarvisTools ??
+        new ToolRegistry(
+          assistantTools({
+            assistant,
+            ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}),
+            ...(deps.packageRepo ? { packageRepo: deps.packageRepo } : {}),
+            ...(deps.reminderRepo ? { reminderRepo: deps.reminderRepo } : {})
+          })
+        );
+      registerJarvisJobRoutes(app, {
+        config,
+        authRepo,
+        jobs: deps.jarvisJobs,
+        conversations: deps.jarvisRepo,
+        permissions: deps.jarvisPermissions,
+        tools,
+        enqueueJob: deps.enqueueJarvisJob
+      });
+    }
   }
 
   if (deps.registerExtraRoutes) {

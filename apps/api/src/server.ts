@@ -4,6 +4,7 @@ import { Redis } from "ioredis";
 import { buildApp } from "./app.js";
 import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
+import { DrizzleJobRepository, DrizzlePermissionStore } from "./modules/jarvis/jobs.js";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -35,7 +36,7 @@ import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
 import { XccMonitoringService } from "./modules/xcc/xcc.service.js";
 import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
-import { createQueueRegistry, WORKER_HEARTBEAT_KEY } from "./workers/queues.js";
+import { createQueueRegistry, JARVIS_EVENTS_CHANNEL, WORKER_HEARTBEAT_KEY } from "./workers/queues.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -171,13 +172,31 @@ async function main(): Promise<void> {
     reminderRepo,
     scheduledSendRepo,
     jarvisRepo: new DrizzleJarvisRepository(dbClient.db),
+    jarvisJobs: new DrizzleJobRepository(dbClient.db),
+    jarvisPermissions: new DrizzlePermissionStore(dbClient.db),
+    async enqueueJarvisJob(jobId) {
+      await queues.jarvisJobsQueue.add("advance", { jobId });
+    },
     async enqueueAccountSync(accountId) {
       await queues.mailSyncQueue.add("sync-account", { accountId });
     },
     healthChecker
   });
 
+  // Job events from jarvis-worker reach the owner's open sockets (sockets live in this process)
+  const jarvisEvents = redis.duplicate();
+  await jarvisEvents.subscribe(JARVIS_EVENTS_CHANNEL);
+  jarvisEvents.on("message", (_channel, raw) => {
+    try {
+      const { userId, type, payload } = JSON.parse(raw) as { userId: string; type: string; payload: Record<string, unknown> };
+      if (typeof userId === "string" && typeof type === "string" && type.startsWith("jarvis.")) realtimeHub.publishToUser(userId, type, payload ?? {});
+    } catch {
+      // a malformed event is dropped; Job state is always readable from the API
+    }
+  });
+
   const shutdown = async (): Promise<void> => {
+    await jarvisEvents.quit();
     await app.close();
     await queues.close();
     await redis.quit();

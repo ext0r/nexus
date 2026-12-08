@@ -1,0 +1,204 @@
+import { Type } from "@sinclair/typebox";
+import type { FastifyInstance } from "fastify";
+import type { AppConfig } from "../../config/env.js";
+import { AppHttpError } from "../../errors/http-error.js";
+import { requireScopes } from "../../plugins/auth.js";
+import type { AuthRepository } from "../../repositories/auth.repository.js";
+import type { JarvisRepository } from "./conversations.js";
+import { decideStep, resolveUncertain, type DecideResult, type JobRecord, type JobRepository, type StepRecord } from "./jobs.js";
+import type { PermissionLevel, PermissionStore } from "./permissions.js";
+import type { JarvisScope, ToolRegistry } from "./tools.js";
+
+const Uuid = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+const IdParams = Type.Object({ id: Type.String({ pattern: Uuid }) });
+
+const jobDto = (j: JobRecord) => ({
+  id: j.id,
+  objective: j.objective,
+  state: j.state,
+  outcome: j.outcome,
+  model: j.model,
+  conversationId: j.conversationId,
+  createdAt: j.createdAt.toISOString(),
+  updatedAt: j.updatedAt.toISOString(),
+  finishedAt: j.finishedAt?.toISOString() ?? null
+});
+const stepDto = (s: StepRecord) => ({
+  id: s.id,
+  seq: s.seq,
+  toolId: s.toolId,
+  input: s.input,
+  inputDigest: s.inputDigest,
+  status: s.status,
+  sideEffect: s.sideEffect,
+  approvalExpiresAt: s.approvalExpiresAt?.toISOString() ?? null,
+  error: s.error,
+  verified: s.verified,
+  verification: s.verification,
+  startedAt: s.startedAt?.toISOString() ?? null,
+  finishedAt: s.finishedAt?.toISOString() ?? null
+});
+
+export interface JobRouteDeps {
+  config: AppConfig;
+  authRepo: AuthRepository;
+  jobs: JobRepository;
+  conversations: JarvisRepository;
+  permissions: PermissionStore;
+  tools: ToolRegistry;
+  /** hands the Job to jarvis-worker (BullMQ in production) */
+  enqueueJob: (jobId: string) => Promise<void>;
+  now?: () => Date;
+}
+
+/** Jobs, approvals, emergency stop, activity and permissions under /api/v1/jarvis. Owner session only. */
+export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps): void {
+  const requireClient = requireScopes(deps.config, deps.authRepo, ["client:full"]);
+  const now = () => deps.now?.() ?? new Date();
+  const scopes = [...new Set(deps.tools.list().map((t) => t.scope))].sort();
+  const failIf = (r: DecideResult) => {
+    if (!r.ok) throw new AppHttpError(r.status, r.code, r.message);
+  };
+
+  app.post(
+    "/api/v1/jarvis/jobs",
+    {
+      preHandler: requireClient,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        body: Type.Object(
+          { objective: Type.String({ minLength: 1, maxLength: 4000 }), conversationId: Type.Optional(Type.String({ pattern: Uuid })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    async (request, reply) => {
+      const userId = request.auth!.userId;
+      const body = request.body as { objective: string; conversationId?: string };
+      const objective = body.objective.trim();
+      if (!objective) throw new AppHttpError(400, "JARVIS_EMPTY", "Describe the Job first.");
+      if (body.conversationId && !(await deps.conversations.getConversation(body.conversationId, userId))) {
+        throw new AppHttpError(404, "JARVIS_CONVERSATION_NOT_FOUND", "Conversation not found.");
+      }
+      const job = await deps.jobs.createJob({ userId, objective, conversationId: body.conversationId ?? null, transcript: [{ role: "user", content: objective }] });
+      await deps.jobs.audit({ userId, jobId: job.id, event: "job_created" });
+      await deps.enqueueJob(job.id);
+      reply.code(202);
+      return { job: jobDto(job) };
+    }
+  );
+
+  app.get(
+    "/api/v1/jarvis/jobs",
+    { preHandler: requireClient, schema: { querystring: Type.Object({ limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) }) } },
+    async (request) => ({ jobs: (await deps.jobs.listJobs(request.auth!.userId, (request.query as { limit?: number }).limit ?? 50)).map(jobDto) })
+  );
+
+  app.get("/api/v1/jarvis/jobs/:id", { preHandler: requireClient, schema: { params: IdParams } }, async (request) => {
+    const job = await deps.jobs.getJob((request.params as { id: string }).id, request.auth!.userId);
+    if (!job) throw new AppHttpError(404, "JARVIS_JOB_NOT_FOUND", "Job not found.");
+    return { job: jobDto(job), steps: (await deps.jobs.listSteps(job.id)).map(stepDto) };
+  });
+
+  app.post(
+    "/api/v1/jarvis/jobs/:id/approve",
+    {
+      preHandler: requireClient,
+      schema: {
+        params: IdParams,
+        body: Type.Object(
+          { stepId: Type.String({ pattern: Uuid }), approve: Type.Boolean(), inputDigest: Type.String({ pattern: "^[0-9a-f]{64}$" }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    async (request) => {
+      const jobId = (request.params as { id: string }).id;
+      const body = request.body as { stepId: string; approve: boolean; inputDigest: string };
+      const result = await decideStep(deps.jobs, { userId: request.auth!.userId, jobId, ...body, now: now() });
+      // an expired request still moves the Job on, so the model hears it did not run
+      if (result.ok || result.status === 410) await deps.enqueueJob(jobId);
+      failIf(result);
+      return { ok: true };
+    }
+  );
+
+  app.post(
+    "/api/v1/jarvis/jobs/:id/resolve",
+    {
+      preHandler: requireClient,
+      schema: { params: IdParams, body: Type.Object({ stepId: Type.String({ pattern: Uuid }), happened: Type.Boolean() }, { additionalProperties: false }) }
+    },
+    async (request) => {
+      const jobId = (request.params as { id: string }).id;
+      const body = request.body as { stepId: string; happened: boolean };
+      const result = await resolveUncertain(deps.jobs, { userId: request.auth!.userId, jobId, ...body, now: now() });
+      failIf(result);
+      await deps.enqueueJob(jobId);
+      return { ok: true };
+    }
+  );
+
+  app.post("/api/v1/jarvis/jobs/:id/cancel", { preHandler: requireClient, schema: { params: IdParams } }, async (request) => {
+    const userId = request.auth!.userId;
+    const jobId = (request.params as { id: string }).id;
+    if (!(await deps.jobs.getJob(jobId, userId))) throw new AppHttpError(404, "JARVIS_JOB_NOT_FOUND", "Job not found.");
+    const ids = await deps.jobs.requestCancel(userId, jobId);
+    for (const id of ids) await deps.enqueueJob(id);
+    return { cancelled: ids.length };
+  });
+
+  // emergency stop: every unfinished Job of the owner
+  app.post("/api/v1/jarvis/stop", { preHandler: requireClient }, async (request) => {
+    const userId = request.auth!.userId;
+    const ids = await deps.jobs.requestCancel(userId);
+    await deps.jobs.audit({ userId, event: "emergency_stop", detail: { jobs: ids.length } });
+    for (const id of ids) await deps.enqueueJob(id);
+    return { cancelled: ids.length };
+  });
+
+  app.get(
+    "/api/v1/jarvis/activity",
+    { preHandler: requireClient, schema: { querystring: Type.Object({ limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })) }) } },
+    async (request) => ({
+      activity: (await deps.jobs.listAudit(request.auth!.userId, (request.query as { limit?: number }).limit ?? 100)).map((a) => ({
+        id: a.id,
+        event: a.event,
+        jobId: a.jobId,
+        stepId: a.stepId,
+        toolId: a.toolId,
+        detail: a.detail,
+        createdAt: a.createdAt.toISOString()
+      }))
+    })
+  );
+
+  app.get("/api/v1/jarvis/permissions", { preHandler: requireClient }, async (request) => {
+    const set = new Map((await deps.permissions.list(request.auth!.userId)).map((p) => [p.scope, p.level]));
+    return {
+      permissions: scopes.map((scope) => {
+        const writes = deps.tools.list().some((t) => t.scope === scope && t.sideEffect);
+        return { scope, level: set.get(scope) ?? (writes ? 3 : 1), isDefault: !set.has(scope) };
+      })
+    };
+  });
+
+  app.put(
+    "/api/v1/jarvis/permissions/:scope",
+    {
+      preHandler: requireClient,
+      schema: {
+        params: Type.Object({ scope: Type.String({ maxLength: 64 }) }),
+        body: Type.Object({ level: Type.Integer({ minimum: 0, maximum: 4 }) }, { additionalProperties: false })
+      }
+    },
+    async (request) => {
+      const scope = (request.params as { scope: string }).scope as JarvisScope;
+      if (!scopes.includes(scope)) throw new AppHttpError(404, "JARVIS_SCOPE_NOT_FOUND", "Unknown scope.");
+      const level = (request.body as { level: number }).level as PermissionLevel;
+      await deps.permissions.setLevel(request.auth!.userId, scope, level);
+      await deps.jobs.audit({ userId: request.auth!.userId, event: "permission_set", detail: { scope, level } });
+      return { scope, level };
+    }
+  );
+}

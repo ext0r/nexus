@@ -1,0 +1,105 @@
+import "dotenv/config";
+import { Worker } from "bullmq";
+import { Redis } from "ioredis";
+import { loadConfig } from "./config/env.js";
+import { createDbClient } from "./db/client.js";
+import { Assistant } from "./modules/assistant/assistant.js";
+import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
+import { createJarvisGateway } from "./modules/jarvis/gateway.js";
+import { DrizzleJobRepository, DrizzlePermissionStore, JobRunner } from "./modules/jarvis/jobs.js";
+import { PermissionEngine } from "./modules/jarvis/permissions.js";
+import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
+import { DrizzleMailRepository } from "./modules/mail/mail.repository.js";
+import { NotificationDispatcher } from "./modules/notifications/dispatcher.js";
+import { DrizzleNotificationRepository } from "./modules/notifications/notification.repository.js";
+import { ApnsTransport, NtfyTransport, WebPushTransport } from "./modules/notifications/transports.js";
+import { AmazonLogisticsAdapter } from "./modules/packages/carriers/amazon.adapter.js";
+import { DhlCarrierAdapter } from "./modules/packages/carriers/dhl.adapter.js";
+import { FedExCarrierAdapter } from "./modules/packages/carriers/fedex.adapter.js";
+import { UpsCarrierAdapter } from "./modules/packages/carriers/ups.adapter.js";
+import { UspsCarrierAdapter } from "./modules/packages/carriers/usps.adapter.js";
+import { DrizzlePackageRepository } from "./modules/packages/package.repository.js";
+import { PackageTrackingService } from "./modules/packages/tracking.service.js";
+import { DrizzlePcRepository } from "./modules/pc/pc.repository.js";
+import { RealtimeHub } from "./modules/realtime/hub.js";
+import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
+import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
+import { createQueueRegistry, JARVIS_EVENTS_CHANNEL, QUEUE_JARVIS_JOBS, type JarvisJobData } from "./workers/queues.js";
+
+/**
+ * jarvis-worker: runs Jarvis Jobs, separate from nexus-worker so a long agent run never delays mail sync or reminders.
+ * Every Job's state is in Postgres, so this process can stop at any moment and pick up where it left off.
+ */
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const dbClient = createDbClient(config.DATABASE_URL);
+  const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
+  const publisher = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 3 });
+  const registry = createQueueRegistry(config.REDIS_URL);
+
+  const mailRepo = new DrizzleMailRepository(dbClient.db);
+  const packageRepo = new DrizzlePackageRepository(dbClient.db);
+  const reminderRepo = new DrizzleReminderRepository(dbClient.db);
+  const realtimeHub = new RealtimeHub(); // no sockets here: package events reach clients through notifications
+  const dispatcher = new NotificationDispatcher(new DrizzleNotificationRepository(dbClient.db), realtimeHub, [
+    new NtfyTransport(config),
+    new WebPushTransport(config, { async listPushSubscriptions() { return []; } }),
+    new ApnsTransport(config)
+  ]);
+  const trackingService = new PackageTrackingService({
+    packageRepo,
+    adapters: [new UspsCarrierAdapter(config), new UpsCarrierAdapter(config), new FedExCarrierAdapter(config), new DhlCarrierAdapter(config), new AmazonLogisticsAdapter()],
+    notificationDispatcher: dispatcher,
+    realtimeHub
+  });
+  const assistant = new Assistant({
+    config, mailRepo, packageRepo, trackingService, pcRepo: new DrizzlePcRepository(dbClient.db), xccRepo: new DrizzleXccRepository(dbClient.db), reminderRepo
+  });
+
+  const jobs = new DrizzleJobRepository(dbClient.db);
+  const runner = new JobRunner({
+    repo: jobs,
+    gateway: createJarvisGateway(config),
+    tools: new ToolRegistry(assistantTools({ assistant, mailRepo, packageRepo, reminderRepo })),
+    permissions: new PermissionEngine(new DrizzlePermissionStore(dbClient.db)),
+    modelLog: new DrizzleJarvisRepository(dbClient.db),
+    publish(userId, type, payload) {
+      void publisher.publish(JARVIS_EVENTS_CHANNEL, JSON.stringify({ userId, type, payload })).catch(() => {});
+    }
+  });
+
+  const enqueue = (jobId: string) => registry.jarvisJobsQueue.add("advance", { jobId });
+
+  // concurrency 1: one Job step at a time (see the JobRunner shortcut note)
+  const worker = new Worker<JarvisJobData>(QUEUE_JARVIS_JOBS, async (job) => runner.advance(job.data.jobId), { connection, concurrency: 1 });
+  worker.on("failed", (job, err) => console.error("Jarvis Job advance failed:", job?.data.jobId, err.message));
+
+  // after a restart: everything that was moving gets moved again
+  for (const id of await jobs.activeJobIds()) await enqueue(id);
+
+  // approvals past their time: the Job continues and the model hears the action did not run
+  const expiry = setInterval(() => {
+    void jobs
+      .expireApprovals(new Date())
+      .then((ids) => Promise.all(ids.map(enqueue)))
+      .catch((err: unknown) => console.error("Jarvis approval expiry failed:", err));
+  }, 30_000);
+  expiry.unref();
+
+  const shutdown = async (): Promise<void> => {
+    clearInterval(expiry);
+    await worker.close(); // waits for the running step to finish
+    await registry.close();
+    await publisher.quit();
+    await connection.quit();
+    await dbClient.close();
+  };
+  process.on("SIGINT", () => void shutdown().finally(() => process.exit(0)));
+  process.on("SIGTERM", () => void shutdown().finally(() => process.exit(0)));
+  console.log("jarvis-worker ready");
+}
+
+main().catch((err) => {
+  console.error("Failed to start jarvis-worker:", err);
+  process.exit(1);
+});

@@ -652,3 +652,90 @@ export const jarvisModelCalls = pgTable(
   },
   (table) => [index("jarvis_model_calls_user_idx").on(table.userId, table.createdAt)]
 );
+
+// Jarvis Jobs (M2): an objective the agent works through in persisted steps. `transcript` is the checkpoint the
+// worker resumes from; steps are written before they run, so a restart never repeats a side effect.
+export const jarvisJobs = pgTable(
+  "jarvis_jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id").references(() => jarvisConversations.id, { onDelete: "set null" }),
+    objective: text("objective").notNull(),
+    state: text("state").notNull().default("QUEUED"),
+    transcript: jsonb("transcript").$type<unknown[]>().notNull().default([]),
+    outcome: text("outcome"),
+    model: text("model"),
+    cancelRequested: boolean("cancel_requested").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true })
+  },
+  (table) => [index("jarvis_jobs_user_idx").on(table.userId, table.createdAt), index("jarvis_jobs_state_idx").on(table.state)]
+);
+
+export const jarvisJobSteps = pgTable(
+  "jarvis_job_steps",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jarvisJobs.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    toolId: text("tool_id").notNull(),
+    toolCallId: text("tool_call_id").notNull(),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    inputDigest: text("input_digest").notNull(),
+    // job id + seq: a step exists once, whatever happens to the worker
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    status: text("status").notNull().default("planned"),
+    sideEffect: boolean("side_effect").notNull(),
+    approvalExpiresAt: timestamp("approval_expires_at", { withTimezone: true }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    result: jsonb("result").$type<unknown>(),
+    error: text("error"),
+    verified: boolean("verified"),
+    verification: text("verification"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_job_steps_job_idx").on(table.jobId, table.seq)]
+);
+
+// Every permission decision and tool execution, written before the result goes back to the model.
+export const jarvisAudit = pgTable(
+  "jarvis_audit",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id").references(() => jarvisJobs.id, { onDelete: "set null" }),
+    stepId: uuid("step_id").references(() => jarvisJobSteps.id, { onDelete: "set null" }),
+    toolId: text("tool_id"),
+    event: text("event").notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_audit_user_idx").on(table.userId, table.createdAt)]
+);
+
+// Owner's grants per scope: 0 revoked, 1 observe, 2 prepare, 3 approval per action, 4 earned autonomy.
+export const jarvisPermissions = pgTable(
+  "jarvis_permissions",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    level: integer("level").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.scope] })]
+);

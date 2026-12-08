@@ -24,15 +24,24 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 5 | A demonstrated workflow becomes a skill | 5 | |
 | 6 | A skill is reused in another conversation | 5 | |
 | 7 | A stack runs several skills | 5 | |
-| 8 | Failed tools give truthful errors | 1 (model), 2 (tools) | Model part passed: owner's message kept, no invented reply, failed attempt logged. |
-| 9 | Interrupted tasks resume safely | 2 | |
-| 10 | Duplicate actions are prevented | 2 | |
-| 11 | Approval-required actions pause | 2 | |
-| 12 | Revoked permissions apply at once | 2 | |
-| 13 | Every tool call is audited | 2 | |
-| 14 | Nexus shows live task progress | 2 + 6 | |
+| 8 | Failed tools give truthful errors | 1 (model), 2 (tools) | Passed (unit): a tool's error goes to the model and the step is marked failed; no model answering fails the Job with the real cause. |
+| 9 | Interrupted tasks resume safely | 2 | Passed (unit): an interrupted read re-runs; an interrupted change becomes `uncertain` and waits for the owner. Production check after deploy. |
+| 10 | Duplicate actions are prevented | 2 | Passed (unit + migration): unique `jobId:seq` key; a change is never replayed; approving twice is refused. |
+| 11 | Approval-required actions pause | 2 | Passed (unit + API): the Job waits; a stale input digest is refused (409); expiry after 15 minutes tells the model it did not run. |
+| 12 | Revoked permissions apply at once | 2 | Passed (unit + API): level read from Postgres before every call, including after approval. |
+| 13 | Every tool call is audited | 2 | Passed (unit + API): a decision row and an execution row per call, in `/activity`. |
+| 14 | Nexus shows live task progress | 2 + 6 | Server side built (worker → Redis → socket events `jarvis.*`); not yet shown in any client. |
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
-| 16 | Completion requires verification | 2 | |
+| 16 | Completion requires verification | 2 | Passed (unit): every change is read back; one that can not be confirmed fails the Job. |
+
+### 2026-12-08: Milestone 2, step 1 (Jobs, tools, permissions, audit)
+
+- **Implemented:** `modules/jarvis/jobs.ts` (`JobRunner`, approvals, uncertain-step handling, Postgres repositories), `tools.ts` (registry over the existing assistant tools: 7 reads, 3 changes with read-back checks; PC control left out until the companion), `permissions.ts` (levels 0–4, read on every call), `jobs.routes.ts`, `jarvis-worker.ts` (BullMQ queue `jarvis-jobs`, concurrency 1, resumes active Jobs at start, expires approvals every 30 s), Redis channel `jarvis:events` relayed by `nexus-api` to the owner's sockets, a `jarvis-worker` service in `infra/docker-compose.yml`. `Assistant.runTool` is now public so both share one tool implementation.
+- **Endpoints:** `POST/GET /jobs`, `GET /jobs/:id`, `POST /jobs/:id/approve` (needs the step's input digest), `POST /jobs/:id/resolve` (owner says whether an uncertain change happened), `POST /jobs/:id/cancel`, `POST /stop` (emergency stop), `GET /activity`, `GET /permissions`, `PUT /permissions/:scope`.
+- **Rules in code:** the registry refuses any tool with a free-form `command`/`script`/`shell` string and any change without a verify step. Defaults: reads level 1, changes level 3 (approval each time); level 4 only when the owner sets it.
+- **Migration:** `0011_jarvis_jobs` adds `jarvis_jobs`, `jarvis_job_steps` (unique `idempotency_key`), `jarvis_audit`, `jarvis_permissions`. It only adds tables. Checked: 0000–0011 applied in order on a throwaway `timescale/timescaledb:latest-pg16` container on the VPS, then removed. Rollback: old code ignores the new tables; to remove them, `DROP TABLE jarvis_job_steps, jarvis_audit, jarvis_permissions, jarvis_jobs;` and delete the 0011 row from `drizzle.__drizzle_migrations`.
+- **Tested:** `tsc` clean; vitest 34 files, 128 tests pass (17 new).
+- **Not done:** not deployed; no client shows Jobs yet (desktop is step 3); Jobs run on Gemini/Qwen while AgentRouter refuses the client.
 
 ### 2026-12-08: provider routing correction
 
@@ -62,12 +71,12 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 
 | Risk | Mitigation |
 |---|---|
-| AgentRouter can not be used | OpenRouter serves the same model family; the gateway takes any OpenAI-compatible endpoint if an approved route appears. |
+| AgentRouter can not be used | GPT is never moved to OpenRouter (owner's rule); Jobs run on Gemini, then Qwen, until AgentRouter grants a sanctioned path. |
 | Cost from long agent loops | Per-task step and token caps, logged per attempt; the owner sees spend in Activity. |
 | Prompt injection through mail or web content | Untrusted-data handling plus code-enforced approvals (security model). |
 | 2 vCPU, no swap | Separate worker with resource limits; swap before the browser service. |
 | Stale worker image | Recreate both containers on every deploy; keep a rollback tag. |
-| LangGraph not fitting the stack | Decided by a spike, with a plain Postgres state machine as the fallback. |
+| LangGraph not fitting the stack | Decided: a plain Postgres state machine (`JobRunner`). Every step is a row, so resume and replay rules live in one place; LangGraph would add a second state store. |
 
 ## Deploy procedure (each milestone)
 

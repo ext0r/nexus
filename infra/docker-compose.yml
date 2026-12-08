@@ -125,6 +125,29 @@ services:
     networks:
       - nexus_internal
 
+  # Jarvis Jobs (docs/JARVIS_ARCHITECTURE.md). Same image; no ports. Stop it to switch Jarvis Jobs off.
+  jarvis-worker:
+    image: nexus-backend:latest
+    container_name: jarvis-worker
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/jarvis-worker.js"]
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+    mem_limit: 512m
+    cpus: 1.0
+    stop_grace_period: 60s
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nexus-api:
+        condition: service_started
+    networks:
+      - nexus_internal
+
 volumes:
   nexus_caddy_data:
   nexus_caddy_config:

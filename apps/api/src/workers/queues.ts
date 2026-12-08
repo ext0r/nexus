@@ -8,11 +8,18 @@ export const QUEUE_PACKAGE_POLL = "nexus-package-poll";
 export const QUEUE_PC_WATCHDOG = "nexus-pc-watchdog";
 export const QUEUE_XCC_WATCHDOG = "nexus-xcc-watchdog";
 export const QUEUE_STATUS_PROBE = "nexus-status-probe";
+export const QUEUE_JARVIS_JOBS = "jarvis-jobs";
+/** jarvis-worker publishes Job events here; nexus-api relays them to the owner's sockets */
+export const JARVIS_EVENTS_CHANNEL = "jarvis:events";
 export const WORKER_HEARTBEAT_KEY = "nexus:worker:heartbeat";
 
 export interface NotificationDispatchJobData {
   notificationId: string;
   userId: string;
+}
+
+export interface JarvisJobData {
+  jobId: string;
 }
 
 export interface MailSyncJobData {
@@ -28,6 +35,7 @@ export interface QueueRegistry {
   pcWatchdogQueue: Queue<Record<string, never>>;
   xccWatchdogQueue: Queue<Record<string, never>>;
   statusProbeQueue: Queue<Record<string, never>>;
+  jarvisJobsQueue: Queue<JarvisJobData>;
   close(): Promise<void>;
 }
 
@@ -81,6 +89,12 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     defaultJobOptions
   });
 
+  // advancing a Job is safe to repeat (all state is in Postgres), so a failed run is simply retried
+  const jarvisJobsQueue = new Queue<JarvisJobData>(QUEUE_JARVIS_JOBS, {
+    connection,
+    defaultJobOptions
+  });
+
   return {
     connection,
     notificationsQueue,
@@ -90,6 +104,7 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     pcWatchdogQueue,
     xccWatchdogQueue,
     statusProbeQueue,
+    jarvisJobsQueue,
     async close(): Promise<void> {
       await notificationsQueue.close();
       await maintenanceQueue.close();
@@ -98,6 +113,7 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
       await pcWatchdogQueue.close();
       await xccWatchdogQueue.close();
       await statusProbeQueue.close();
+      await jarvisJobsQueue.close();
       await connection.quit();
     }
   };

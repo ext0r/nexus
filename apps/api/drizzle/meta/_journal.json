@@ -78,6 +78,13 @@
       "when": 1796748490786,
       "tag": "0010_jarvis_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796752220690,
+      "tag": "0011_jarvis_jobs",
+      "breakpoints": true
     }
   ]
 }
