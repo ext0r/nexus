@@ -363,6 +363,12 @@ public sealed class CompanionAgent : IDisposable
             _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "not_started", Error: ex.Message, Attempt: cmd.Attempt));
             return;
         }
+        if (!_controlAllowed())
+        {
+            // emergency stop while the start was in flight: the server said yes, but this PC does not act
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "not_started", Error: "Stopped on this PC before it began", Attempt: cmd.Attempt));
+            return;
+        }
 
         CommandOutcome outcome;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))

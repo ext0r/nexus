@@ -20,6 +20,7 @@ public sealed class CompanionAgentTests : IDisposable
         public int StartStatus = 409;
         public string StartCode = "COMMAND_CANCELLED";
         public Exception? StartLost; // the start reached the server but the reply never came back
+        public Action? OnStart;
         public int AckStatus;
         public int ResultStatus;
         public string ResultCode = "BAD";
@@ -34,6 +35,7 @@ public sealed class CompanionAgentTests : IDisposable
         public Task StartAsync(string id, int attempt, CancellationToken ct)
         {
             Calls.Add($"start {id} #{attempt}");
+            OnStart?.Invoke();
             if (StartLost is { } lost) return Task.FromException(lost);
             return RefuseStart ? Task.FromException(new NexusApiException(StartStatus, StartCode, "do not start")) : Task.CompletedTask;
         }
@@ -167,6 +169,19 @@ public sealed class CompanionAgentTests : IDisposable
     {
         Assert.False(CompanionAgent.MeansEnrollAgain(new NexusApiException(401, code, "x")));
         Assert.True(CompanionAgent.MeansEnrollAgain(new NexusApiException(401, "COMPANION_REVOKED", "x")));
+    }
+
+    [Fact]
+    public async Task An_emergency_stop_during_the_start_call_runs_nothing()
+    {
+        var control = true;
+        var api = new FakeApi { OnStart = () => control = false }; // Ctrl+Alt+End while the start request is in flight
+        var exec = new FakeExecutor();
+        var agent = new CompanionAgent(api, new CommandJournal(JournalPath), exec, () => control, (_, _) => { });
+        api.Polls.Enqueue([Cmd("a")]);
+        await agent.RunOnceAsync(default);
+        Assert.Equal(0, exec.Runs);
+        Assert.Equal("not_started", new CommandJournal(JournalPath).Get("job:a")!.State);
     }
 
     [Fact]
