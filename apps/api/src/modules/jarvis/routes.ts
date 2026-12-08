@@ -47,7 +47,7 @@ export function registerJarvisRoutes(
     },
     async (request) => {
       if (!deps.chat.configured) {
-        throw new AppHttpError(503, "JARVIS_NOT_CONFIGURED", "Jarvis needs JARVIS_LLM_API_KEY (or OPENROUTER_API_KEY) in the server .env.");
+        throw new AppHttpError(503, "JARVIS_NOT_CONFIGURED", "Jarvis needs a key for at least one provider in JARVIS_MODEL_ROUTES (AGENTROUTER_API_KEY or OPENROUTER_API_KEY) in the server .env.");
       }
       const body = request.body as { conversationId?: string; message: string; timeZone?: string };
       if (!body.message.trim()) throw new AppHttpError(400, "JARVIS_EMPTY", "Say something first.");

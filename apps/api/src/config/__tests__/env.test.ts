@@ -14,9 +14,20 @@ const VALID_ENV = {
 };
 
 describe("loadConfig", () => {
-  it("falls back to the OpenRouter key when JARVIS_LLM_API_KEY is empty", () => {
-    expect(loadConfig({ ...VALID_ENV, OPENROUTER_API_KEY: "or-key", JARVIS_LLM_API_KEY: "" }).JARVIS_LLM_API_KEY).toBe("or-key");
-    expect(loadConfig({ ...VALID_ENV, OPENROUTER_API_KEY: "or-key", JARVIS_LLM_API_KEY: "own" }).JARVIS_LLM_API_KEY).toBe("own");
+  it("routes GPT-6.2-sol through AgentRouter and Gemini, Qwen through OpenRouter by default", () => {
+    expect(loadConfig(VALID_ENV).JARVIS_MODEL_ROUTES).toEqual([
+      { provider: "agentrouter", model: "gpt-6.2-sol" },
+      { provider: "openrouter", model: "google/gemini-4-hydrogen" },
+      { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }
+    ]);
+    // an empty value copied from .env.example still gets the default
+    expect(loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "" }).JARVIS_MODEL_ROUTES[0]).toEqual({ provider: "agentrouter", model: "gpt-6.2-sol" });
+  });
+
+  it("refuses GPT models through OpenRouter and unknown providers", () => {
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "openrouter:openai/gpt-6.2-sol" })).toThrow(/GPT models go through agentrouter only/);
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "openrouter:qwen/qwen4-35b-a3b,openrouter:gpt-6.2-sol" })).toThrow(/agentrouter only/);
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "openai:gpt-6.2-sol" })).toThrow(/unknown Jarvis provider/);
   });
 
   it("loads and parses valid configuration", () => {

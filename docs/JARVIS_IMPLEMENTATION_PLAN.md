@@ -34,6 +34,13 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
 | 16 | Completion requires verification | 2 | |
 
+### 2026-12-08: provider routing correction
+
+- **Owner's correction:** GPT-6.2-sol through AgentRouter's Responses API only; Gemini and Qwen through OpenRouter; never fall back to GPT via OpenRouter.
+- **Implemented:** `RoutedGateway` with `provider:model` routes, `ResponsesProvider` (AgentRouter) and `ChatCompletionsProvider` (OpenRouter), per-provider keys, a startup guard against GPT on OpenRouter, and firewall-page detection.
+- **Tested:** 111 unit tests pass. Live run of the real chain: AgentRouter `401 unauthorized_client_error` (logged, not retried), then Gemini `402` (no credit), then Qwen answered the plain, tool-call and JSON-schema requests.
+- **Blockers:** (1) AgentRouter refuses non-CLI clients; the owner must get a sanctioned path from AgentRouter support, or decide otherwise. (2) OpenRouter has $0 credit; Gemini fails at normal budgets until credit is added.
+
 ### 2026-12-08: desktop decisions
 
 - Owner approved the companion architecture: shell option (a), Jarvis tasks are called **Jobs**, master switch off by default, approval for every keyboard/mouse session, mandatory emergency stop, memory and skills before broad desktop autonomy.

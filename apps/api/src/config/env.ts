@@ -1,5 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { parseRoutes } from "../modules/jarvis/gateway.js";
 
 const EnvSchema = Type.Object({
   NODE_ENV: Type.Union([
@@ -36,9 +37,10 @@ const EnvSchema = Type.Object({
   OPENROUTER_API_KEY: Type.String(),
   OPENROUTER_MODELS: Type.Array(Type.String()),
   JARVIS_MODELS: Type.Array(Type.String()),
-  JARVIS_LLM_BASE_URL: Type.String({ minLength: 1 }),
-  JARVIS_LLM_API_KEY: Type.String(),
-  JARVIS_AGENT_MODELS: Type.Array(Type.String()),
+  JARVIS_MODEL_ROUTES: Type.Array(Type.Object({ provider: Type.String({ minLength: 1 }), model: Type.String({ minLength: 1 }) }), { minItems: 1 }),
+  OPENROUTER_BASE_URL: Type.String({ minLength: 1 }),
+  AGENTROUTER_BASE_URL: Type.String({ minLength: 1 }),
+  AGENTROUTER_API_KEY: Type.String(),
   JARVIS_LLM_TIMEOUT_MS: Type.Number({ minimum: 1000 }),
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
@@ -128,15 +130,14 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .filter(Boolean),
     // questions asked by voice ("Jarvis"); OpenRouter falls back to OPENROUTER_MODELS after these
     JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "openai/gpt-6.2-sol").split(",").map((m) => m.trim()).filter(Boolean),
-    // Jarvis agent platform: any OpenAI-compatible endpoint. OpenRouter by default (AgentRouter refuses API clients).
-    JARVIS_LLM_BASE_URL: (envSource.JARVIS_LLM_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
-    // || not ??: an empty JARVIS_LLM_API_KEY= copied from .env.example must still fall back
-    JARVIS_LLM_API_KEY: envSource.JARVIS_LLM_API_KEY || envSource.OPENROUTER_API_KEY || "",
-    // tried in order: primary, then fallbacks
-    JARVIS_AGENT_MODELS: (envSource.JARVIS_AGENT_MODELS ?? "openai/gpt-6.2-sol,google/gemini-4-hydrogen,qwen/qwen4-35b-a3b")
-      .split(",")
-      .map((m) => m.trim())
-      .filter(Boolean),
+    // Jarvis agent platform: provider:model routes, tried in order. Owner's routing (2026-12-08):
+    // GPT-6.2-sol only through AgentRouter's Responses API; Gemini and Qwen through OpenRouter.
+    JARVIS_MODEL_ROUTES: parseRoutes(
+      envSource.JARVIS_MODEL_ROUTES || "agentrouter:gpt-6.2-sol,openrouter:google/gemini-4-hydrogen,openrouter:qwen/qwen4-35b-a3b"
+    ),
+    OPENROUTER_BASE_URL: (envSource.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
+    AGENTROUTER_BASE_URL: (envSource.AGENTROUTER_BASE_URL || "https://agentrouter.org/v1").replace(/\/+$/, ""),
+    AGENTROUTER_API_KEY: envSource.AGENTROUTER_API_KEY ?? "",
     JARVIS_LLM_TIMEOUT_MS: parseNumber(envSource.JARVIS_LLM_TIMEOUT_MS, 60_000, "JARVIS_LLM_TIMEOUT_MS"),
     ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
@@ -172,6 +173,16 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .map((item) => item.trim())
       .filter((item) => item.length > 0)
   };
+
+  // the owner's rule: GPT models never go through OpenRouter (its key must not be used for them)
+  const gptOnOpenRouter = candidate.JARVIS_MODEL_ROUTES.find((r) => r.provider === "openrouter" && /(^|\/)(gpt|o\d)/i.test(r.model));
+  if (gptOnOpenRouter) {
+    throw new Error(`Invalid Nexus API configuration: JARVIS_MODEL_ROUTES sends ${gptOnOpenRouter.model} through OpenRouter; GPT models go through agentrouter only.`);
+  }
+  const unknownProvider = candidate.JARVIS_MODEL_ROUTES.find((r) => r.provider !== "openrouter" && r.provider !== "agentrouter");
+  if (unknownProvider) {
+    throw new Error(`Invalid Nexus API configuration: unknown Jarvis provider "${unknownProvider.provider}" (use openrouter or agentrouter).`);
+  }
 
   if (!Value.Check(EnvSchema, candidate)) {
     const errors = [...Value.Errors(EnvSchema, candidate)]

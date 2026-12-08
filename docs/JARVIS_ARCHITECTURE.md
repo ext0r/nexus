@@ -22,7 +22,7 @@ clients ──HTTPS──> caddy ──> nexus-api ─────────�
 
 | Subsystem | Location | Notes |
 |---|---|---|
-| Model gateway | `modules/jarvis/gateway.ts` | `ModelGateway` interface; `OpenAICompatibleGateway` tries the models in `JARVIS_AGENT_MODELS` in order, retries 429/5xx/timeouts, skips models that refuse, and returns every attempt so each one is logged in `jarvis_model_calls`. It never runs tools, so a fallback can not repeat an action. Streaming arrives with the WebSocket events (M2). |
+| Model gateway | `modules/jarvis/gateway.ts` | `ModelGateway` interface; `RoutedGateway` walks `JARVIS_MODEL_ROUTES` (ordered `provider:model` pairs). Provider adapters: `ResponsesProvider` (AgentRouter, OpenAI Responses format) and `ChatCompletionsProvider` (OpenRouter). Each provider has its own key. It retries 429/5xx/timeouts, skips routes that refuse, treats empty answers as failures, and logs every attempt as `provider:model` in `jarvis_model_calls`. It never runs tools, so a fallback can not repeat an action. GPT models are refused on OpenRouter at startup (owner's rule). |
 | Conversations | `modules/jarvis/conversations.ts` | Stored server-side; the client sends only the new message. The last 40 messages go to the model; older context comes back through memory retrieval (M3). |
 | Orchestrator | M2 | Task state machine in Postgres (`QUEUED → PLANNING → AWAITING_APPROVAL → EXECUTING → OBSERVING → VERIFYING → COMPLETED`, plus `FAILED`, `PAUSED`, `CANCELLED`, `AWAITING_INPUT`). Each step is a row, written before and after it runs, so a restarted worker resumes from the last finished step. Whether LangGraph.js does this is decided by a spike at the start of M2 (ESM, Node 22, Postgres checkpointer on our pool). If it does not fit, the failure is recorded here and the plain state machine is used. |
 | Tool registry | M2 | One table of tool definitions in code (id, schemas, scope, timeout, retry policy, idempotency key rule). The 17 existing assistant tools move behind it first. MCP clients register through the same interface. |
@@ -63,9 +63,10 @@ New, all optional (defaults shown):
 
 | Name | Default | Meaning |
 |---|---|---|
-| `JARVIS_LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Any OpenAI-compatible endpoint |
-| `JARVIS_LLM_API_KEY` | value of `OPENROUTER_API_KEY` | Never sent to clients, logs or prompts |
-| `JARVIS_AGENT_MODELS` | `openai/gpt-6.2-sol,google/gemini-4-hydrogen,qwen/qwen4-35b-a3b` | Primary first, then fallbacks |
+| `JARVIS_MODEL_ROUTES` | `agentrouter:gpt-6.2-sol,openrouter:google/gemini-4-hydrogen,openrouter:qwen/qwen4-35b-a3b` | Primary first, then fallbacks. GPT on `openrouter` is refused at startup. |
+| `AGENTROUTER_BASE_URL` | `https://agentrouter.org/v1` | Responses API at `/responses` |
+| `AGENTROUTER_API_KEY` | empty | Server-side only. The owner's key lives outside the repo; it is not on the VPS yet (that is a production change). |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | |
 | `JARVIS_LLM_TIMEOUT_MS` | `60000` | Per attempt |
 
 Planned: `JARVIS_EMBEDDING_MODEL` (M3, default `openai/text-embedding-3-small`).

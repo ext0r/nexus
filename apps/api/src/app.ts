@@ -44,7 +44,7 @@ import { registerSecurityRoutes } from "./routes/security.routes.js";
 import { registerProfileRoutes } from "./routes/profile.routes.js";
 import { registerReminderRoutes, type ReminderRepository } from "./modules/reminders/reminders.js";
 import { JarvisChat, type JarvisRepository } from "./modules/jarvis/conversations.js";
-import { OpenAICompatibleGateway, type ModelGateway } from "./modules/jarvis/gateway.js";
+import { createJarvisGateway, type ModelGateway } from "./modules/jarvis/gateway.js";
 import { registerJarvisRoutes } from "./modules/jarvis/routes.js";
 
 export interface AppDependencies {
@@ -261,14 +261,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerSmsRoutes(app, { config, authRepo, assistant });
 
   if (deps.jarvisRepo) {
-    const gateway =
-      deps.jarvisGateway ??
-      new OpenAICompatibleGateway({
-        baseUrl: config.JARVIS_LLM_BASE_URL,
-        apiKey: config.JARVIS_LLM_API_KEY,
-        models: config.JARVIS_AGENT_MODELS,
-        timeoutMs: config.JARVIS_LLM_TIMEOUT_MS
-      });
+    const gateway = deps.jarvisGateway ?? createJarvisGateway(config);
     registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat: new JarvisChat(deps.jarvisRepo, gateway) });
   }
 
