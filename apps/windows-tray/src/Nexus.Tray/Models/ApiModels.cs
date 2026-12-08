@@ -224,3 +224,51 @@ public sealed record ScheduledSendItem(string Id, string AccountId, string? Repl
 public sealed record ScheduledSendList(IReadOnlyList<ScheduledSendItem> Scheduled);
 public sealed record ReminderList(IReadOnlyList<ReminderItem> Reminders);
 public sealed record ReminderEnvelope(ReminderItem Reminder);
+
+// ---- Jarvis (/api/v1/jarvis): server-side conversations, Jobs and approvals ----
+
+public sealed record JarvisConversation(string Id, string? Title, string CreatedAt, string UpdatedAt);
+
+public sealed record JarvisMessage(string Id, string Role, string Content, string? Model, string CreatedAt);
+
+public sealed record JarvisChatReply(JarvisConversation Conversation, JarvisMessage Message, string Model);
+
+public sealed record JarvisConversationList(IReadOnlyList<JarvisConversation> Conversations);
+
+public sealed record JarvisConversationDetail(JarvisConversation Conversation, IReadOnlyList<JarvisMessage> Messages);
+
+public sealed record JarvisJob(
+    string Id,
+    string Objective,
+    string State,
+    string? Outcome,
+    string? Model,
+    string? ConversationId,
+    bool DryRun,
+    bool PauseRequested,
+    string CreatedAt,
+    string UpdatedAt,
+    string? FinishedAt);
+
+/// <summary>What the server says about the tool, from code: never from the model.</summary>
+public sealed record JarvisToolInfo(string Description, string Scope, string? Reversible);
+
+public sealed record JarvisStep(
+    string Id,
+    int Seq,
+    string ToolId,
+    System.Text.Json.JsonElement Input,
+    string InputDigest,
+    string Status,
+    bool SideEffect,
+    string? ApprovalExpiresAt,
+    string? Error,
+    bool? Verified,
+    string? Reason,
+    JarvisToolInfo? Tool);
+
+public sealed record JarvisJobList(IReadOnlyList<JarvisJob> Jobs);
+
+public sealed record JarvisJobDetail(JarvisJob Job, IReadOnlyList<JarvisStep> Steps);
+
+public sealed record JarvisJobEnvelope(JarvisJob Job);

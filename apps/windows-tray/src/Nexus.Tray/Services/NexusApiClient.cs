@@ -252,6 +252,45 @@ public sealed class NexusApiClient : IDisposable
         return await SendAsync<AssistantReply>(HttpMethod.Post, "api/v1/ai/chat", body, authorized: true, timeout.Token);
     }
 
+    // ---- Jarvis: history, memory, Jobs and approvals all live on the server; the app only shows them ----
+
+    /// <summary>One Jarvis turn; the server keeps the history, so the same conversation continues on the web and the phone.</summary>
+    public async Task<JarvisChatReply> JarvisChatAsync(string message, string? conversationId, CancellationToken ct = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        object body = conversationId is null ? new { message, timeZone = IanaZone() } : new { message, conversationId, timeZone = IanaZone() };
+        return await SendAsync<JarvisChatReply>(HttpMethod.Post, "api/v1/jarvis/chat", body, authorized: true, timeout.Token);
+    }
+
+    public Task<JarvisConversationList> GetJarvisConversationsAsync(int limit = 20, CancellationToken ct = default) =>
+        SendAsync<JarvisConversationList>(HttpMethod.Get, "api/v1/jarvis/conversations?limit=" + limit, null, authorized: true, ct);
+
+    public Task<JarvisConversationDetail> GetJarvisConversationAsync(string id, CancellationToken ct = default) =>
+        SendAsync<JarvisConversationDetail>(HttpMethod.Get, "api/v1/jarvis/conversations/" + Uri.EscapeDataString(id), null, authorized: true, ct);
+
+    public Task<JarvisJobList> GetJobsAsync(int limit = 30, CancellationToken ct = default) =>
+        SendAsync<JarvisJobList>(HttpMethod.Get, "api/v1/jarvis/jobs?limit=" + limit, null, authorized: true, ct);
+
+    public Task<JarvisJobDetail> GetJobAsync(string id, CancellationToken ct = default) =>
+        SendAsync<JarvisJobDetail>(HttpMethod.Get, "api/v1/jarvis/jobs/" + Uri.EscapeDataString(id), null, authorized: true, ct);
+
+    public Task<JarvisJobEnvelope> CreateJobAsync(string objective, string? conversationId = null, CancellationToken ct = default) =>
+        SendAsync<JarvisJobEnvelope>(HttpMethod.Post, "api/v1/jarvis/jobs",
+            conversationId is null ? new { objective } : new { objective, conversationId }, authorized: true, ct);
+
+    /// <summary>The server decides: it checks the step is still waiting, unexpired and unchanged (inputDigest) before it counts.</summary>
+    public Task<JsonElement> DecideStepAsync(string jobId, string stepId, bool approve, string inputDigest, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"api/v1/jarvis/jobs/{Uri.EscapeDataString(jobId)}/approve", new { stepId, approve, inputDigest }, authorized: true, ct);
+
+    /// <summary>action: pause, resume or cancel. All take effect between steps.</summary>
+    public Task<JsonElement> JobActionAsync(string jobId, string action, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"api/v1/jarvis/jobs/{Uri.EscapeDataString(jobId)}/{action}", null, authorized: true, ct);
+
+    /// <summary>Cancels every unfinished Job of the owner.</summary>
+    public Task<JsonElement> StopAllJobsAsync(CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "api/v1/jarvis/stop", null, authorized: true, ct);
+
     /// <summary>The spoken question (16 kHz WAV) as text, transcribed by the server (ElevenLabs Scribe).</summary>
     public async Task<string> TranscribeAsync(byte[] wav, CancellationToken ct = default)
     {
@@ -412,7 +451,8 @@ public sealed class NexusApiClient : IDisposable
     private async Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string path, object? body, bool authorized, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if (!path.StartsWith("api/v1/ai/", StringComparison.Ordinal)) deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        // model calls set their own longer deadline (a Jarvis turn may fall back through several providers)
+        if (!path.StartsWith("api/v1/ai/", StringComparison.Ordinal) && path != "api/v1/jarvis/chat") deadline.CancelAfter(TimeSpan.FromSeconds(20));
         var request = new HttpRequestMessage(method, path);
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
         if (authorized && _accessToken is not null)

@@ -110,6 +110,7 @@ public partial class MainWindow : Window
     private void ShowSignIn()
     {
         _poll.Stop();
+        StopJobWatch();
         _control?.Dispose();
         _control = null;
         DashboardView.Visibility = Visibility.Collapsed;
@@ -255,6 +256,7 @@ public partial class MainWindow : Window
         DashboardView.Visibility = Visibility.Visible;
         RefreshButton.Visibility = Visibility.Visible;
         _poll.Start();
+        StartJobWatch();
         _control?.Dispose();
         _control = new RemoteControlAgent(_api!, (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)));
         var launching = !_loaderDone;
@@ -625,6 +627,7 @@ public partial class MainWindow : Window
     private void RenderAssistant()
     {
         SetHeader("Ask Nexus", "Reads your mail, packages, PC and servers. It can mark mail read, star, archive and track packages; it cannot send or delete. Press the mic to ask by voice.");
+        if (!_askClassic && RenderJarvisSwitch()) return; // Jarvis mode: the Jobs view replaces chat
 
         var input = new TextBox { Height = double.NaN, MinHeight = 44, AcceptsReturn = false, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center };
         var send = Glass("Send", async _ => await SendChatAsync(input.Text), primary: true);
@@ -691,6 +694,8 @@ public partial class MainWindow : Window
         _askedByWake = false;
         var content = text.Trim();
         if (content.Length == 0 || _thinking || _api is null) return;
+        // typed questions go to Jarvis (server history and memory); voice keeps the classic assistant, which can act on this PC
+        if (!_askClassic && !spoken && !woke) { await SendJarvisAsync(content); return; }
         _chat.Add(new ChatTurn("user", content));
         _bubbles.Add((true, content, [], false, [], []));
         _thinking = true;

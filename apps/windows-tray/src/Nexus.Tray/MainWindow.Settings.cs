@@ -227,6 +227,23 @@ public partial class MainWindow
         abody.Children.Add(swatches);
         Rows.Children.Add((UIElement)accent.Parent);
 
+        // ---- Ask backend: the classic assistant stays until Jarvis chat is verified ----
+        var ask = Card();
+        var kbody = new StackPanel { Margin = new Thickness(20, 16, 20, 18) };
+        ask.Children.Add(kbody);
+        kbody.Children.Add(new TextBlock { Text = "Ask Nexus", FontSize = 20, FontWeight = FontWeights.Medium, Margin = new Thickness(0, 0, 0, 4) });
+        kbody.Children.Add(new TextBlock { Text = "Jarvis keeps one conversation and memory across this PC, the web and your phone, and runs Jobs. Classic is the previous assistant, kept until Jarvis is verified. Voice questions use Classic either way.", Foreground = (Brush)FindResource("Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14) });
+        var modes = new WrapPanel();
+        foreach (var (label, classic) in new[] { ("Jarvis", false), ("Classic", true) })
+        {
+            var chip = new RadioButton { Style = (Style)FindResource("Chip"), Content = label, IsChecked = _askClassic == classic, GroupName = "askBackend", Margin = new Thickness(0, 0, 8, 8) };
+            System.Windows.Automation.AutomationProperties.SetName(chip, "Ask Nexus uses " + label);
+            chip.Checked += (_, _) => { if (_askClassic != classic) { SetAskBackend(classic); _bubbles.Clear(); _chat.Clear(); _jarvisLoaded = false; _jarvisConversationId = null; } };
+            modes.Children.Add(chip);
+        }
+        kbody.Children.Add(modes);
+        Rows.Children.Add((UIElement)ask.Parent);
+
         AddAlertSettings();
     }
 
