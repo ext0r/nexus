@@ -105,8 +105,10 @@ export class InMemoryJobRepository implements JobRepository {
 
 export class InMemoryPermissionStore implements PermissionStore {
   levels = new Map<string, PermissionLevel>();
+  /** granted: levels every user has already set (e.g. pc:read switched on), unless set again */
+  constructor(private readonly granted: Partial<Record<JarvisScope, PermissionLevel>> = {}) {}
   async getLevel(userId: string, scope: JarvisScope) {
-    return this.levels.get(`${userId}|${scope}`) ?? null;
+    return this.levels.get(`${userId}|${scope}`) ?? this.granted[scope] ?? null;
   }
   async setLevel(userId: string, scope: JarvisScope, level: PermissionLevel) {
     this.levels.set(`${userId}|${scope}`, level);

@@ -44,7 +44,7 @@ async function harness(extraEnv: Record<string, string> = {}) {
   const gateway = new Scripted();
   const authRepo = new InMemoryAuthRepository();
   const hub = new CompanionSocketHub();
-  const runner = new JobRunner({ repo: jobs, gateway, tools: registry, permissions: new PermissionEngine(new InMemoryPermissionStore()), modelLog: new InMemoryJarvisRepository(), commands, companionDevice: companionDeviceResolver(authRepo) });
+  const runner = new JobRunner({ repo: jobs, gateway, tools: registry, permissions: new PermissionEngine(new InMemoryPermissionStore({ "pc:read": 1 })) /* D5: pc:read is off until the owner switches it on */, modelLog: new InMemoryJarvisRepository(), commands, companionDevice: companionDeviceResolver(authRepo) });
   const app = await buildApp({
     config: env(extraEnv), authRepo, notificationRepo: new InMemoryNotificationRepository(), jarvisRepo: new InMemoryJarvisRepository(), jarvisGateway: gateway, jarvisJobs: jobs,
     jarvisPermissions: new InMemoryPermissionStore(), jarvisTools: registry, jarvisCommands: commands, companionHub: hub, enqueueJarvisJob: (id) => runner.advance(id),

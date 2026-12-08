@@ -6,7 +6,7 @@ import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { JarvisRepository } from "./conversations.js";
 import { decideStep, holdsPrivateContext, resolveUncertain, type DecideResult, type JobRecord, type JobRepository, type StepRecord } from "./jobs.js";
-import type { PermissionLevel, PermissionStore } from "./permissions.js";
+import { defaultLevel, type PermissionLevel, type PermissionStore } from "./permissions.js";
 import type { JarvisScope, ToolRegistry } from "./tools.js";
 import { SkillError, type SkillRepository } from "./skills.js";
 import { createSkillJob } from "./skills.routes.js";
@@ -235,8 +235,8 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
     const set = new Map((await deps.permissions.list(request.auth!.userId)).map((p) => [p.scope, p.level]));
     return {
       permissions: scopes.map((scope) => {
-        const writes = deps.tools.list().some((t) => t.scope === scope && (t.sideEffect || t.sensitive === true));
-        return { scope, level: set.get(scope) ?? (writes ? 3 : 1), isDefault: !set.has(scope) };
+        const asks = deps.tools.list().some((t) => t.scope === scope && (t.sideEffect || t.sensitive === true || t.alwaysAsk === true));
+        return { scope, level: set.get(scope) ?? defaultLevel(scope, asks), isDefault: !set.has(scope) };
       })
     };
   });

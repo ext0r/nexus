@@ -17,6 +17,8 @@ export type JarvisScope =
   | "pc:read"
   | "pc:control"
   | "pc:screen"
+  | "pc:apps:manage"
+  | "pc:media:control"
   | "servers:read"
   | "reminders:read"
   | "reminders:write"
@@ -49,6 +51,8 @@ export interface JarvisTool {
   timeoutMs: number;
   /** reads something private (the PC's screen): asks the owner each time, like a change, until granted level 4 */
   sensitive?: true;
+  /** the owner approves every call, even at level 4 (closing an app) */
+  alwaysAsk?: true;
   /** runs on the owner's PC: the runner dispatches a device command instead of calling run */
   device?: true;
   run(userId: string, args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;
@@ -84,7 +88,7 @@ export class ToolRegistry {
 
 // PC tools: arguments are checked on the server against a small, strict schema subset before anything is queued
 const OBJECT_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
-const FIELD_KEYS = new Set(["type", "enum", "description", "minLength", "maxLength"]);
+const FIELD_KEYS = new Set(["type", "enum", "description", "minLength", "maxLength", "pattern", "minimum", "maximum"]);
 
 /** A device tool's schema must be fully understood by validateArgs; anything else fails at startup, not silently. */
 function assertStrictSchema(id: string, schema: Record<string, unknown>): void {
@@ -110,6 +114,8 @@ export function validateArgs(schema: Record<string, unknown>, input: unknown): s
     if (!typeOk) return `${key} must be ${String(f.type)}`;
     if (Array.isArray(f.enum) && !f.enum.includes(value)) return `${key} must be one of ${f.enum.join(", ")}`;
     if (typeof value === "string" && ((typeof f.maxLength === "number" && value.length > f.maxLength) || (typeof f.minLength === "number" && value.length < f.minLength))) return `${key} has the wrong length`;
+    if (typeof value === "string" && typeof f.pattern === "string" && !new RegExp(f.pattern, "u").test(value)) return `${key} has characters that are not allowed`;
+    if (typeof value === "number" && ((typeof f.minimum === "number" && value < f.minimum) || (typeof f.maximum === "number" && value > f.maximum))) return `${key} is out of range`;
   }
   return null;
 }

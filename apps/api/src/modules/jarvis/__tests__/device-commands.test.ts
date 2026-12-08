@@ -42,7 +42,7 @@ async function harness(opts: { enroll?: boolean } = {}) {
   const authRepo = new InMemoryAuthRepository();
   const chats = new InMemoryJarvisRepository();
   const runner = new JobRunner({
-    repo: jobs, gateway, tools: registry, permissions: new PermissionEngine(new InMemoryPermissionStore()), modelLog: chats,
+    repo: jobs, gateway, tools: registry, permissions: new PermissionEngine(new InMemoryPermissionStore({ "pc:read": 1 })) /* D5: pc:read is off until the owner switches it on */, modelLog: chats,
     commands, companionDevice: companionDeviceResolver(authRepo)
   });
   const app = await buildApp({
@@ -362,7 +362,7 @@ describe("Desktop commands (D2 state machine)", () => {
     });
     it("a device tool with a schema the validator does not understand is refused at startup", () => {
       expect(() => new ToolRegistry([{ ...open!, parameters: { ...open!.parameters, patternProperties: {} } }])).toThrow("unsupported schema keyword");
-      expect(() => new ToolRegistry([{ ...open!, parameters: { type: "object", properties: { app: { type: "string", pattern: ".*" } }, additionalProperties: false } }])).toThrow("unsupported keyword pattern");
+      expect(() => new ToolRegistry([{ ...open!, parameters: { type: "object", properties: { app: { type: "string", format: "uri" } }, additionalProperties: false } }])).toThrow("unsupported keyword format");
       expect(() => new ToolRegistry([{ ...disk!, parameters: { type: "object", properties: {} } }])).toThrow("additionalProperties: false");
     });
     it("a malicious call from the model never reaches the queue", async () => {
