@@ -1,0 +1,79 @@
+# Jarvis architecture
+
+Jarvis is a persistent agent runtime inside the Nexus backend. Nexus clients (web console, desktop, iPhone) are its interfaces; they talk to it only through `/api/v1/jarvis`. See [the audit](JARVIS_INFRASTRUCTURE_AUDIT.md) for the system it is built on and [the security model](JARVIS_SECURITY_MODEL.md) for what it may do.
+
+## Service layout
+
+```
+clients ──HTTPS──> caddy ──> nexus-api ──────────────┐
+                              │  /api/v1/jarvis       │ RealtimeHub (WebSocket)
+                              │  model gateway        │        ^
+                              │  enqueue tasks        │        │ Redis pub/sub "jarvis:events"
+                              v                       │        │
+                    PostgreSQL + pgvector <──── jarvis-worker ─┘
+                    Redis (BullMQ)        <────  orchestrator, memory dreaming, tools
+```
+
+- **No separate `jarvis-api` container.** WebSocket sockets and their tickets live in `nexus-api` memory, and auth is a library there. A second API container would need its own copy of both. Jarvis routes are a module in `nexus-api`.
+- **`jarvis-worker`** (from Milestone 2): same `nexus-backend` image, its own entrypoint `dist/jarvis-worker.js`, so long agent runs never delay mail sync or reminders in `nexus-worker`. It publishes events to Redis; `nexus-api` relays them to the owner's sockets.
+- **Later, only when needed:** `jarvis-browser` (Playwright, memory-limited) and the desktop gateway, which can stay inside `nexus-api` because the desktop app already polls it.
+
+## Subsystems
+
+| Subsystem | Location | Notes |
+|---|---|---|
+| Model gateway | `modules/jarvis/gateway.ts` | `ModelGateway` interface; `OpenAICompatibleGateway` tries the models in `JARVIS_AGENT_MODELS` in order, retries 429/5xx/timeouts, skips models that refuse, and returns every attempt so each one is logged in `jarvis_model_calls`. It never runs tools, so a fallback can not repeat an action. Streaming arrives with the WebSocket events (M2). |
+| Conversations | `modules/jarvis/conversations.ts` | Stored server-side; the client sends only the new message. The last 40 messages go to the model; older context comes back through memory retrieval (M3). |
+| Orchestrator | M2 | Task state machine in Postgres (`QUEUED → PLANNING → AWAITING_APPROVAL → EXECUTING → OBSERVING → VERIFYING → COMPLETED`, plus `FAILED`, `PAUSED`, `CANCELLED`, `AWAITING_INPUT`). Each step is a row, written before and after it runs, so a restarted worker resumes from the last finished step. Whether LangGraph.js does this is decided by a spike at the start of M2 (ESM, Node 22, Postgres checkpointer on our pool). If it does not fit, the failure is recorded here and the plain state machine is used. |
+| Tool registry | M2 | One table of tool definitions in code (id, schemas, scope, timeout, retry policy, idempotency key rule). The 16 existing assistant tools move behind it first. MCP clients register through the same interface. |
+| Permission engine | M2 | Checked in code before every tool call. See the security model. |
+| Memory | M3 | `jarvis_memories` with category, status (`confirmed`, `observed`, `inferred`, `unverified`), confidence, source, entity, versions, and a `vector(1536)` embedding. Hybrid retrieval: pgvector cosine + `pg_trgm` keyword + recency. |
+| Memory dreaming | M4 | BullMQ job in `jarvis-worker`: reviews recent conversations, proposes memories, merges duplicates; uncertain or destructive changes become proposals the owner approves. |
+| Skills and stacks | M5 | Files in `jarvis/skills/<name>/` (SKILL.md, manifest.json, examples, tests) plus a `jarvis_skills` registry with version history. A new version stays a draft until its tests pass and the owner approves it. |
+| Voice | existing + M6 | Reuses `/api/v1/voice/speak` and `/transcribe` through a `VoiceProvider` adapter. |
+| Desktop companion | M7 | Extends the existing outbound-polling WPF agent; no inbound ports. |
+
+## Database schema
+
+Built in Milestone 1 (migration `0010_jarvis_foundation`):
+
+| Table | Purpose |
+|---|---|
+| `jarvis_conversations` | id, user_id, title, created_at, updated_at |
+| `jarvis_messages` | id, conversation_id, user_id, role, content, model (which model wrote it), created_at |
+| `jarvis_model_calls` | one row per model attempt: model, ok, error, prompt/completion tokens, latency, purpose, conversation |
+
+Planned (proposed, may change when built):
+
+| Table | Milestone | Key columns |
+|---|---|---|
+| `jarvis_tasks` | M2 | objective, conversation_id, state, plan (jsonb), autonomy level, approval_expires_at, outcome, verification (jsonb), cancel_requested |
+| `jarvis_task_steps` | M2 | task_id, seq, kind, tool_id, input, output, status, idempotency_key (unique), started_at, finished_at |
+| `jarvis_audit` | M2 | actor, tool_id, task_id, decision (allowed/denied/approved), input digest, result summary |
+| `jarvis_permissions` | M2 | scope, level (observe/prepare/approved/earned), granted_at, revoked_at |
+| `jarvis_memories` | M3 | category, content, status, confidence, source (jsonb), entity, superseded_by, embedding vector(1536) |
+| `jarvis_memory_proposals` | M4 | change kind, before/after, reason, status |
+| `jarvis_skills`, `jarvis_skill_versions`, `jarvis_stacks` | M5 | name, version, manifest, status (draft/tested/approved), test results, dependencies |
+
+All rows carry `user_id` and every query filters on it.
+
+## Environment variables
+
+New, all optional (defaults shown):
+
+| Name | Default | Meaning |
+|---|---|---|
+| `JARVIS_LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Any OpenAI-compatible endpoint |
+| `JARVIS_LLM_API_KEY` | value of `OPENROUTER_API_KEY` | Never sent to clients, logs or prompts |
+| `JARVIS_AGENT_MODELS` | `openai/gpt-6.2-sol,google/gemini-4-hydrogen,qwen/qwen4-35b-a3b` | Primary first, then fallbacks |
+| `JARVIS_LLM_TIMEOUT_MS` | `60000` | Per attempt |
+
+Planned: `JARVIS_EMBEDDING_MODEL` (M3, default `openai/text-embedding-3-small`).
+
+Reused: `DATABASE_URL`, `REDIS_URL`, JWT secrets, `ELEVENLABS_*`, `OPENROUTER_API_KEY`. Unchanged: `JARVIS_MODELS` (voice questions in the existing assistant).
+
+## API
+
+Implemented (M1): `POST /api/v1/jarvis/chat`, `GET /api/v1/jarvis/conversations`, `GET /api/v1/jarvis/conversations/:id`. All need a `client:full` token.
+
+Planned: `/tasks` (+ `approve`, `cancel`) and WebSocket events `jarvis.task`, `jarvis.tool`, `jarvis.approval`, `jarvis.message.delta` in M2; `/memory` in M3; `/skills` in M5; `/integrations`, `/activity` in M2; `/voice/session` in M6.
