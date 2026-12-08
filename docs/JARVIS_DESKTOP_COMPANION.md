@@ -102,6 +102,42 @@
 | Storage | DPAPI, current user, entropy `Nexus.Tray.Companion.v1`, in `%LOCALAPPDATA%\Nexus\companion.bin`; written atomically like the session file. |
 | Audit | Enroll, rotate, revoke and every use failure write `security_audit` rows, as pairing does today. |
 
+## D2 command state machine (draft for implementation, 2026-12-08)
+
+How the runner and the PC meet. It refines the protocol below.
+
+**Runner.**
+- A *device tool* (`device: true` in the registry) never runs in the worker. When its step executes (after approval, if it needs one), the runner inserts one `jarvis_device_commands` row and moves the step to the new status `dispatched`. The step's idempotency key becomes the command's unique key, and the Job moves to the new waiting state `AWAITING_DEVICE`.
+- `dispatched` is not `running`: the crash rule (a running side-effect step becomes uncertain) does not apply. Pause, approve and cancel all enqueue an advance, but an advance returns at `AWAITING_DEVICE` without touching the step.
+- When the PC reports a result, the server sets the step to `succeeded` or `failed` with that result, and the Job to `OBSERVING`, then enqueues an advance. From there the transcript backfill (`closeDecidedSteps`) gives the model the tool message.
+
+**Command states.** Every transition is a conditional update (`WHERE state = expected`):
+
+| From | To | When |
+|---|---|---|
+| — | `pending` | runner dispatch (expires 2 min after creation if no PC picks it up) |
+| `pending` | `leased` | `/poll` by the Job's target device; lease 30 s; attempt + 1 |
+| `leased` | `pending` | lease ran out before ack (nothing ran: safe to lease again, same key) |
+| `leased` | `acknowledged` | `/ack`: the PC wrote `received` to its journal |
+| `acknowledged` | `executing` | `/start`: refused if cancelled, expired, the Job is cancelled or paused, or the lease is gone; on yes the lease extends to the tool timeout + 30 s |
+| `executing` | `succeeded` / `failed` | `/result`, accepted once per key; a repeat with the same outcome answers OK, a different one 409 |
+| `pending` / `leased` / `acknowledged` | `cancelled` | Job cancel or emergency stop; `/start` then refuses |
+| `pending` | `expired` | not picked up in 2 min (PC off, companion disabled, master switch off); step `failed`, "The PC did not pick it up" |
+| `acknowledged` / `executing` | `uncertain` | lease ran out without a result; **never re-leased**; step `uncertain`, Job `AWAITING_INPUT` (the existing owner-resolves flow) |
+| `uncertain` | `pending` / result / stays | `/reconcile` with the journal entry: `received` only → `pending` (it never ran); finished → that result; `started` without an outcome → stays uncertain for the owner |
+
+**Cancel and stop** refuse to start. They do not interrupt an `executing` command until an executor honours a cancellation token and a test shows it.
+
+**Verification** for a device change is the executor's own read-back, reported with the result: for example, the app it opened is found running, with its process id. `verify` checks that evidence and never passes without it. A read command has no side effect and no verify.
+
+**First tools (protocol proof only):** `pc_disk_usage` (read, level 1) and `pc_open_app` (change, reversible: close it). Power, screenshots-to-model and input control come later.
+
+**Target device:** the owner's most recently seen, unrevoked companion. With none enrolled, the tool fails with "No enrolled PC". The step records the device id at dispatch.
+
+**On the PC:**
+- The `CompanionAgent` polls only while it is enrolled **and** the master switch is on, so with the switch off commands expire unclaimed.
+- Its SQLite journal holds key, state and outcome. It writes `received` before ack and `started` before acting. A key already `started` is never executed again.
+
 ## Command protocol (uncertain outcomes)
 
 Each desktop action is a row in `jarvis_device_commands`, linked to its Job step and carrying the step's **unique idempotency key**.
