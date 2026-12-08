@@ -8,6 +8,7 @@ import type { PermissionEngine, PermissionLevel, PermissionStore } from "./permi
 import { validateArgs, type JarvisScope, type JarvisTool, type ToolRegistry } from "./tools.js";
 import { COMMAND_FINAL, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
 import { ANTHROPIC_MODEL } from "./anthropic-provider.js";
+import { deviceTools } from "./device-tools.js";
 
 export type JobState =
   | "QUEUED"
@@ -141,15 +142,15 @@ const MAX_STEPS = 12;
 const MAX_TOOL_RESULT = 6000;
 
 /**
- * Privacy boundary (docs/JARVIS_DESKTOP_COMPANION.md): once one of these tools has returned its result, the Job holds
- * text derived from the owner's screen. From then on it is planned by PRIVATE_ROUTE only, never a fallback, and its
- * memory tools are off, so nothing of it is embedded or stored as a memory. Derived from the saved steps, so it
- * survives a restart.
+ * Privacy boundary (docs/JARVIS_DESKTOP_COMPANION.md): once any PC tool has answered (its result, or a failure the PC
+ * reported), the Job holds information observed on the owner's PC: the screen, apps, windows, system, media. From then
+ * on it is planned by PRIVATE_ROUTE only, never a fallback, and its memory tools are off, so nothing of it is embedded
+ * or stored as a memory. Derived from the saved steps, so it survives a restart.
  */
-export const PRIVATE_CONTEXT_TOOLS: ReadonlySet<string> = new Set(["pc_screenshot"]);
+export const PRIVATE_CONTEXT_TOOLS: ReadonlySet<string> = new Set(deviceTools().map((t) => t.id));
 export const PRIVATE_ROUTE = `anthropic:${ANTHROPIC_MODEL}`;
 export const holdsPrivateContext = (steps: Array<Pick<StepRecord, "toolId" | "status">>): boolean =>
-  steps.some((s) => s.status === "succeeded" && PRIVATE_CONTEXT_TOOLS.has(s.toolId));
+  steps.some((s) => (s.status === "succeeded" || s.status === "failed") && PRIVATE_CONTEXT_TOOLS.has(s.toolId));
 const isMemoryTool = (tool: JarvisTool | undefined): boolean => tool?.scope.startsWith("memory:") === true;
 export const APPROVAL_TTL_MS = 15 * 60_000;
 
@@ -303,7 +304,7 @@ export class JobRunner {
     }
     if (isMemoryTool(tool) && holdsPrivateContext(steps)) {
       // the model may still name a memory tool it saw earlier: refused here as well as left out of its tool list
-      const error = "Memory is off for this Job: it holds private screen content, which is never embedded or saved as a memory.";
+      const error = "Memory is off for this Job: it holds information from the owner's PC, which is never embedded or saved as a memory.";
       await this.complete(job, step, { status: "failed", error }, { error });
       return false;
     }
@@ -470,7 +471,7 @@ export class JobRunner {
       const refused = err instanceof ModelGatewayError && err.attempts.some((a) => a.errorKind === "refused");
       if (privateJob && !refused) {
         // no other model may read this Job: wait for the owner to resume it once the private model is back
-        const outcome = `Paused: this Job holds private screen content, which only ${PRIVATE_ROUTE} may read, and that model did not answer. ` +
+        const outcome = `Paused: this Job holds information from the owner's PC, which only ${PRIVATE_ROUTE} may read, and that model did not answer. ` +
           "Nothing was sent to another model. Resume the Job to try again.";
         await this.deps.repo.updateJob(job.id, { state: "PAUSED", pauseRequested: true, outcome });
         await this.deps.repo.audit({ userId: job.userId, jobId: job.id, event: "job_paused", detail: { why: "private model unavailable" } });

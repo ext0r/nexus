@@ -8,7 +8,7 @@ import { InMemoryJobRepository, InMemoryPermissionStore } from "../../../test/in
 import { FakeEmbedder, InMemoryMemoryStore } from "../../../test/in-memory-jarvis-memory.js";
 import { deviceTools } from "../device-tools.js";
 import { AttemptFailure, ModelGatewayError, RoutedGateway, type CompletionRequest, type ProviderAdapter, type ProviderAnswer, type ToolCall } from "../gateway.js";
-import { JobRunner, PRIVATE_ROUTE } from "../jobs.js";
+import { holdsPrivateContext, JobRunner, PRIVATE_CONTEXT_TOOLS, PRIVATE_ROUTE } from "../jobs.js";
 import { MemoryService } from "../memory.js";
 import { memoryTools } from "../memory-tools.js";
 import { PermissionEngine } from "../permissions.js";
@@ -57,21 +57,22 @@ function setup(haikuTurns: Array<ToolCall[] | string> = [], geminiTurns: Array<T
   const runner = new JobRunner({
     repo: jobs, gateway, tools: new ToolRegistry([...memoryTools(memory), ...deviceTools()]), permissions: new PermissionEngine(new InMemoryPermissionStore()), modelLog: chats
   });
-  /** a Job whose screenshot step already succeeded: its observation is in the transcript, as the runner writes it */
-  const screenshotJob = async () => {
-    const shot = call("pc_screenshot");
+  /** a Job whose PC step already succeeded: its result is in the transcript, as the runner writes it */
+  const observedJob = async (tool = "pc_screenshot") => {
+    const shot = call(tool);
     const job = await jobs.createJob({
       userId: "u1", objective: "Look at my screen", conversationId: null,
       transcript: [{ role: "user", content: "Look at my screen" }, { role: "assistant", content: null, tool_calls: [shot] }]
     });
-    const [step] = await jobs.addSteps(job, [{ seq: 0, toolId: "pc_screenshot", toolCallId: shot.id, input: {}, inputDigest: "d", idempotencyKey: `${job.id}:0`, sideEffect: false }], { state: "EXECUTING" });
+    const [step] = await jobs.addSteps(job, [{ seq: 0, toolId: tool, toolCallId: shot.id, input: {}, inputDigest: "d", idempotencyKey: `${job.id}:0`, sideEffect: false }], { state: "EXECUTING" });
     const result = { analysedBy: PRIVATE_ROUTE, observation: { summary: `A payslip is open: ${SECRET}` } };
     await jobs.updateStep(step!.id, { status: "succeeded", result, finishedAt: new Date() });
     await jobs.updateJob(job.id, { state: "OBSERVING", transcript: [...job.transcript, { role: "tool", tool_call_id: shot.id, content: JSON.stringify(result) }] });
     return job.id;
   };
   const plainJob = async () => (await jobs.createJob({ userId: "u1", objective: "Say hi", conversationId: null, transcript: [{ role: "user", content: "Say hi" }] })).id;
-  return { haiku, gemini, gateway, chats, store, embedder, jobs, runner, screenshotJob, plainJob };
+  const screenshotJob = () => observedJob();
+  return { haiku, gemini, gateway, chats, store, embedder, jobs, runner, screenshotJob, observedJob, plainJob };
 }
 
 describe("D5 privacy boundary: screenshot-derived text stays with Claude Haiku 5.5", () => {
@@ -142,6 +143,30 @@ describe("D5 privacy boundary: screenshot-derived text stays with Claude Haiku 5
     expect((await t.jobs.listSteps(id)).find((s) => s.toolId === "remember")).toMatchObject({ status: "succeeded" });
     expect(t.embedder.texts.join(" ")).toContain("tea");
   });
+
+  it("D5.1: every PC tool is covered, observations and actions alike", () => {
+    const listed = ["pc_list_running_apps", "pc_check_app_running", "pc_get_active_window", "pc_list_open_windows", "pc_get_system_info", "pc_get_cpu_usage",
+      "pc_get_memory_usage", "pc_get_network_status", "pc_get_uptime", "pc_disk_usage", "pc_get_media_status", "pc_screenshot"];
+    for (const id of listed) expect(PRIVATE_CONTEXT_TOOLS.has(id), id).toBe(true);
+    expect([...PRIVATE_CONTEXT_TOOLS].sort()).toEqual(deviceTools().map((t) => t.id).sort());
+    expect(holdsPrivateContext([{ toolId: "pc_get_memory_usage", status: "failed" }])).toBe(true); // a failure the PC reported carries its words
+    expect(holdsPrivateContext([{ toolId: "pc_get_memory_usage", status: "denied" }])).toBe(false); // never reached the PC
+    expect(holdsPrivateContext([{ toolId: "recall_memory", status: "succeeded" }])).toBe(false);
+  });
+
+  for (const tool of ["pc_list_open_windows", "pc_get_memory_usage", "pc_get_media_status"]) {
+    it(`D5.1: after ${tool} the Job stays on Haiku, pauses instead of falling back, and has no memory`, async () => {
+      const t = setup([], ["Gemini would answer"]);
+      t.haiku.down = true;
+      const id = await t.observedJob(tool);
+      await t.runner.advance(id);
+      expect((await t.jobs.getJob(id))!).toMatchObject({ state: "PAUSED", outcome: expect.stringContaining("information from the owner's PC") });
+      expect(t.gemini.requests).toHaveLength(0);
+      expect(t.haiku.requests[0]!.onlyRoutes).toEqual([PRIVATE_ROUTE]);
+      expect((t.haiku.requests[0]!.tools ?? []).map((s) => s.function.name)).not.toContain("remember");
+      expect(t.embedder.calls).toBe(0);
+    });
+  }
 
   it("the gateway itself refuses to send a private request anywhere else, even with no private route configured", async () => {
     const t = setup();

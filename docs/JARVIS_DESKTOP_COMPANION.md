@@ -411,7 +411,15 @@ The server's permission engine decides first; the app adds its own checks:
 - Jobs are never written into chat messages, and nothing summarises Job transcripts in the background.
 - Jobs without a screenshot keep their normal fallback and memory.
 
-**Still outside the boundary:** window titles, app lists and media titles from D5 reads follow the Job's normal routes. They are capped (40 entries, 120 characters per title) and are not stored on the PC. They are kept in the Job's steps and transcript like any tool result. Pinning those Jobs to Haiku as well is a one-line change (`PRIVATE_CONTEXT_TOOLS` in `jobs.ts`), left for the owner to decide.
+**D5.1: every PC tool is inside the boundary.**
+- `PRIVATE_CONTEXT_TOOLS` is now the set of every device tool, taken from `deviceTools()`. A new PC tool is covered automatically. The set includes:
+  - screenshot;
+  - apps, windows, system, CPU, memory, disk, network and uptime;
+  - media status;
+  - open, close and media controls, whose results also come from the PC.
+- A Job counts as private once one of those steps has succeeded, or has failed: a failure the PC reports carries its own words, such as an app name. A denied step never reached the PC and does not count.
+- PC results are still kept in the Job's steps and transcript, as before. On the PC itself, titles are capped (40 entries, 120 characters) and nothing is stored.
+- Nothing extracts memories automatically, from Jobs or from chat. The only ways to save a memory are the `remember` tool, which is off in these Jobs, and the owner's own Memory page.
 
 Tests: `privacy.test.ts` (6, mocked providers through the real gateway and runner). End to end: the screenshot Job's model calls were all Haiku, and none of its steps after the screenshot touched memory.
 
