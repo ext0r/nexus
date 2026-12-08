@@ -355,6 +355,7 @@ public partial class MainWindow
         "PAUSED" => "Paused",
         "CANCELLED" => "Cancelled",
         "AWAITING_INPUT" => "Needs you: an outcome is uncertain",
+        "AWAITING_DEVICE" => "Waiting for this PC",
         _ => Cap(job.State.ToLowerInvariant())
     }) + (job.PauseRequested && job.State != "PAUSED" && !JobWatch.IsFinished(job.State) ? " (pausing)" : "");
 
@@ -362,6 +363,7 @@ public partial class MainWindow
     {
         "succeeded" => s.SideEffect ? (s.Verified == true ? "done, checked" : "done, not confirmed") : "done",
         "running" => "running",
+        "dispatched" => "sent to the PC",
         "planned" or "approved" => "next",
         "denied" => "rejected",
         "expired" => "approval expired, not run",

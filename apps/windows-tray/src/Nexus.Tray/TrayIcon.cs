@@ -9,7 +9,7 @@ public sealed class TrayIcon : IDisposable
     private readonly Forms.NotifyIcon _icon;
     private bool _hintShown;
 
-    public TrayIcon(Action open, Action refresh, Action signOut, Action quit)
+    public TrayIcon(Action open, Action refresh, Action signOut, Action quit, Action emergencyStop)
     {
         var iconStream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/nexus.ico"))!.Stream;
         // the tray menu matches the in-app popovers: #1E1E24, light text, a soft highlight row
@@ -24,6 +24,8 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add("Open Nexus", null, (_, _) => open());
         menu.Items.Add("Refresh now", null, (_, _) => refresh());
         menu.Items.Add("Sign out", null, (_, _) => signOut());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Emergency stop Jarvis (Ctrl+Alt+End)", null, (_, _) => emergencyStop());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Quit Nexus", null, (_, _) => quit());
 

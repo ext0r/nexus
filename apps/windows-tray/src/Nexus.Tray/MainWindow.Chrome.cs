@@ -21,6 +21,8 @@ public partial class MainWindow
         _scratchHotkey = RegisterHotKey(new WindowInteropHelper(this).Handle, ScratchHotkeyId, 0x0002 | 0x0004 | 0x4000 /* CTRL | SHIFT | NOREPEAT */, 0x4E /* N */);
         // Ctrl+Shift+Space: ask Nexus by voice from any app
         RegisterHotKey(new WindowInteropHelper(this).Handle, VoiceHotkeyId, 0x0002 | 0x0004 | 0x4000, 0x20 /* SPACE */);
+        // Ctrl+Alt+End: emergency stop for Jarvis on this PC, from any app
+        RegisterHotKey(new WindowInteropHelper(this).Handle, StopHotkeyId, 0x0002 | 0x0001 | 0x4000 /* CTRL | ALT | NOREPEAT */, 0x23 /* END */);
 
         // status messages fade back to nothing after a few seconds
         _statusClear = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
@@ -58,6 +60,12 @@ public partial class MainWindow
             handled = true;
             return IntPtr.Zero;
         }
+        if (msg == WM_HOTKEY && wParam.ToInt32() == StopHotkeyId)
+        {
+            _ = EmergencyStopAsync();
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg == WM_HOTKEY && wParam.ToInt32() == VoiceHotkeyId)
         {
             Show();
@@ -87,6 +95,7 @@ public partial class MainWindow
 
     private const int ScratchHotkeyId = 0x4E58;
     private const int VoiceHotkeyId = 0x4E59;
+    private const int StopHotkeyId = 0x4E5A;
     private bool _scratchHotkey;
     private ScratchpadWindow? _scratchpad;
 

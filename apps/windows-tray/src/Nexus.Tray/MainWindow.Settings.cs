@@ -244,6 +244,7 @@ public partial class MainWindow
         kbody.Children.Add(modes);
         Rows.Children.Add((UIElement)ask.Parent);
 
+        AddCompanionSettings();
         AddAlertSettings();
     }
 

@@ -111,6 +111,7 @@ public partial class MainWindow : Window
     {
         _poll.Stop();
         StopJobWatch();
+        StopCompanion(); // signed out: nothing acts on this PC until the owner signs in again
         _control?.Dispose();
         _control = null;
         DashboardView.Visibility = Visibility.Collapsed;
@@ -259,6 +260,7 @@ public partial class MainWindow : Window
         StartJobWatch();
         _control?.Dispose();
         _control = new RemoteControlAgent(_api!, (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)));
+        StartCompanion();
         var launching = !_loaderDone;
         if (!launching) Motion.RiseIn(DashboardView, 0, 24, 700);
         try { await RefreshNowAsync(); }

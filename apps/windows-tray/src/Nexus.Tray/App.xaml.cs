@@ -36,7 +36,7 @@ public partial class App : Application
         }
 
         _window = new MainWindow();
-        _tray = new TrayIcon(ShowWindow, () => _ = _window.RefreshNowAsync(), () => _ = _window.SignOutAsync(), Quit);
+        _tray = new TrayIcon(ShowWindow, () => _ = _window.RefreshNowAsync(), () => _ = _window.SignOutAsync(), Quit, () => _ = _window.EmergencyStopAsync());
         _window.Notify = _tray.Notify;
         _window.HiddenToTray += _tray.ShowHiddenHintOnce;
 
