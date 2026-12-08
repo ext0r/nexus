@@ -8,6 +8,8 @@ import type { JarvisRepository } from "./conversations.js";
 import { decideStep, resolveUncertain, type DecideResult, type JobRecord, type JobRepository, type StepRecord } from "./jobs.js";
 import type { PermissionLevel, PermissionStore } from "./permissions.js";
 import type { JarvisScope, ToolRegistry } from "./tools.js";
+import { SkillError, type SkillRepository } from "./skills.js";
+import { createSkillJob } from "./skills.routes.js";
 
 const Uuid = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 const IdParams = Type.Object({ id: Type.String({ pattern: Uuid }) });
@@ -19,6 +21,8 @@ const jobDto = (j: JobRecord) => ({
   outcome: j.outcome,
   model: j.model,
   conversationId: j.conversationId,
+  skillVersionId: j.skillVersionId,
+  dryRun: j.dryRun,
   createdAt: j.createdAt.toISOString(),
   updatedAt: j.updatedAt.toISOString(),
   finishedAt: j.finishedAt?.toISOString() ?? null
@@ -48,6 +52,8 @@ export interface JobRouteDeps {
   tools: ToolRegistry;
   /** hands the Job to jarvis-worker (BullMQ in production) */
   enqueueJob: (jobId: string) => Promise<void>;
+  /** with skills, POST /jobs can run a skill instead of a free objective */
+  skills?: SkillRepository;
   now?: () => Date;
 }
 
@@ -67,19 +73,42 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
       config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
       schema: {
         body: Type.Object(
-          { objective: Type.String({ minLength: 1, maxLength: 4000 }), conversationId: Type.Optional(Type.String({ pattern: Uuid })) },
+          {
+            objective: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
+            skill: Type.Optional(Type.String({ minLength: 1, maxLength: 48 })),
+            version: Type.Optional(Type.Integer({ minimum: 1 })),
+            inputs: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+            dryRun: Type.Optional(Type.Boolean()),
+            conversationId: Type.Optional(Type.String({ pattern: Uuid }))
+          },
           { additionalProperties: false }
         )
       }
     },
     async (request, reply) => {
       const userId = request.auth!.userId;
-      const body = request.body as { objective: string; conversationId?: string };
-      const objective = body.objective.trim();
-      if (!objective) throw new AppHttpError(400, "JARVIS_EMPTY", "Describe the Job first.");
+      const body = request.body as { objective?: string; skill?: string; version?: number; inputs?: Record<string, unknown>; dryRun?: boolean; conversationId?: string };
       if (body.conversationId && !(await deps.conversations.getConversation(body.conversationId, userId))) {
         throw new AppHttpError(404, "JARVIS_CONVERSATION_NOT_FOUND", "Conversation not found.");
       }
+      if (body.skill) {
+        if (!deps.skills) throw new AppHttpError(404, "JARVIS_SKILL_NOT_FOUND", "Skills are not available.");
+        let job;
+        try {
+          job = await createSkillJob(
+            { skills: deps.skills, jobs: deps.jobs, tools: deps.tools },
+            { userId, name: body.skill, ...(body.version ? { version: body.version } : {}), inputs: body.inputs ?? {}, dryRun: body.dryRun ?? false, conversationId: body.conversationId ?? null }
+          );
+        } catch (err) {
+          if (err instanceof SkillError) throw new AppHttpError(err.status, "JARVIS_SKILL_INVALID", err.message);
+          throw err;
+        }
+        await deps.enqueueJob(job.id);
+        reply.code(202);
+        return { job: jobDto(job) };
+      }
+      const objective = body.objective?.trim() ?? "";
+      if (!objective) throw new AppHttpError(400, "JARVIS_EMPTY", "Describe the Job first.");
       const job = await deps.jobs.createJob({ userId, objective, conversationId: body.conversationId ?? null, transcript: [{ role: "user", content: objective }] });
       await deps.jobs.audit({ userId, jobId: job.id, event: "job_created" });
       await deps.enqueueJob(job.id);

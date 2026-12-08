@@ -10,6 +10,7 @@ import { DrizzleJobRepository, DrizzlePermissionStore, JobRunner } from "./modul
 import { PermissionEngine } from "./modules/jarvis/permissions.js";
 import { createMemoryService, DrizzleMemoryStore } from "./modules/jarvis/memory.js";
 import { memoryTools } from "./modules/jarvis/memory-tools.js";
+import { DrizzleSkillRepository, skillToolsResolver } from "./modules/jarvis/skills.js";
 import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
 import { DrizzleMailRepository } from "./modules/mail/mail.repository.js";
 import { NotificationDispatcher } from "./modules/notifications/dispatcher.js";
@@ -61,10 +62,13 @@ async function main(): Promise<void> {
   const jobs = new DrizzleJobRepository(dbClient.db);
   const modelLog = new DrizzleJarvisRepository(dbClient.db);
   const memory = createMemoryService(config, new DrizzleMemoryStore(dbClient.db), modelLog);
+  const toolRegistry = new ToolRegistry([...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }), ...memoryTools(memory)]);
   const runner = new JobRunner({
     repo: jobs,
     gateway: createJarvisGateway(config),
-    tools: new ToolRegistry([...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }), ...memoryTools(memory)]),
+    tools: toolRegistry,
+    // a skill Job sees only its pinned version's tools (stubbed in a dry run), rebuilt from the Job row on every advance
+    toolsFor: skillToolsResolver({ repo: new DrizzleSkillRepository(dbClient.db), registry: toolRegistry }),
     permissions: new PermissionEngine(new DrizzlePermissionStore(dbClient.db)),
     modelLog,
     publish(userId, type, payload) {

@@ -679,6 +679,10 @@ export const jarvisJobs = pgTable(
     outcome: text("outcome"),
     model: text("model"),
     cancelRequested: boolean("cancel_requested").notNull().default(false),
+    // a Job that runs a skill: the exact version (so a resumed Job uses the same tools), its inputs, and whether it is a test
+    skillVersionId: uuid("skill_version_id"),
+    skillInputs: jsonb("skill_inputs"),
+    dryRun: boolean("dry_run").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { withTimezone: true })
@@ -781,4 +785,52 @@ export const jarvisMemories = pgTable(
     uniqueIndex("jarvis_memories_active_unique").on(table.userId, table.normalized).where(sql`${table.supersededBy} is null`),
     index("jarvis_memories_fts_idx").using("gin", sql`to_tsvector('english', ${table.content})`)
   ]
+);
+
+// Jarvis skills (M2 step 2). Versions never change once written; the skill points at its active (approved) version.
+export const jarvisSkills = pgTable(
+  "jarvis_skills",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    activeVersionId: uuid("active_version_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [uniqueIndex("jarvis_skills_user_name_unique").on(table.userId, table.name)]
+);
+
+export const jarvisSkillVersions = pgTable(
+  "jarvis_skill_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => jarvisSkills.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    instructions: text("instructions").notNull(),
+    // tool ids the skill may use: a subset of the registry, never more
+    tools: jsonb("tools").notNull(),
+    // [{ name, description, required }]
+    inputs: jsonb("inputs").notNull(),
+    // other skills it runs first, pinned: [{ skill, version }]
+    uses: jsonb("uses").notNull(),
+    // [{ name, inputs, expectTools?, forbidTools?, expectInOutcome? }]
+    tests: jsonb("tests").notNull(),
+    // draft -> tested (all dry-run tests passed) or failed -> approved (by the owner) -> retired
+    status: text("status").notNull().default("draft"),
+    testJobIds: jsonb("test_job_ids").notNull().default([]),
+    testReport: jsonb("test_report"),
+    createdFrom: jsonb("created_from"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    approvedAt: timestamp("approved_at", { withTimezone: true })
+  },
+  (table) => [uniqueIndex("jarvis_skill_versions_unique").on(table.skillId, table.version)]
 );

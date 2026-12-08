@@ -46,6 +46,9 @@ export interface JobRecord {
   outcome: string | null;
   model: string | null;
   cancelRequested: boolean;
+  skillVersionId: string | null;
+  skillInputs: Record<string, unknown> | null;
+  dryRun: boolean;
   createdAt: Date;
   updatedAt: Date;
   finishedAt: Date | null;
@@ -95,7 +98,7 @@ export interface AuditRecord extends Required<Omit<AuditEntry, "detail">> {
 }
 
 export interface JobRepository {
-  createJob(input: { userId: string; objective: string; conversationId: string | null; transcript: ModelMessage[] }): Promise<JobRecord>;
+  createJob(input: NewJob): Promise<JobRecord>;
   getJob(id: string, userId?: string): Promise<JobRecord | null>;
   listJobs(userId: string, limit: number): Promise<JobRecord[]>;
   updateJob(id: string, patch: JobPatch): Promise<void>;
@@ -112,6 +115,16 @@ export interface JobRepository {
   audit(entry: AuditEntry): Promise<void>;
   listAudit(userId: string, limit: number): Promise<AuditRecord[]>;
 }
+
+export type NewJob = {
+  userId: string;
+  objective: string;
+  conversationId: string | null;
+  transcript: ModelMessage[];
+  skillVersionId?: string | null;
+  skillInputs?: Record<string, unknown> | null;
+  dryRun?: boolean;
+};
 
 export type Publish = (userId: string, type: string, payload: Record<string, unknown>) => void;
 
@@ -150,6 +163,8 @@ export interface JobRunnerDeps {
   repo: JobRepository;
   gateway: ModelGateway;
   tools: ToolRegistry;
+  /** the tools one Job may use (a skill narrows them); defaults to `tools` */
+  toolsFor?: (job: JobRecord) => Promise<ToolRegistry>;
   permissions: PermissionEngine;
   modelLog: Pick<JarvisRepository, "recordModelCalls">;
   publish?: Publish;
@@ -166,6 +181,10 @@ export class JobRunner {
 
   private now(): Date {
     return this.deps.now?.() ?? new Date();
+  }
+
+  private tools(job: JobRecord): Promise<ToolRegistry> {
+    return this.deps.toolsFor ? this.deps.toolsFor(job) : Promise.resolve(this.deps.tools);
   }
 
   private publish(job: JobRecord, type: string, payload: Record<string, unknown>): void {
@@ -197,11 +216,18 @@ export class JobRunner {
         continue;
       }
       if (steps.length >= MAX_STEPS) return this.finish(job, "FAILED", `Stopped after ${MAX_STEPS} steps without finishing.`);
-      if (steps.length === 0 && this.deps.tools.get("recall_memory") && !job.transcript.some((m) => m.role === "assistant")) {
+      let tools: ToolRegistry;
+      try {
+        tools = await this.tools(job);
+      } catch (err) {
+        // e.g. the skill version was deleted or no longer resolves: stop honestly rather than run with the wrong tools
+        return this.finish(job, "FAILED", err instanceof Error ? err.message : "The Job's tools could not be loaded.");
+      }
+      if (steps.length === 0 && tools.get("recall_memory") && !job.transcript.some((m) => m.role === "assistant")) {
         await this.recallAtStart(job);
         continue;
       }
-      if (await this.plan(job, steps)) return;
+      if (await this.plan(job, steps, tools)) return;
     }
   }
 
@@ -229,7 +255,7 @@ export class JobRunner {
   /** Returns true when the Job has to wait. */
   private async execute(job: JobRecord, step: StepRecord): Promise<boolean> {
     const { repo } = this.deps;
-    const tool = this.deps.tools.get(step.toolId);
+    const tool = (await this.tools(job)).get(step.toolId);
     if (!tool) {
       await this.complete(job, step, { status: "failed", error: `Unknown tool ${step.toolId}.` }, { error: `Unknown tool ${step.toolId}.` });
       return false;
@@ -318,12 +344,12 @@ export class JobRunner {
   }
 
   /** Returns true when the Job finished (or failed). */
-  private async plan(job: JobRecord, steps: StepRecord[]): Promise<boolean> {
+  private async plan(job: JobRecord, steps: StepRecord[], tools: ToolRegistry): Promise<boolean> {
     await this.deps.repo.updateJob(job.id, { state: "PLANNING" });
     this.publish(job, "jarvis.job", { state: "PLANNING" });
     let res;
     try {
-      res = await this.deps.gateway.complete({ messages: [{ role: "system", content: JOB_PROMPT }, ...job.transcript], tools: this.deps.tools.specs(), maxTokens: 1500 });
+      res = await this.deps.gateway.complete({ messages: [{ role: "system", content: JOB_PROMPT }, ...job.transcript], tools: tools.specs(), maxTokens: 1500 });
       await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", res.attempts);
     } catch (err) {
       if (err instanceof ModelGatewayError) await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", err.attempts);
@@ -340,7 +366,7 @@ export class JobRunner {
 
     const newSteps: NewStep[] = calls.map((call, i) => {
       const seq = steps.length + i;
-      const tool = this.deps.tools.get(call.function.name);
+      const tool = tools.get(call.function.name);
       let input: Record<string, unknown> = {};
       let bad: string | null = null;
       try {
@@ -465,13 +491,18 @@ export async function resolveUncertain(
 
 type JobRow = typeof jarvisJobs.$inferSelect;
 type StepRow = typeof jarvisJobSteps.$inferSelect;
-const toJob = (r: JobRow): JobRecord => ({ ...r, state: r.state as JobState, transcript: r.transcript as ModelMessage[] });
+const toJob = (r: JobRow): JobRecord => ({
+  ...r,
+  state: r.state as JobState,
+  transcript: r.transcript as ModelMessage[],
+  skillInputs: (r.skillInputs as Record<string, unknown> | null) ?? null
+});
 const toStep = (r: StepRow): StepRecord => ({ ...r, status: r.status as StepStatus, result: r.result ?? null });
 
 export class DrizzleJobRepository implements JobRepository {
   constructor(private readonly db: NexusDb) {}
 
-  async createJob(input: { userId: string; objective: string; conversationId: string | null; transcript: ModelMessage[] }) {
+  async createJob(input: NewJob) {
     const [row] = await this.db.insert(jarvisJobs).values(input).returning();
     if (!row) throw new Error("Failed to create job.");
     return toJob(row);

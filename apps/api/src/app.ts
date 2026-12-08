@@ -53,6 +53,8 @@ import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
 import { createMemoryService, type MemoryService, type MemoryStore } from "./modules/jarvis/memory.js";
 import { memoryTools } from "./modules/jarvis/memory-tools.js";
 import { registerJarvisMemoryRoutes } from "./modules/jarvis/memory.routes.js";
+import type { SkillRepository } from "./modules/jarvis/skills.js";
+import { registerJarvisSkillRoutes } from "./modules/jarvis/skills.routes.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -83,6 +85,7 @@ export interface AppDependencies {
   jarvisJobs?: JobRepository;
   jarvisPermissions?: PermissionStore;
   jarvisMemoryStore?: MemoryStore;
+  jarvisSkills?: SkillRepository;
   /** tests pass a service with a fake embedder; production builds one from config */
   jarvisMemory?: MemoryService;
   /** tests pass their own tools; production wraps the assistant's */
@@ -299,8 +302,12 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         conversations: deps.jarvisRepo,
         permissions: deps.jarvisPermissions,
         tools,
-        enqueueJob: deps.enqueueJarvisJob
+        enqueueJob: deps.enqueueJarvisJob,
+        ...(deps.jarvisSkills ? { skills: deps.jarvisSkills } : {})
       });
+      if (deps.jarvisSkills) {
+        registerJarvisSkillRoutes(app, { config, authRepo, skills: deps.jarvisSkills, jobs: deps.jarvisJobs, tools, enqueueJob: deps.enqueueJarvisJob });
+      }
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;
         registerJarvisMemoryRoutes(app, { config, authRepo, memory, store: deps.jarvisMemoryStore, audit: (e) => jobs.audit(e) });

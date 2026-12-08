@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { ModelMessage } from "../modules/jarvis/gateway.js";
 import {
   ACTIVE_STATES,
   type AuditEntry,
   type AuditRecord,
   type JobRecord,
   type JobRepository,
+  type NewJob,
   type NewStep,
   type StepRecord
 } from "../modules/jarvis/jobs.js";
@@ -17,9 +17,12 @@ export class InMemoryJobRepository implements JobRepository {
   steps: StepRecord[] = [];
   auditLog: AuditRecord[] = [];
 
-  async createJob(input: { userId: string; objective: string; conversationId: string | null; transcript: ModelMessage[] }) {
+  async createJob(input: NewJob) {
     const at = new Date();
-    const job: JobRecord = { id: randomUUID(), state: "QUEUED", outcome: null, model: null, cancelRequested: false, createdAt: at, updatedAt: at, finishedAt: null, ...input };
+    const job: JobRecord = {
+      id: randomUUID(), state: "QUEUED", outcome: null, model: null, cancelRequested: false, createdAt: at, updatedAt: at, finishedAt: null,
+      ...input, skillVersionId: input.skillVersionId ?? null, skillInputs: input.skillInputs ?? null, dryRun: input.dryRun ?? false
+    };
     this.jobs.push(job);
     return structuredClone(job);
   }
