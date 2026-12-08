@@ -1,9 +1,36 @@
 # Jarvis desktop companion
 
-**Status: architecture approved by the owner on 2026-12-08, with the decisions below. The implementation breakdown (last section) is waiting for review; no desktop code has changed and nothing is deployed.** Audited on the `main` branch at `c717d8b`.
+**Status (2026-12-08): D1 built and integration-tested; D2–D6 not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
-The Jarvis desktop companion is the existing Nexus Windows app (`apps/windows-tray`, `Nexus.Tray.exe`), extended. No second desktop application is created. `apps/scrapped-react-app` (Electron 35 + React 19, v0.8.0) is legacy reference only and is not used. All agent logic (planning, memory, permissions, tools) stays on the server. The app displays, asks for approval and executes; it never decides on its own.
+## Progress
 
+| Step | State | Where |
+|---|---|---|
+| Gemini quota (prerequisite) | Built. Shared Postgres cap: provisional 15/day, real quota unverified. | `server` `d4f91d7`, [provider diagnostics](JARVIS_PROVIDER_DIAGNOSTICS.md) |
+| Server for D1 | Built: Job pause/resume (between steps); approval-card fields (reason, tool, scope, reversibility from code) | `server` `743c708`, migration 0016 |
+| **D1 desktop** | Built: Ask → Jarvis chat on server history (voice stays Classic); Jobs view with live server state, Pause/Resume/Cancel/Stop all; approval cards; tray notifications; Settings switch back to Classic | `main` `10a1e65` |
+| D2 enrollment, master switch, command protocol | Not started | |
+| D3 WebSocket (polling today: 5 s while a Job is unfinished, 30 s otherwise) | Not started | |
+| D4–D6 vision step, named commands, keyboard/mouse | Not started | |
+
+**D1 limits, stated plainly:**
+- Pause, cancel and Stop all take effect between steps. A tool that is already running finishes; nothing interrupts it yet.
+- Voice and wake-word questions still go to the classic assistant (`/api/v1/ai/chat`), because Jarvis chat has no tools, and the classic assistant is the one that can act on this PC by voice.
+- Stop all Jobs is a button in the Jobs view. The tray item and Ctrl+Alt+End come with D2.
+
+**D1 tests:**
+- Tray: 67 unit tests pass (63 existing plus 4 for `JobWatch`).
+- 8 integration tests in `JarvisIntegrationTests.cs` ran the real `NexusApiClient` against a throwaway API (migrations 0000–0016, Qwen) through a loopback tunnel. All passed:
+  - sign-in and session restore;
+  - chat history continued on a second client;
+  - a memory saved on the web recalled in a new desktop conversation;
+  - a Job's progress;
+  - approve, a second approve refused, a tampered input digest refused, reject;
+  - pause holding an approved action, then resume, cancel and Stop all;
+  - an API and worker restart while a Job waited, with the same client reconnecting and finishing it;
+  - the classic assistant.
+- They skip unless `NEXUS_IT_URL` is set.
+- The WPF views themselves were not driven by an automated UI test.
 ## Owner decisions (2026-12-08)
 
 | Topic | Decision |
@@ -123,15 +150,9 @@ The server's permission engine decides first; the app adds its own checks:
 - It also ends on disconnect (no server heartbeat for 10 s), session lock (`WTS_SESSION_LOCK`), and when the input desktop is not the default desktop (UAC/secure desktop: `OpenInputDesktop` check before every event).
 - Input goes through `SendInput` from the app running as the signed-in user, never elevated. Windows itself blocks injection into elevated windows (UIPI); the app reports that as a failure rather than trying to get around it.
 
-## Vision (checked 2026-12-08)
+## Vision
 
-| Model | Listed image input | Live test (64×64 red PNG) |
-|---|---|---|
-| `openai/gpt-6.2-sol` | yes | **402 Payment Required.** Text calls of the same size succeed; the OpenRouter key is on the free tier. Image input to GPT probably needs paid credit, which only the owner can add. |
-| `google/gemini-4-hydrogen` | yes | Answered "Red" (2.0 s) |
-| `qwen/qwen4-35b-a3b` | yes | Answered "Red" (1.4 s) |
-
-The design: the gateway gets a capability map, `JARVIS_VISION_MODELS` (default `google/gemini-4-hydrogen,qwen/qwen4-35b-a3b`), and image requests try only those. If every vision model fails, the tool returns "could not inspect the screenshot" truthfully; it never lets a text model guess. Text fallback models receive the vision model's written description, not the image. Screenshots sent for analysis are downscaled to 1600 px on the long side and are not stored longer than the Job's retention.
+Superseded by the provider work (see [JARVIS_PROVIDER_DIAGNOSTICS.md](JARVIS_PROVIDER_DIAGNOSTICS.md)). Image requests use only `JARVIS_VISION_ROUTES`, which are free OpenRouter models verified with a real image: Nemotron 3.5 Super VL, Nemotron 3 Nano Omni and `openrouter/free`; Gemma 4 is unverified. If every one fails, the request reports that the image could not be analysed; a text model never guesses. Gemini 4 Hydrogen on the Google key is not a vision route yet, because its image test got only 503s.
 
 ## Implementation breakdown
 
