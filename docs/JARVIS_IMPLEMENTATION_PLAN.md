@@ -141,7 +141,7 @@ All of them only add, so the previous image runs against the new schema. Roll ba
 
 ### 2026-12-08: D5.1 approval verification
 
-- **Approval card:** it now shows the target PC, why the action needs approval, the minutes left and a control-off warning, and wraps at narrow widths. An offscreen render test covers 7 states. Tray `573c134`.
+- **Approval card:** it now shows the target PC, why the action needs approval, the minutes left and a control-off warning, and wraps at narrow widths. The warning appears only when the step targets this PC. An offscreen render test covers 8 states. Tray `573c134`, plus the follow-up.
 - **Server:**
   - An approved step runs only with the input it was approved with.
   - 12 approval security checks in `approvals.test.ts`.

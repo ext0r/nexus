@@ -436,7 +436,7 @@ Tests: `privacy.test.ts` (6, mocked providers through the real gateway and runne
 - whether it can be undone;
 - the expiry, with the minutes left.
 
-When this PC's control switch is off, a red line says that approving would do nothing, because the PC would decline it. An approved step that has not run yet reads "approved, about to run". The status line and the card title now wrap; at 420 px they were clipped.
+When the step targets this PC and this PC's control switch is off, a red line says that approving would do nothing, because the PC would decline it. A step aimed at another enrolled PC shows no warning. An approved step that has not run yet reads "approved, about to run". The status line and the card title now wrap; at 420 px they were clipped.
 
 **Server.** Before an approved step runs, its stored input is hashed again and compared with the digest the owner approved. If the input changed, the step fails with "The action's input changed after it was approved; it did not run.", the audit records `approval_invalidated`, and nothing is queued.
 
@@ -449,7 +449,7 @@ The real tray also signs with wall-clock milliseconds. Two identical requests in
 | Check | Kind | Result |
 |---|---|---|
 | Approval security 1 to 12 (`approvals.test.ts`, 9 tests): expired, rejected, duplicate submissions, owner, enrolled PC, another step's digest or id, input changed after approval, scope revoked after approval, control switch, emergency stop, action already running, stale approval | server integration (real routes, runner, permission engine, queue; in-memory stores, scripted model, PC played through signed routes) | pass |
-| Approval card: 7 states at 720 and 420 px (`ApprovalCardRenderTests`). Checks that no element passes its parent's edge, that Approve and Reject show only while pending, and that the device id is never shown | real WPF rendering, offscreen; the window is never shown and the session never read. PNGs inspected by eye | pass |
+| Approval card: 8 states at 720 and 420 px (`ApprovalCardRenderTests`; the 8th is another PC with this PC's control off). Checks that no element passes its parent's edge, that Approve and Reject show only while pending, and that the device id is never shown | real WPF rendering, offscreen, with synthetic Job data (the tool texts are written for the test, not taken from the server). The window is never shown and no session or credential is read. PNGs inspected by eye | pass |
 | Credential rotation test (`companion.test.ts`) | server | 30 of 30 runs |
 | Server suite | unit and route | 260 pass, 9 skipped |
 | Tray suite without Desktop, Integration and Companion | unit and render | 111 pass |
