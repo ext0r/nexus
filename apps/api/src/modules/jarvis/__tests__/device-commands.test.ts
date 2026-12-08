@@ -12,7 +12,7 @@ import type { CompletionRequest, CompletionResult, ModelGateway, ToolCall } from
 import { JobRunner } from "../jobs.js";
 import { PermissionEngine } from "../permissions.js";
 import { narrowTools } from "../skills.js";
-import { ToolRegistry } from "../tools.js";
+import { ToolRegistry, validateArgs } from "../tools.js";
 
 const config = loadConfig({
   NODE_ENV: "test", LOG_LEVEL: "silent", DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x",
@@ -293,5 +293,44 @@ describe("Desktop commands (D2 state machine)", () => {
     expect(tools.get("pc_open_app")!.sideEffect).toBe(false);
     expect(tools.get("pc_disk_usage")!.device).toBeUndefined(); // reads too
     expect(narrowTools(new ToolRegistry(deviceTools()), ["pc_disk_usage"], false).get("pc_disk_usage")!.device).toBe(true);
+  });
+
+  describe("server-side argument validation for PC tools", () => {
+    const [disk, open] = deviceTools();
+    it("accepts exactly the registered apps and nothing else", () => {
+      for (const app of ["notepad", "calculator", "paint"]) expect(validateArgs(open!.parameters, { app })).toBeNull();
+      const rejected = [
+        { app: "C:\Windows\System32\cmd.exe" }, { app: "notepad.exe" }, { app: "Notepad" }, { app: "notepad && calc" },
+        { app: "notepad; rm -rf /" }, { app: "powershell -enc AAAA" }, { app: "../../evil" }, { app: "" }, { app: 1 }, { app: ["notepad"] },
+        { app: "notepad", args: "/c whoami" }, { app: "notepad", device: "x" }, {}, null, [], "notepad"
+      ];
+      for (const input of rejected) expect(validateArgs(open!.parameters, input), JSON.stringify(input)).not.toBeNull();
+    });
+    it("disk usage takes no arguments", () => {
+      expect(validateArgs(disk!.parameters, {})).toBeNull();
+      expect(validateArgs(disk!.parameters, { drive: "C:" })).toContain("unexpected field drive");
+      expect(validateArgs(disk!.parameters, { path: "C:\\" })).not.toBeNull();
+    });
+    it("a device tool with a schema the validator does not understand is refused at startup", () => {
+      expect(() => new ToolRegistry([{ ...open!, parameters: { ...open!.parameters, patternProperties: {} } }])).toThrow("unsupported schema keyword");
+      expect(() => new ToolRegistry([{ ...open!, parameters: { type: "object", properties: { app: { type: "string", pattern: ".*" } }, additionalProperties: false } }])).toThrow("unsupported keyword pattern");
+      expect(() => new ToolRegistry([{ ...disk!, parameters: { type: "object", properties: {} } }])).toThrow("additionalProperties: false");
+    });
+    it("a malicious call from the model never reaches the queue", async () => {
+      const t = await harness();
+      try {
+        const a = await t.job("Open cmd", [[call("pc_open_app", { app: "C:\Windows\System32\cmd.exe" })], "I could not."]);
+        const b = await t.job("Open notepad with args", [[call("pc_open_app", { app: "notepad", args: "/c whoami" })], "I could not."]);
+        const c = await t.job("Disk of a path", [[call("pc_disk_usage", { path: "C:\Windows" })], "I could not."]);
+        for (const id of [a, b, c]) {
+          const v = await t.view(id);
+          expect(v.steps[0]!.status).toBe("failed");
+          expect(v.steps[0]!.error).toContain("Invalid arguments");
+        }
+        expect(t.commands.rows).toHaveLength(0);
+      } finally {
+        await t.app.close();
+      }
+    });
   });
 });

@@ -5,7 +5,7 @@ import { jarvisAudit, jarvisJobs, jarvisJobSteps, jarvisPermissions } from "../.
 import type { JarvisRepository } from "./conversations.js";
 import { ModelGatewayError, type ModelGateway, type ModelMessage, type ToolCall } from "./gateway.js";
 import type { PermissionEngine, PermissionLevel, PermissionStore } from "./permissions.js";
-import type { JarvisScope, JarvisTool, ToolRegistry } from "./tools.js";
+import { validateArgs, type JarvisScope, type JarvisTool, type ToolRegistry } from "./tools.js";
 import { COMMAND_FINAL, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
 
 export type JobState =
@@ -356,6 +356,11 @@ export class JobRunner {
       return false;
     }
     const { device: _device, deviceName: _name, ...input } = step.input;
+    const invalid = validateArgs(tool.parameters, input); // again at dispatch: nothing unchecked enters the queue
+    if (invalid) {
+      await this.complete(job, step, { status: "failed", error: `Invalid arguments: ${invalid}.` }, { error: `Invalid arguments: ${invalid}.` });
+      return false;
+    }
     const cmd = await commands.dispatch({ userId: job.userId, deviceId, jobId: job.id, stepId: step.id, key: step.idempotencyKey, kind: tool.id, input }, this.now());
     await repo.updateStep(step.id, { status: "dispatched", startedAt: this.now() });
     await repo.updateJob(job.id, { state: "AWAITING_DEVICE" });
@@ -460,6 +465,9 @@ export class JobRunner {
       } catch {
         bad = "Tool arguments were not valid JSON.";
       }
+      // the model's own arguments, checked before the server adds the target PC
+      const invalid = tool?.device && !bad ? validateArgs(tool.parameters, input) : null;
+      if (invalid) bad = `Invalid arguments for ${call.function.name}: ${invalid}.`;
       if (tool?.device && !bad) {
         if (pc) input = { ...input, device: pc.id, deviceName: pc.name };
         else bad = "No enrolled PC: the owner has to enroll the desktop companion first.";

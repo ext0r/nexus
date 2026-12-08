@@ -61,6 +61,7 @@ export class ToolRegistry {
       if (this.tools.has(t.id)) throw new Error(`Duplicate tool ${t.id}.`);
       if (t.sideEffect && !t.verify) throw new Error(`Side-effect tool ${t.id} needs a verify step.`);
       if (acceptsFreeformCommand(t.parameters)) throw new Error(`Tool ${t.id} takes a free-form command: not allowed.`);
+      if (t.device) assertStrictSchema(t.id, t.parameters);
       this.tools.set(t.id, t);
     }
   }
@@ -76,6 +77,38 @@ export class ToolRegistry {
   specs(): ToolSpec[] {
     return this.list().map((t) => ({ type: "function", function: { name: t.id, description: t.description, parameters: t.parameters } }));
   }
+}
+
+// PC tools: arguments are checked on the server against a small, strict schema subset before anything is queued
+const OBJECT_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
+const FIELD_KEYS = new Set(["type", "enum", "description", "minLength", "maxLength"]);
+
+/** A device tool's schema must be fully understood by validateArgs; anything else fails at startup, not silently. */
+function assertStrictSchema(id: string, schema: Record<string, unknown>): void {
+  const bad = (why: string) => new Error(`Device tool ${id}: ${why}.`);
+  for (const k of Object.keys(schema)) if (!OBJECT_KEYS.has(k)) throw bad(`unsupported schema keyword ${k}`);
+  if (schema.type !== "object" || schema.additionalProperties !== false) throw bad("schema must be an object with additionalProperties: false");
+  for (const [name, field] of Object.entries((schema.properties ?? {}) as Record<string, Record<string, unknown>>)) {
+    for (const k of Object.keys(field)) if (!FIELD_KEYS.has(k)) throw bad(`unsupported keyword ${k} on ${name}`);
+    if (!["string", "integer", "boolean"].includes(field.type as string)) throw bad(`unsupported type for ${name}`);
+  }
+}
+
+/** null when the arguments match the device tool's schema exactly; otherwise what is wrong. */
+export function validateArgs(schema: Record<string, unknown>, input: unknown): string | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "arguments must be an object";
+  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const args = input as Record<string, unknown>;
+  for (const key of Object.keys(args)) if (!(key in props)) return `unexpected field ${key}`;
+  for (const key of (schema.required ?? []) as string[]) if (!(key in args)) return `missing ${key}`;
+  for (const [key, value] of Object.entries(args)) {
+    const f = props[key]!;
+    const typeOk = f.type === "string" ? typeof value === "string" : f.type === "integer" ? Number.isInteger(value) : typeof value === "boolean";
+    if (!typeOk) return `${key} must be ${String(f.type)}`;
+    if (Array.isArray(f.enum) && !f.enum.includes(value)) return `${key} must be one of ${f.enum.join(", ")}`;
+    if (typeof value === "string" && ((typeof f.maxLength === "number" && value.length > f.maxLength) || (typeof f.minLength === "number" && value.length < f.minLength))) return `${key} has the wrong length`;
+  }
+  return null;
 }
 
 const FREEFORM = /^(command|cmd|script|shell|powershell|bash|exec|code)$/i;
