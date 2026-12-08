@@ -98,6 +98,7 @@ export class DrizzleJarvisRepository implements JarvisRepository {
         imageInput: a.imageInput ?? false,
         promptTokens: a.promptTokens ?? null,
         completionTokens: a.completionTokens ?? null,
+        costUsd: a.costUsd !== undefined ? a.costUsd.toFixed(8) : null,
         latencyMs: a.latencyMs
       }))
     );

@@ -26,7 +26,7 @@ function setup(googleReplies: () => Response, lim: QuotaLimits = limits) {
     {
       JARVIS_MODEL_ROUTES: parseRoutes(`${HYDROGEN},openrouter:qwen/qwen4-35b-a3b`), JARVIS_VISION_ROUTES: [], JARVIS_LLM_TIMEOUT_MS: 1000,
       OPENROUTER_BASE_URL: "https://or.test/v1", OPENROUTER_API_KEY: "or", AGENTROUTER_BASE_URL: "https://ar.test/v1", AGENTROUTER_API_KEY: "",
-      GOOGLE_AI_BASE_URL: "https://gg.test", GOOGLE_AI_API_KEY: "gg"
+      GOOGLE_AI_BASE_URL: "https://gg.test", GOOGLE_AI_API_KEY: "gg", ANTHROPIC_API_KEY: ""
     },
     fetchImpl,
     { store, limits: { [HYDROGEN]: lim } }

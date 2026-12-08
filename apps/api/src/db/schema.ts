@@ -5,6 +5,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   real,
@@ -666,6 +667,8 @@ export const jarvisModelCalls = pgTable(
     imageInput: boolean("image_input").notNull().default(false),
     promptTokens: integer("prompt_tokens"),
     completionTokens: integer("completion_tokens"),
+    /** estimated from the provider's published prices (Anthropic routes); null where unknown */
+    costUsd: numeric("cost_usd", { precision: 12, scale: 8 }),
     latencyMs: integer("latency_ms").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
   },

@@ -14,14 +14,22 @@ const VALID_ENV = {
 };
 
 describe("loadConfig", () => {
-  it("defaults to Gemini 4 Hydrogen on the owner's Google key, then GPT-6.2-sol through AgentRouter, then Qwen through OpenRouter", () => {
+  it("defaults to Claude Haiku 5.5, then Gemini 4 Hydrogen, then Qwen through OpenRouter, with GPT only through AgentRouter", () => {
     expect(loadConfig(VALID_ENV).JARVIS_MODEL_ROUTES).toEqual([
+      { provider: "anthropic", model: "claude-haiku-5-5" },
       { provider: "google", model: "gemini-4-hydrogen" },
-      { provider: "agentrouter", model: "gpt-6.2-sol" },
-      { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }
+      { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
+      { provider: "agentrouter", model: "gpt-6.2-sol" }
     ]);
     // an empty value copied from .env.example still gets the default
-    expect(loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "" }).JARVIS_MODEL_ROUTES[0]).toEqual({ provider: "google", model: "gemini-4-hydrogen" });
+    expect(loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "" }).JARVIS_MODEL_ROUTES[0]).toEqual({ provider: "anthropic", model: "claude-haiku-5-5" });
+  });
+
+  it("allows no Anthropic model but Haiku 5.5, and nothing but GPT through AgentRouter", () => {
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "anthropic:claude-haiku-4-5" })).toThrow(/only Anthropic model is claude-haiku-5-5/);
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "anthropic:claude-opus-5-5" })).toThrow(/only Anthropic model/);
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_VISION_ROUTES: "anthropic:claude-haiku-4-5" })).toThrow(/only Anthropic model/);
+    expect(() => loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "agentrouter:qwen/qwen4-35b-a3b" })).toThrow(/AgentRouter carries GPT only/);
   });
 
   it("refuses GPT models through OpenRouter and unknown providers", () => {

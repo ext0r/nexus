@@ -6,6 +6,7 @@
  * Retrying or falling back re-sends a prompt, never a tool action: a completion has no side effects,
  * and tools run outside the gateway, so a model switch can not replay something that already happened.
  */
+import { AnthropicProvider, ANTHROPIC_MODEL } from "./anthropic-provider.js";
 import { estimateTokens, nextPacificMidnight, type QuotaLimits, type QuotaPriority, type QuotaStore } from "./quota.js";
 
 export interface ToolCall {
@@ -13,7 +14,7 @@ export interface ToolCall {
   type: "function";
   function: { name: string; arguments: string };
   /** Gemini's thought signature; Google rejects the next turn if it is not sent back */
-  extra_content?: { google?: { thought_signature?: string } };
+  extra_content?: { google?: { thought_signature?: string }; anthropic?: { thinking?: unknown[] } };
 }
 
 // Google's documented stand-in for a tool call Gemini did not make (Jarvis's recall step, a fallback model's call)
@@ -58,7 +59,8 @@ export type FailureKind =
   | "network"
   | "empty_answer"
   | "bad_response"
-  | "quota_cap"; // our own cap for the route (Gemini free tier) was reached; nothing was sent
+  | "quota_cap" // our own cap for the route (Gemini free tier, Haiku) was reached; nothing was sent
+  | "refused"; // the provider's safety classifier declined; no other model is asked instead
 
 export interface ModelAttempt {
   /** the route tried, provider:model, e.g. "agentrouter:gpt-6.2-sol" */
@@ -75,6 +77,8 @@ export interface ModelAttempt {
   latencyMs: number;
   promptTokens?: number;
   completionTokens?: number;
+  /** estimated from the provider's published prices (Anthropic only); never a balance */
+  costUsd?: number;
 }
 
 export interface CompletionResult {
@@ -115,9 +119,9 @@ export class AttemptFailure extends Error {
   }
 }
 
-interface ProviderAnswer {
+export interface ProviderAnswer {
   message: { content: string | null; tool_calls?: ToolCall[] };
-  usage: { promptTokens?: number; completionTokens?: number };
+  usage: { promptTokens?: number; completionTokens?: number; costUsd?: number };
   returnedModel?: string;
   upstream?: string;
 }
@@ -209,7 +213,7 @@ function failureFrom(posted: Posted): AttemptFailure {
   return new AttemptFailure(text, status >= 500, kind, status, retryAt);
 }
 
-function nonEmpty(answer: ProviderAnswer, finish: string | undefined): ProviderAnswer {
+export function nonEmpty(answer: ProviderAnswer, finish: string | undefined): ProviderAnswer {
   // reasoning models can spend the whole token budget thinking and return nothing: that is a failure, not an answer
   if (!answer.message.content?.trim() && !answer.message.tool_calls?.length) {
     throw new AttemptFailure(`empty answer (finish_reason: ${finish ?? "unknown"})`, false, "empty_answer");
@@ -411,7 +415,7 @@ export class RoutedGateway implements ModelGateway {
     const image = hasImage(req);
     const routes = image ? (this.opts.visionRoutes ?? []) : this.opts.routes;
     const tag = image ? { imageInput: true } : {};
-    for (const route of routes) {
+    routes: for (const route of routes) {
       const name = `${route.provider}:${route.model}`;
       const provider = this.opts.providers[route.provider];
       if (!provider?.configured) {
@@ -467,6 +471,8 @@ export class RoutedGateway implements ModelGateway {
               await this.opts.quota!.store.block(name, until, failure.message.slice(0, 300)).catch(() => undefined);
             }
           }
+          // a safety decline is final: asking another model instead would route around it
+          if (failure.kind === "refused") break routes;
           if (!failure.retryable) break; // this route refuses the request: go to the next one
           if (tryNo < retries) await sleep(500 * 2 ** tryNo);
         }
@@ -496,6 +502,7 @@ export function createJarvisGateway(
     AGENTROUTER_API_KEY: string;
     GOOGLE_AI_BASE_URL: string;
     GOOGLE_AI_API_KEY: string;
+    ANTHROPIC_API_KEY: string;
   },
   fetchImpl?: typeof fetch,
   quota?: RoutedGatewayOptions["quota"]
@@ -509,21 +516,39 @@ export function createJarvisGateway(
       openrouter: new ChatCompletionsProvider({ ...common, baseUrl: config.OPENROUTER_BASE_URL, apiKey: config.OPENROUTER_API_KEY }),
       agentrouter: new ResponsesProvider({ ...common, baseUrl: config.AGENTROUTER_BASE_URL, apiKey: config.AGENTROUTER_API_KEY }),
       // the Gemini API's OpenAI-compatible endpoint, with the owner's Google AI Studio key (free tier)
-      google: new ChatCompletionsProvider({ ...common, baseUrl: config.GOOGLE_AI_BASE_URL, apiKey: config.GOOGLE_AI_API_KEY, google: true })
+      google: new ChatCompletionsProvider({ ...common, baseUrl: config.GOOGLE_AI_BASE_URL, apiKey: config.GOOGLE_AI_API_KEY, google: true }),
+      // Claude Haiku 5.5 through Anthropic's official API and SDK
+      anthropic: new AnthropicProvider({ apiKey: config.ANTHROPIC_API_KEY, timeoutMs: config.JARVIS_LLM_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) })
     }
   });
 }
 
-/** The configured cap for the one quota-managed route. shortcut: one route; make it a list when a second capped model is used. */
+/**
+ * Caps for the capped routes: the Gemini free tier and the paid Haiku route (bounded spend). A capped route reserves a
+ * slot in Postgres before each attempt and is never retried, so a failure costs one request, not a burst.
+ */
 export function quotaFromConfig(
-  config: { JARVIS_QUOTA_ROUTE: string; JARVIS_QUOTA_RPD: number; JARVIS_QUOTA_RPM: number; JARVIS_QUOTA_TPM: number; JARVIS_QUOTA_INTERACTIVE_RESERVE: number },
+  config: {
+    JARVIS_QUOTA_ROUTE: string;
+    JARVIS_QUOTA_RPD: number;
+    JARVIS_QUOTA_RPM: number;
+    JARVIS_QUOTA_TPM: number;
+    JARVIS_QUOTA_INTERACTIVE_RESERVE: number;
+    JARVIS_ANTHROPIC_RPD: number;
+    JARVIS_ANTHROPIC_RPM: number;
+    JARVIS_ANTHROPIC_TPM: number;
+  },
   store: QuotaStore | undefined
 ): RoutedGatewayOptions["quota"] {
-  if (!store || !config.JARVIS_QUOTA_ROUTE) return undefined;
+  if (!store) return undefined;
+  const reserve = config.JARVIS_QUOTA_INTERACTIVE_RESERVE;
   return {
     store,
     limits: {
-      [config.JARVIS_QUOTA_ROUTE]: { perDay: config.JARVIS_QUOTA_RPD, perMinute: config.JARVIS_QUOTA_RPM, tokensPerMinute: config.JARVIS_QUOTA_TPM, interactiveReserve: config.JARVIS_QUOTA_INTERACTIVE_RESERVE }
+      ...(config.JARVIS_QUOTA_ROUTE
+        ? { [config.JARVIS_QUOTA_ROUTE]: { perDay: config.JARVIS_QUOTA_RPD, perMinute: config.JARVIS_QUOTA_RPM, tokensPerMinute: config.JARVIS_QUOTA_TPM, interactiveReserve: reserve } }
+        : {}),
+      [`anthropic:${ANTHROPIC_MODEL}`]: { perDay: config.JARVIS_ANTHROPIC_RPD, perMinute: config.JARVIS_ANTHROPIC_RPM, tokensPerMinute: config.JARVIS_ANTHROPIC_TPM, interactiveReserve: reserve }
     }
   };
 }

@@ -95,6 +95,7 @@ describe("routed model gateway", () => {
       {
         JARVIS_MODEL_ROUTES: parseRoutes("google:gemini-4-hydrogen,openrouter:qwen/qwen4-35b-a3b"),
         JARVIS_VISION_ROUTES: [],
+        ANTHROPIC_API_KEY: "",
         JARVIS_LLM_TIMEOUT_MS: 1000,
         OPENROUTER_BASE_URL: "https://or.test/v1",
         OPENROUTER_API_KEY: "or-key",
@@ -126,6 +127,7 @@ describe("routed model gateway", () => {
       {
         JARVIS_MODEL_ROUTES: parseRoutes("agentrouter:gpt-6.2-sol,openrouter:google/gemini-4-hydrogen"),
         JARVIS_VISION_ROUTES: [],
+        ANTHROPIC_API_KEY: "",
         JARVIS_LLM_TIMEOUT_MS: 1000,
         OPENROUTER_BASE_URL: "https://or.test/v1",
         OPENROUTER_API_KEY: "or-key",

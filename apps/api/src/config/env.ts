@@ -43,6 +43,10 @@ const EnvSchema = Type.Object({
   AGENTROUTER_API_KEY: Type.String(),
   GOOGLE_AI_BASE_URL: Type.String({ minLength: 1 }),
   GOOGLE_AI_API_KEY: Type.String(),
+  ANTHROPIC_API_KEY: Type.String(),
+  JARVIS_ANTHROPIC_RPD: Type.Number({ minimum: 0 }),
+  JARVIS_ANTHROPIC_RPM: Type.Number({ minimum: 0 }),
+  JARVIS_ANTHROPIC_TPM: Type.Number({ minimum: 0 }),
   JARVIS_COMPANION_ENABLED: Type.Boolean(),
   JARVIS_QUOTA_ROUTE: Type.String(),
   JARVIS_QUOTA_RPD: Type.Number({ minimum: 0 }),
@@ -140,16 +144,22 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .filter(Boolean),
     // questions asked by voice ("Jarvis"); OpenRouter falls back to OPENROUTER_MODELS after these
     JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "openai/gpt-6.2-sol").split(",").map((m) => m.trim()).filter(Boolean),
-    // Jarvis agent platform: provider:model routes, tried in order. Owner's routing (2026-12-08):
-    // GPT-6.2-sol only through AgentRouter's Responses API; Gemini and Qwen through OpenRouter.
+    // Jarvis agent platform: provider:model routes, tried in order. Owner's routing (2026-12-08): Claude Haiku 5.5
+    // (Anthropic's API) first, then Gemini (free tier), then Qwen (OpenRouter); GPT only ever through AgentRouter.
     JARVIS_MODEL_ROUTES: parseRoutes(
-      envSource.JARVIS_MODEL_ROUTES || "google:gemini-4-hydrogen,agentrouter:gpt-6.2-sol,openrouter:qwen/qwen4-35b-a3b"
+      envSource.JARVIS_MODEL_ROUTES || "anthropic:claude-haiku-5-5,google:gemini-4-hydrogen,openrouter:qwen/qwen4-35b-a3b,agentrouter:gpt-6.2-sol"
     ),
     OPENROUTER_BASE_URL: (envSource.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
     AGENTROUTER_BASE_URL: (envSource.AGENTROUTER_BASE_URL || "https://agentrouter.org/v1").replace(/\/+$/, ""),
     AGENTROUTER_API_KEY: envSource.AGENTROUTER_API_KEY ?? "",
     GOOGLE_AI_BASE_URL: (envSource.GOOGLE_AI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/+$/, ""),
     GOOGLE_AI_API_KEY: envSource.GOOGLE_AI_API_KEY ?? "",
+    ANTHROPIC_API_KEY: envSource.ANTHROPIC_API_KEY ?? "",
+    // paid Haiku route: requests reserved in Postgres before they are sent, so spend has a ceiling
+    // (300/day of a typical Jarvis request is well under $1/day at Haiku 5.5's published prices)
+    JARVIS_ANTHROPIC_RPD: parseNumber(envSource.JARVIS_ANTHROPIC_RPD, 300, "JARVIS_ANTHROPIC_RPD"),
+    JARVIS_ANTHROPIC_RPM: parseNumber(envSource.JARVIS_ANTHROPIC_RPM, 20, "JARVIS_ANTHROPIC_RPM"),
+    JARVIS_ANTHROPIC_TPM: parseNumber(envSource.JARVIS_ANTHROPIC_TPM, 400_000, "JARVIS_ANTHROPIC_TPM"),
     // Gemini free tier. PROVISIONAL caps until the owner reads the real ones in AI Studio (ai.dev/rate-limit):
     // 15/day assumes the reported 20/day applies. Every attempt counts, 503s included.
     // desktop companion routes; off until the owner turns them on (kill switch without a deploy)
@@ -214,9 +224,19 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
   if (gptOnOpenRouter) {
     throw new Error(`Invalid Nexus API configuration: a Jarvis route sends ${gptOnOpenRouter.model} through OpenRouter; GPT models go through agentrouter only.`);
   }
-  const unknownProvider = allRoutes.find((r) => !["openrouter", "agentrouter", "google"].includes(r.provider));
+  const unknownProvider = allRoutes.find((r) => !["anthropic", "openrouter", "agentrouter", "google"].includes(r.provider));
   if (unknownProvider) {
-    throw new Error(`Invalid Nexus API configuration: unknown Jarvis provider "${unknownProvider.provider}" (use google, openrouter or agentrouter).`);
+    throw new Error(`Invalid Nexus API configuration: unknown Jarvis provider "${unknownProvider.provider}" (use anthropic, google, openrouter or agentrouter).`);
+  }
+  // Haiku 5.5 is the only Anthropic model Jarvis may use: never a silent move to Haiku 4.5 or another Claude model
+  const otherClaude = allRoutes.find((r) => r.provider === "anthropic" && r.model !== "claude-haiku-5-5");
+  if (otherClaude) {
+    throw new Error(`Invalid Nexus API configuration: anthropic route ${otherClaude.model} is not allowed; the only Anthropic model is claude-haiku-5-5.`);
+  }
+  // AgentRouter is for GPT models only
+  const notGpt = allRoutes.find((r) => r.provider === "agentrouter" && !/(^|\/)gpt/i.test(r.model));
+  if (notGpt) {
+    throw new Error(`Invalid Nexus API configuration: agentrouter route ${notGpt.model} is not a GPT model; AgentRouter carries GPT only.`);
   }
 
   if (!Value.Check(EnvSchema, candidate)) {

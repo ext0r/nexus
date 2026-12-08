@@ -1,0 +1,1 @@
+ALTER TABLE "jarvis_model_calls" ADD COLUMN "cost_usd" numeric(12, 8);
