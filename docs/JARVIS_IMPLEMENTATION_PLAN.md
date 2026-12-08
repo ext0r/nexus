@@ -120,3 +120,21 @@ All of them only add, so the previous image runs against the new schema. Roll ba
 - **Failed:** Gemini returned empty answers at small token limits (reasoning used the budget). Fixed: an empty answer now counts as a failed attempt, so the next model answers.
 - **Commits:** `2220f57` (docs), `197de78` (foundation), plus the follow-up that adds the empty-answer fix and these corrections.
 - **Remains:** deploy of M1 (waiting for the owner's go-ahead), then Milestone 2.
+
+### 2026-12-08: Haiku 5.5, D4 vision, D5 named PC commands
+
+- **Haiku 5.5:**
+  - `anthropic:claude-haiku-5-5` is the first route.
+  - Migration 0020 adds `jarvis_model_calls.cost_usd`. Rollback: `ALTER TABLE jarvis_model_calls DROP COLUMN cost_usd`.
+- **D4:** approved screenshots, analysed by Haiku only. See JARVIS_DESKTOP_COMPANION.md.
+- **Privacy boundary:**
+  - Jobs that hold screenshot text are planned by Haiku only and never fall back; they pause instead.
+  - Their memory is off. Commit `1353c82`.
+- **D5:**
+  - 15 named PC tools.
+  - New scopes `pc:apps:manage` and `pc:media:control`. These and `pc:read` are off by default.
+  - Closing an app always asks.
+  - Server `8a3dbfb`; tray `b0eeaef`, `cf41870`.
+  - No migration. Rollback: revert those commits.
+  - Deploy server and tray together: an older tray declines the new kinds.
+- **Remains:** deploy (owner's go-ahead), D6 (separate approval).
