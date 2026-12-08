@@ -279,6 +279,25 @@ describe("Companion WebSocket (D3)", () => {
     }
   });
 
+  it("a start whose reply was lost is refused on retry after an emergency stop over HTTPS; the journal settles it", async () => {
+    const t = await harness();
+    try {
+      const c = await t.connect();
+      const id = await t.job("Disk?", [[call("pc_disk_usage")]]);
+      const cmd = (await c.ask({ type: "poll" })).data.commands[0];
+      await c.ask({ type: "ack", commandId: cmd.id, attempt: 1 });
+      expect((await c.ask({ type: "start", commandId: cmd.id, attempt: 1 })).data.state).toBe("executing"); // the PC never saw this reply
+      expect((await t.http("POST", "/jarvis/companion/stop", t.pc().headers)).body).toEqual({ cancelled: 1 }); // the polling-fallback stop
+      expect((await c.ask({ type: "start", commandId: cmd.id, attempt: 1 })).error).toMatchObject({ code: "COMMAND_CANCELLED" });
+      const settled = await c.ask({ type: "reconcile", commandId: cmd.id, attempt: 1, journal: "received", ok: false });
+      expect(settled.data.state).toBe("failed");
+      expect((await t.view(id)).job.state).toBe("CANCELLED");
+      expect((await t.http("POST", "/jarvis/companion/stop", t.owner)).status).toBe(403); // the owner uses /jarvis/stop
+    } finally {
+      await t.app.close();
+    }
+  });
+
   it("rejects malformed, unknown, binary and oversized messages by closing", async () => {
     const t = await harness();
     try {

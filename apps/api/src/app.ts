@@ -338,7 +338,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         const gate = companionGate(config, authRepo);
         const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id), gate });
         registerCompanionCommandRoutes(app, { config, authRepo, service, gate });
-        registerCompanionSocket(app, { config, authRepo, hub: companionHub, service, commands: deps.jarvisCommands, jobs: deps.jarvisJobs, gate, enqueue: async (id) => enqueue(id) });
+        registerCompanionSocket(app, { config, authRepo, hub: companionHub, service, commands: deps.jarvisCommands, gate });
       }
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;

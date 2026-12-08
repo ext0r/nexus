@@ -8,7 +8,6 @@ import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { CompanionCommandService } from "./companion-service.js";
 import type { DeviceCommandStore } from "./device-commands.js";
-import type { JobRepository } from "./jobs.js";
 import { JournalField, OutcomeFields, AttemptField } from "./companion.routes.js";
 
 /**
@@ -142,9 +141,7 @@ export function registerCompanionSocket(
     hub: CompanionSocketHub;
     service: CompanionCommandService;
     commands: DeviceCommandStore;
-    jobs: JobRepository;
     gate: (deviceId: string) => Promise<void>;
-    enqueue: (jobId: string) => Promise<void>;
     /** step 7: signed challenge with the machine key; null = accepted */
     proveMachine?: (conn: { deviceId: string; send: (m: Record<string, unknown>) => void; next: () => Promise<unknown> }) => Promise<string | null>;
   }
@@ -304,14 +301,9 @@ export function registerCompanionSocket(
         case "reconcile":
           data = await svc.reconcile(c.deviceId, m.commandId, { journal: m.journal, attempt: m.attempt, ok: m.ok, ...(m.result !== undefined ? { result: m.result } : {}), ...(m.error !== undefined ? { error: m.error } : {}) });
           break;
-        case "emergency_stop": {
-          // from the PC's tray or Ctrl+Alt+End: cancel the owner's Jobs; running actions finish, nothing new starts
-          const ids = await deps.jobs.requestCancel(c.userId);
-          await deps.jobs.audit({ userId: c.userId, event: "emergency_stop", detail: { jobs: ids.length, from: "companion" } });
-          for (const id of ids) await deps.enqueue(id);
-          data = { cancelled: ids.length };
+        case "emergency_stop":
+          data = { cancelled: await svc.emergencyStop(c.userId) };
           break;
-        }
       }
       hub.send(c, { type: "reply", req: m.req, ok: true, data });
     } catch (err) {

@@ -53,9 +53,16 @@ export class CompanionCommandService {
     const { commands, jobs, enqueue, tools } = this.deps;
     const cmd = await this.own(deviceId, id);
     if (cmd.attempts !== attempt) throw conflict(cmd, attempt);
-    if (cmd.state === "executing") return view(cmd); // a repeated start of this delivery: the PC's journal keeps it to one run
     const job = await jobs.getJob(cmd.jobId);
-    if (!job || job.cancelRequested || TERMINAL_STATES.has(job.state)) {
+    // checked before the repeat case too: a start whose reply was lost must not go ahead after a stop.
+    // The row stays executing; the PC's journal says "received", so its reconcile settles it as never started.
+    const stopped = !job || job.cancelRequested || TERMINAL_STATES.has(job.state);
+    if (cmd.state === "executing") {
+      if (stopped) throw new AppHttpError(409, "COMMAND_CANCELLED", "The Job was cancelled; do not start.");
+      if (this.deps.gate) await this.deps.gate(deviceId);
+      return view(cmd); // a repeated start of this delivery: the PC's journal keeps it to one run
+    }
+    if (stopped) {
       await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "cancelled", error: "Cancelled by the owner before it started." });
       await enqueue(cmd.jobId);
       throw new AppHttpError(409, "COMMAND_CANCELLED", "The Job was cancelled; do not start.");
@@ -66,6 +73,14 @@ export class CompanionCommandService {
     const done = await commands.transition(cmd.id, ["acknowledged"], { state: "executing", leaseExpiresAt: new Date(now.getTime() + timeout + 30_000) }, now, attempt);
     if (!done) throw conflict((await commands.get(cmd.id, cmd.deviceId))!, attempt);
     return view(done);
+  }
+
+  /** Cancels the owner's Jobs: nothing new starts. A running action is not interrupted; its outcome is still recorded. */
+  async emergencyStop(userId: string): Promise<number> {
+    const ids = await this.deps.jobs.requestCancel(userId);
+    await this.deps.jobs.audit({ userId, event: "emergency_stop", detail: { jobs: ids.length, from: "companion" } });
+    for (const id of ids) await this.deps.enqueue(id);
+    return ids.length;
   }
 
   /** The PC is still working on it: extends that delivery's lease, so a long action is not taken for lost. */

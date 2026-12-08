@@ -152,6 +152,8 @@ export function registerCompanionCommandRoutes(
   const svc = deps.service;
   const ids = (r: FastifyRequest) => [r.auth!.deviceId, (r.params as { id: string }).id] as const;
 
+  // emergency stop from the PC (tray item, Ctrl+Alt+End) while it is on polling; the socket has the same message
+  app.post("/api/v1/jarvis/companion/stop", pre, async (r) => ({ cancelled: await svc.emergencyStop(r.auth!.userId) }));
   app.post("/api/v1/jarvis/companion/commands/poll", gated, async (r) => ({ commands: await svc.poll(r.auth!.deviceId) }));
   app.post("/api/v1/jarvis/companion/commands/:id/ack", { ...gated, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.ack(...ids(r), (r.body as { attempt: number }).attempt));
   app.post("/api/v1/jarvis/companion/commands/:id/start", { ...gated, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.start(...ids(r), (r.body as { attempt: number }).attempt));
