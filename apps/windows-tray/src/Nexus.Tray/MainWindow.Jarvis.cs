@@ -265,6 +265,23 @@ public partial class MainWindow
         await OpenJobAsync(jobId);
     }
 
+    /// <summary>A question that needs your data becomes a Job, shown in the Jobs view.</summary>
+    private async Task StartJobAsync(string objective)
+    {
+        try
+        {
+            var created = await _api!.CreateJobAsync(objective, _jarvisConversationId);
+            _jobsTab = true;
+            _jobsNote = "";
+            await OpenJobAsync(created.Job.Id);
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
+        {
+            _bubbles.Add((false, "Could not start the Job: " + ex.Message, [], true, [], []));
+            RenderView();
+        }
+    }
+
     private async Task OpenJobAsync(string id)
     {
         try { _openJob = await _api!.GetJobAsync(id); }
@@ -339,7 +356,7 @@ public partial class MainWindow
         "CANCELLED" => "Cancelled",
         "AWAITING_INPUT" => "Needs you: an outcome is uncertain",
         _ => Cap(job.State.ToLowerInvariant())
-    }) + (job.PauseRequested && job.State != "PAUSED" ? " (pausing)" : "");
+    }) + (job.PauseRequested && job.State != "PAUSED" && !JobWatch.IsFinished(job.State) ? " (pausing)" : "");
 
     private static string StepLabel(JarvisStep s) => s.Status switch
     {

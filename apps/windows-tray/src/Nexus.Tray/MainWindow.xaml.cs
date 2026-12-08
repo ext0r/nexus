@@ -646,7 +646,9 @@ public partial class MainWindow : Window
             var prompts = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
             foreach (var p in new[] { "Brief me: what needs my attention?", "Summarize my unread email", "Where are my packages?", "How is my PC doing?", "Are my servers OK?" })
             {
-                var b = Glass(p, async _ => await SendChatAsync(p));
+                // Jarvis chat has no tools, so in Jarvis mode these questions start a Job, which can read mail, packages and the PC
+                var b = Glass(p, async _ => { if (_askClassic) await SendChatAsync(p); else await StartJobAsync(p); });
+                if (!_askClassic) b.ToolTip = "Starts a Job: Jarvis reads your data with tools";
                 b.Margin = new Thickness(0, 0, 8, 8);
                 prompts.Children.Add(b);
             }
