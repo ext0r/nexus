@@ -57,7 +57,9 @@ export const users = pgTable("users", {
   avatarMime: text("avatar_mime"),
   avatarData: text("avatar_data"),
   avatarUpdatedAt: timestamp("avatar_updated_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** the owner's runtime kill switch for every desktop companion: no tickets, deliveries or starts while true */
+  companionDisabled: boolean("companion_disabled").notNull().default(false)
 });
 
 export const devices = pgTable(
@@ -81,7 +83,9 @@ export const devices = pgTable(
     tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
     /** after a rotation the previous token keeps working until this time, in case the new one was lost in transit */
     previousTokenHash: text("previous_token_hash"),
-    previousTokenExpiresAt: timestamp("previous_token_expires_at", { withTimezone: true })
+    previousTokenExpiresAt: timestamp("previous_token_expires_at", { withTimezone: true }),
+    /** companion only: the machine's P-256 public key (SPKI, base64); its private key never leaves the PC */
+    publicKey: text("public_key")
   },
   (table) => [index("devices_user_idx").on(table.userId), index("devices_previous_token_idx").on(table.previousTokenHash)]
 );

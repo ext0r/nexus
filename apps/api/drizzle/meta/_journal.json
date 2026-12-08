@@ -134,6 +134,13 @@
       "when": 1796758765696,
       "tag": "0018_jarvis_device_commands",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796763878329,
+      "tag": "0019_companion_identity_switch",
+      "breakpoints": true
     }
   ]
 }

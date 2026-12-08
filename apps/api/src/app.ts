@@ -42,6 +42,7 @@ import { TotpReplayGuard } from "./crypto/login-guard.js";
 import { registerCompanionCommandRoutes, registerCompanionRoutes } from "./modules/jarvis/companion.routes.js";
 import type { DeviceCommandStore } from "./modules/jarvis/device-commands.js";
 import { CompanionCommandService } from "./modules/jarvis/companion-service.js";
+import { companionGate } from "./modules/jarvis/companion-gate.js";
 import { deviceTools } from "./modules/jarvis/device-tools.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
 import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
@@ -322,8 +323,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       }
       if (deps.jarvisCommands) {
         const enqueue = deps.enqueueJarvisJob;
-        const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id) });
-        registerCompanionCommandRoutes(app, { config, authRepo, service });
+        const gate = companionGate(config, authRepo);
+        const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id), gate });
+        registerCompanionCommandRoutes(app, { config, authRepo, service, gate });
       }
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;

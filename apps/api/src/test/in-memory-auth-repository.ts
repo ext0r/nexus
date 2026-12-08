@@ -46,6 +46,11 @@ export class InMemoryAuthRepository implements AuthRepository {
     return this.users.find((u) => u.id === userId) ?? null;
   }
 
+  async setCompanionDisabled(userId: string, disabled: boolean): Promise<void> {
+    const u = this.users.find((x) => x.id === userId);
+    if (u) u.companionDisabled = disabled;
+  }
+
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     return this.users.find((u) => u.username === username) ?? null;
   }
@@ -86,6 +91,7 @@ export class InMemoryAuthRepository implements AuthRepository {
     tokenHash: string | null;
     scopes: DeviceScope[];
     tokenExpiresAt?: Date | null;
+    publicKey?: string | null;
   }): Promise<DeviceRecord> {
     const now = new Date();
     const record: DeviceRecord = {
@@ -103,7 +109,8 @@ export class InMemoryAuthRepository implements AuthRepository {
       createdAt: now,
       tokenExpiresAt: input.tokenExpiresAt ?? null,
       previousTokenHash: null,
-      previousTokenExpiresAt: null
+      previousTokenExpiresAt: null,
+      publicKey: input.publicKey ?? null
     };
     this.devices.push(record);
     return record;

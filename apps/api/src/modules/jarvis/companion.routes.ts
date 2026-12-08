@@ -22,7 +22,7 @@ const DAY = 86_400_000;
  */
 export function registerCompanionRoutes(
   app: FastifyInstance,
-  deps: { config: AppConfig; authRepo: AuthRepository; totpReplayGuard: TotpReplayGuard; now?: () => Date }
+  deps: { config: AppConfig; authRepo: AuthRepository; totpReplayGuard: TotpReplayGuard; now?: () => Date; onSwitch?: (userId: string, disabled: boolean) => void }
 ): void {
   const now = deps.now ?? (() => new Date());
   const requireClient = requireScopes(deps.config, deps.authRepo, ["client:full"]);
@@ -95,6 +95,24 @@ export function registerCompanionRoutes(
     return { token: t.token, expiresAt: t.expiresAt.toISOString() };
   });
 
+  // the owner's runtime kill switch for every companion (no redeploy); stored in Postgres, so it survives restarts
+  app.get("/api/v1/jarvis/companion/switch", { preHandler: requireClient }, async (request) => ({
+    disabled: (await deps.authRepo.findUserById(request.auth!.userId))?.companionDisabled ?? false,
+    serverEnabled: deps.config.JARVIS_COMPANION_ENABLED
+  }));
+  app.put(
+    "/api/v1/jarvis/companion/switch",
+    { preHandler: requireClient, schema: { body: Type.Object({ disabled: Type.Boolean() }, { additionalProperties: false }) } },
+    async (request) => {
+      const userId = request.auth!.userId;
+      const disabled = (request.body as { disabled: boolean }).disabled;
+      await deps.authRepo.setCompanionDisabled(userId, disabled);
+      await deps.authRepo.appendSecurityEvent({ actorType: "user", actorId: userId, eventType: disabled ? "companion_switched_off" : "companion_switched_on", ipAddress: request.ip });
+      deps.onSwitch?.(userId, disabled);
+      return { disabled };
+    }
+  );
+
   // heartbeat: who the server thinks this is, and when to rotate
   app.get("/api/v1/jarvis/companion/status", { preHandler: [enabled, requireCompanion] }, async (request) => {
     const device = (await deps.authRepo.findDeviceById(request.auth!.deviceId))!;
@@ -112,19 +130,21 @@ export const JournalField = Type.Union([Type.Literal("none"), Type.Literal("rece
 /** HTTPS transport for the PC's commands (the polling fallback); the WebSocket calls the same service. */
 export function registerCompanionCommandRoutes(
   app: FastifyInstance,
-  deps: { config: AppConfig; authRepo: AuthRepository; service: CompanionCommandService }
+  deps: { config: AppConfig; authRepo: AuthRepository; service: CompanionCommandService; gate: (deviceId: string) => Promise<void> }
 ): void {
   const requireCompanion = requireScopes(deps.config, deps.authRepo, ["companion:desktop"]);
   const enabled = async () => {
     if (!deps.config.JARVIS_COMPANION_ENABLED) throw new AppHttpError(503, "COMPANION_DISABLED", "The desktop companion is turned off on this server.");
   };
   const pre = { preHandler: [enabled, requireCompanion] };
+  // delivery and start also need the live gate (revoked, expired, owner's switch); reports of what already ran do not
+  const gated = { preHandler: [enabled, requireCompanion, async (r: FastifyRequest) => deps.gate(r.auth!.deviceId)] };
   const svc = deps.service;
   const ids = (r: FastifyRequest) => [r.auth!.deviceId, (r.params as { id: string }).id] as const;
 
-  app.post("/api/v1/jarvis/companion/commands/poll", pre, async (r) => ({ commands: await svc.poll(r.auth!.deviceId) }));
-  app.post("/api/v1/jarvis/companion/commands/:id/ack", { ...pre, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.ack(...ids(r), (r.body as { attempt: number }).attempt));
-  app.post("/api/v1/jarvis/companion/commands/:id/start", { ...pre, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.start(...ids(r), (r.body as { attempt: number }).attempt));
+  app.post("/api/v1/jarvis/companion/commands/poll", gated, async (r) => ({ commands: await svc.poll(r.auth!.deviceId) }));
+  app.post("/api/v1/jarvis/companion/commands/:id/ack", { ...gated, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.ack(...ids(r), (r.body as { attempt: number }).attempt));
+  app.post("/api/v1/jarvis/companion/commands/:id/start", { ...gated, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.start(...ids(r), (r.body as { attempt: number }).attempt));
   app.post("/api/v1/jarvis/companion/commands/:id/result", { ...pre, schema: { params: CommandParams, body: Type.Object(OutcomeFields) } }, async (r) =>
     svc.result(...ids(r), r.body as Outcome)
   );

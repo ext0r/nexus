@@ -53,7 +53,7 @@ async function harness(opts: { enroll?: boolean } = {}) {
   const code = (offset: number) => OTPAuth.URI.parse(boot.totp.otpauthUri).generate({ timestamp: Date.now() + offset * 30_000 });
   const login = (await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "xtor", password: "StrongNexusPassword!2026" } })).json<{ accessToken: string }>();
   const owner = { authorization: `Bearer ${login.accessToken}` };
-  const req = async (method: "GET" | "POST", url: string, headers: Record<string, string>, payload?: object) => {
+  const req = async (method: "GET" | "POST" | "PUT", url: string, headers: Record<string, string>, payload?: object) => {
     const r = await app.inject({ method, url: `/api/v1/jarvis${url}`, headers, ...(payload ? { payload } : {}) });
     return { status: r.statusCode, body: r.json<Record<string, any>>() };
   };
@@ -67,7 +67,7 @@ async function harness(opts: { enroll?: boolean } = {}) {
     expect((await app.inject({ method: "POST", url: "/api/v1/auth/2fa/enable", headers: owner, payload: { code: code(-1) } })).statusCode).toBe(200);
     pc = await enroll("desk-pc-0001", 0);
   }
-  const owned = (method: "GET" | "POST", url: string, payload?: object) => req(method, url, owner, payload);
+  const owned = (method: "GET" | "POST" | "PUT", url: string, payload?: object) => req(method, url, owner, payload);
   const onPc = (url: string, payload?: object, as = pc) => req("POST", `/companion/commands${url}`, as, payload ?? {});
   const job = async (objective: string, turns: Array<ToolCall[] | string>) => {
     gateway.turns.push(...turns);
@@ -248,6 +248,30 @@ describe("Desktop commands (D2 state machine)", () => {
       expect((await t.onPc(`/${first.id}/decline`, { attempt: 1, reason: "x" })).status).toBe(409);
       expect((await t.onPc(`/${first.id}/start`, { attempt: 2 })).body.state).toBe("executing");
       expect((await t.onPc(`/${first.id}/start`, { attempt: 2 })).status).toBe(200); // the same delivery asking again
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("the owner's runtime switch stops delivery and starts on the spot; reports of what already ran still land", async () => {
+    const t = await harness();
+    try {
+      const a = await t.job("Disk?", [[call("pc_disk_usage")]]);
+      const running = await t.take();
+      await t.onPc(`/${running.id}/start`, { attempt: running.attempt });
+      const b = await t.job("Disk again?", [[call("pc_disk_usage")]]);
+      t.gateway.turns.push("ok", "ok");
+      const waiting = await t.take();
+      expect((await t.owned("PUT", "/companion/switch", { disabled: true })).body).toEqual({ disabled: true });
+      expect((await t.onPc("/poll")).body).toMatchObject({ error: { code: "COMPANION_PAUSED" } });
+      expect((await t.onPc(`/${waiting.id}/start`, { attempt: waiting.attempt })).body).toMatchObject({ error: { code: "COMPANION_PAUSED" } });
+      // an action already running is not cut off: its result is accepted, so it does not turn uncertain
+      expect((await t.onPc(`/${running.id}/result`, { ok: true, result: { drives: [] } })).status).toBe(200);
+      expect((await t.view(a)).job.state).toBe("COMPLETED");
+      expect((await t.owned("GET", "/companion/switch")).body).toMatchObject({ disabled: true, serverEnabled: true });
+      await t.owned("PUT", "/companion/switch", { disabled: false });
+      expect((await t.onPc(`/${waiting.id}/start`, { attempt: waiting.attempt })).body.state).toBe("executing");
+      expect(b).toBeTruthy();
     } finally {
       await t.app.close();
     }

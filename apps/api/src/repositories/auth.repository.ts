@@ -17,6 +17,7 @@ export interface UserRecord {
   totpSecretEnc: string;
   totpEnabled: boolean;
   createdAt: Date;
+  companionDisabled?: boolean;
 }
 
 export interface AvatarRecord {
@@ -41,6 +42,7 @@ export interface DeviceRecord {
   tokenExpiresAt: Date | null;
   previousTokenHash: string | null;
   previousTokenExpiresAt: Date | null;
+  publicKey?: string | null;
 }
 
 export interface PairingCodeRecord {
@@ -90,6 +92,7 @@ export interface AuthRepository {
     totpEnabled: boolean;
   }): Promise<UserRecord>;
   findUserById(userId: string): Promise<UserRecord | null>;
+  setCompanionDisabled(userId: string, disabled: boolean): Promise<void>;
   findUserByUsername(username: string): Promise<UserRecord | null>;
   updateUserTotp(userId: string, totpSecretEnc: string, totpEnabled: boolean): Promise<void>;
   updateDisplayName(userId: string, displayName: string): Promise<void>;
@@ -104,6 +107,7 @@ export interface AuthRepository {
     tokenHash: string | null;
     scopes: DeviceScope[];
     tokenExpiresAt?: Date | null;
+    publicKey?: string | null;
   }): Promise<DeviceRecord>;
   findDeviceById(deviceId: string): Promise<DeviceRecord | null>;
   /** the current token, or the previous one while its post-rotation grace lasts */
@@ -194,6 +198,10 @@ export class DrizzleAuthRepository implements AuthRepository {
     return row ?? null;
   }
 
+  async setCompanionDisabled(userId: string, disabled: boolean): Promise<void> {
+    await this.db.update(users).set({ companionDisabled: disabled }).where(eq(users.id, userId));
+  }
+
   async updateDisplayName(userId: string, displayName: string): Promise<void> {
     await this.db.update(users).set({ displayName }).where(eq(users.id, userId));
   }
@@ -234,6 +242,7 @@ export class DrizzleAuthRepository implements AuthRepository {
     tokenHash: string | null;
     scopes: DeviceScope[];
     tokenExpiresAt?: Date | null;
+    publicKey?: string | null;
   }): Promise<DeviceRecord> {
     const [created] = await this.db
       .insert(devices)
@@ -245,6 +254,7 @@ export class DrizzleAuthRepository implements AuthRepository {
         tokenHash: input.tokenHash,
         scopes: input.scopes,
         tokenExpiresAt: input.tokenExpiresAt ?? null,
+        publicKey: input.publicKey ?? null,
         lastSeenAt: new Date()
       })
       .returning();
