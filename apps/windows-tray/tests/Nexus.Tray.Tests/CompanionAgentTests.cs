@@ -340,6 +340,18 @@ public sealed class CompanionAgentTests : IDisposable
     }
 
     [Fact]
+    public async Task With_control_switched_off_a_screenshot_is_declined_and_nothing_is_captured()
+    {
+        var captured = false;
+        var (agent, api) = MakeShot(onRun: () => captured = true, control: () => false);
+        api.Polls.Enqueue([Cmd("s", "pc_screenshot")]);
+        await agent.RunOnceAsync(default);
+        Assert.False(captured);
+        Assert.Null(api.Uploaded);
+        Assert.Contains(api.Calls, c => c.StartsWith("decline s"));
+    }
+
+    [Fact]
     public async Task An_emergency_stop_during_the_capture_drops_the_screenshot_on_this_PC()
     {
         var stopped = false;

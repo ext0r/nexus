@@ -646,7 +646,7 @@ public partial class MainWindow : Window
         if (_bubbles.Count == 0)
         {
             var prompts = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-            foreach (var p in new[] { "Brief me: what needs my attention?", "Summarize my unread email", "Where are my packages?", "How is my PC doing?", "Are my servers OK?" })
+            foreach (var p in new[] { "Brief me: what needs my attention?", "Summarize my unread email", "Where are my packages?", "How is my PC doing?", "What's on my screen?", "Are my servers OK?" })
             {
                 // Jarvis chat has no tools, so in Jarvis mode these questions start a Job, which can read mail, packages and the PC
                 var b = Glass(p, async _ => { if (_askClassic) await SendChatAsync(p); else await StartJobAsync(p); });
