@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -14,7 +16,9 @@ namespace Nexus.Tray.Tests;
 /// <summary>
 /// The desktop companion against a real, throwaway API with JARVIS_COMPANION_ENABLED=true. It switches 2FA on for the
 /// test owner (NEXUS_IT_TOTP_URI, from bootstrap), so run it after the other integration tests: --filter Category=Companion.
-/// It reads disk space for real; the change it tries (open Notepad) runs with control off, so nothing opens.
+/// It reads disk space for real; the changes it tries (open Notepad) are cancelled or run with control off, so nothing
+/// opens. D3: the same flow over the WebSocket (plain ws through the SSH tunnel: TLS and Caddy are not in this path).
+/// NEXUS_IT_RESTART (ssh arguments restarting the throwaway API and worker) is required for the restart part.
 /// </summary>
 [Trait("Category", "Companion")]
 public class CompanionIntegrationTests(ITestOutputHelper output)
@@ -55,66 +59,170 @@ public class CompanionIntegrationTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>Counts HTTPS calls by route, to tell socket delivery from polling.</summary>
+    private sealed class Counting() : DelegatingHandler(new HttpClientHandler())
+    {
+        public readonly ConcurrentDictionary<string, int> Hits = new();
+        public int Of(string route) => Hits.GetValueOrDefault(route);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var route = path.EndsWith("/commands/poll") ? "poll" : path.EndsWith("/ws-ticket") ? "ticket" : path.Contains("/commands/") ? "command" : "other";
+            Hits.AddOrUpdate(route, 1, (_, n) => n + 1);
+            return base.SendAsync(request, ct);
+        }
+    }
+
+    private sealed class CountingExecutor : ICommandExecutor
+    {
+        private readonly LocalExecutor _inner = new();
+        public int Runs;
+        public string? Refusal(string kind, JsonElement input) => _inner.Refusal(kind, input);
+        public Task<CommandOutcome> RunAsync(string kind, JsonElement input, CancellationToken ct) { Interlocked.Increment(ref Runs); return _inner.RunAsync(kind, input, ct); }
+    }
+
+    private static async Task Until(Func<bool> condition, string what, int seconds = 40)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException("Still waiting for: " + what);
+            await Task.Delay(200);
+        }
+    }
+
+    private const string ReadDisk = "Use the pc_disk_usage tool once to read this PC's disk space, then report the free space of each drive. Do nothing else.";
+
     [IntegrationFact]
     public async Task EnrollRunRefuseAndRevoke()
     {
         var totpUri = Environment.GetEnvironmentVariable("NEXUS_IT_TOTP_URI") ?? throw new InvalidOperationException("Set NEXUS_IT_TOTP_URI.");
+        var restart = Environment.GetEnvironmentVariable("NEXUS_IT_RESTART");
+        Assert.False(string.IsNullOrEmpty(restart), "Set NEXUS_IT_RESTART to run this test.");
         var owner = new NexusApiClient(Url);
         var tokens = Assert.IsType<SignedIn>(await owner.SignInAsync(Environment.GetEnvironmentVariable("NEXUS_IT_USER")!, Environment.GetEnvironmentVariable("NEXUS_IT_PASSWORD")!)).Tokens;
         using var raw = new HttpClient { BaseAddress = Url };
         raw.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        var dir = Directory.CreateTempSubdirectory("nexus-it-companion-").FullName;
+        using var key = CompanionMachineKey.Create(Path.Combine(dir, "key.bin"));
 
         // 1. enrolment needs 2FA on and a fresh code (a code is accepted once, so enrol in the next 30 s window)
-        var enrollTooEarly = await Assert.ThrowsAsync<NexusApiException>(() => owner.EnrollCompanionAsync(Totp(totpUri, Step), "it-pc-0001", "IT PC"));
+        var enrollTooEarly = await Assert.ThrowsAsync<NexusApiException>(() => owner.EnrollCompanionAsync(Totp(totpUri, Step), "it-pc-0001", "IT PC", key.PublicKeySpki));
         Assert.Equal("TOTP_REQUIRED", enrollTooEarly.Code);
         var used = Step;
         (await raw.PostAsJsonAsync("api/v1/auth/2fa/enable", new { code = Totp(totpUri, used) })).EnsureSuccessStatusCode();
         while (Step == used) await Task.Delay(1000);
-        var enrolled = await owner.EnrollCompanionAsync(Totp(totpUri, Step), "it-pc-0001", "IT PC");
+        var enrolled = await owner.EnrollCompanionAsync(Totp(totpUri, Step), "it-pc-0001", "IT PC", key.PublicKeySpki);
         var token = enrolled.GetProperty("token").GetString()!;
         var rowId = enrolled.GetProperty("deviceId").GetString()!;
         Assert.InRange((enrolled.GetProperty("expiresAt").GetDateTimeOffset() - DateTimeOffset.UtcNow).TotalDays, 29.9, 30.1);
 
-        // 2. bound to the machine; and the owner's session is not a companion credential
-        using var companion = new CompanionClient(Url, token, "it-pc-0001");
+        // 2. bound to the machine and its key; and the owner's session is not a companion credential
+        var counting = new Counting();
+        using var companion = new CompanionClient(Url, token, "it-pc-0001", key, counting);
         Assert.Equal("IT PC", (await companion.StatusAsync(default)).Name);
-        using var elsewhere = new CompanionClient(Url, token, "another-pc");
-        Assert.Equal(401, (await Assert.ThrowsAsync<NexusApiException>(() => elsewhere.StatusAsync(default))).Status);
-        using var ownerAsCompanion = new CompanionClient(Url, tokens.AccessToken, "it-pc-0001");
+        using var elsewhere = new CompanionClient(Url, token, "another-pc", key);
+        Assert.Equal("DEVICE_MISMATCH", (await Assert.ThrowsAsync<NexusApiException>(() => elsewhere.StatusAsync(default))).Code);
+        using var thiefKey = CompanionMachineKey.Create(Path.Combine(dir, "thief.bin"));
+        using var thief = new CompanionClient(Url, token, "it-pc-0001", thiefKey); // the token and machine id stolen, not the key
+        Assert.Equal("SIGNATURE_INVALID", (await Assert.ThrowsAsync<NexusApiException>(() => thief.StatusAsync(default))).Code);
+        using var ownerAsCompanion = new CompanionClient(Url, tokens.AccessToken, "it-pc-0001", key);
         Assert.Equal(403, (await Assert.ThrowsAsync<NexusApiException>(() => ownerAsCompanion.StatusAsync(default))).Status);
         var companionOnOwnerRoute = new HttpClient { BaseAddress = Url };
         companionOnOwnerRoute.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         companionOnOwnerRoute.DefaultRequestHeaders.Add("X-Nexus-Device-Id", "it-pc-0001");
         Assert.Equal(403, (int)(await companionOnOwnerRoute.GetAsync("api/v1/jarvis/jobs")).StatusCode);
 
-        var journalPath = Path.Combine(Directory.CreateTempSubdirectory("nexus-it-journal-").FullName, "journal.jsonl");
+        // 3. the live link: socket ready, then a read is delivered and reported over it, with no HTTPS polling
+        var log = new ConcurrentQueue<string>();
+        var states = new ConcurrentQueue<CompanionLinkState>();
         var control = true;
-        var agent = new CompanionAgent(companion, new CommandJournal(journalPath), new LocalExecutor(), () => control, (t, b) => output.WriteLine($"notify: {t} {b}"));
-
-        // 3. a read runs on this PC through the real queue
-        var read = await owner.CreateJobAsync("Use the pc_disk_usage tool once to read this PC's disk space, then report the free space of each drive. Do nothing else.", null);
-        var done = await WaitAsync(owner, read.Job.Id, d => JobWatch.IsFinished(d.Job.State), () => agent.RunOnceAsync(default));
-        foreach (var s in done.Steps) output.WriteLine($"read step {s.ToolId} {s.Status} reason={s.Reason ?? "(none)"}");
+        string? rejected = null;
+        var link = new CompanionConnection(companion, rowId, key, () => control, log.Enqueue);
+        link.StateChanged += states.Enqueue;
+        link.CredentialRejected += why => rejected = why;
+        link.Start();
+        await Until(() => link.State == CompanionLinkState.Connected, "socket connected");
+        var exec = new CountingExecutor();
+        var journalPath = Path.Combine(dir, "journal.jsonl");
+        var agent = new CompanionAgent(link, new CommandJournal(journalPath), exec, () => control, (t, b) => output.WriteLine($"notify: {t} {b}"), link.WaitForWorkAsync);
+        agent.Start();
+        var pollsBefore = counting.Of("poll");
+        var read = await owner.CreateJobAsync(ReadDisk, null);
+        var done = await WaitAsync(owner, read.Job.Id, d => JobWatch.IsFinished(d.Job.State));
+        foreach (var st in done.Steps) output.WriteLine($"read step {st.ToolId} {st.Status} reason={st.Reason ?? "(none)"}");
         Assert.Equal("COMPLETED", done.Job.State);
-        Assert.Contains(done.Steps, s => s.ToolId == "pc_disk_usage" && s.Status == "succeeded");
+        Assert.Contains(done.Steps, st => st.ToolId == "pc_disk_usage" && st.Status == "succeeded");
+        Assert.Equal(CompanionLinkState.Connected, link.State);
+        Assert.Equal(pollsBefore, counting.Of("poll")); // test 9: delivered over the socket, not by polling
+        Assert.Equal(0, counting.Of("command"));
+        Assert.Equal(1, exec.Runs);
 
-        // 4. a change: the card names the PC; approved, but control is off here, so the PC declines and nothing opens
+        // 4. emergency stop over the socket: the Job waiting for approval is cancelled; nothing opens
         var change = await owner.CreateJobAsync("Use the pc_open_app tool to open notepad. Do nothing else.", null);
-        var waiting = await WaitAsync(owner, change.Job.Id, d => d.Job.State == "AWAITING_APPROVAL" || JobWatch.IsFinished(d.Job.State));
-        var step = Assert.Single(waiting.Steps, s => s.Status == "awaiting_approval");
+        await WaitAsync(owner, change.Job.Id, d => d.Job.State == "AWAITING_APPROVAL" || JobWatch.IsFinished(d.Job.State));
+        Assert.True(await link.EmergencyStopAsync(default) >= 1);
+        Assert.Equal("CANCELLED", (await WaitAsync(owner, change.Job.Id, d => JobWatch.IsFinished(d.Job.State))).Job.State);
+
+        // 5. test 17: the socket goes away -> polling takes over and delivers; test 18: it comes back with a fresh ticket
+        var tickets = counting.Of("ticket");
+        link.PreferSocket = false;
+        await Until(() => link.State == CompanionLinkState.PollingFallback, "polling fallback");
+        pollsBefore = counting.Of("poll");
+        var polled = await owner.CreateJobAsync(ReadDisk, null);
+        Assert.Equal("COMPLETED", (await WaitAsync(owner, polled.Job.Id, d => JobWatch.IsFinished(d.Job.State))).Job.State);
+        Assert.True(counting.Of("poll") > pollsBefore);
+        Assert.True(counting.Of("command") > 0); // ack, start, result went over HTTPS
+        link.PreferSocket = true;
+        await Until(() => link.State == CompanionLinkState.Connected, "socket back");
+        Assert.Equal(tickets + 1, counting.Of("ticket"));
+        Assert.Equal(2, exec.Runs);
+
+        // 6. test 19: the API and worker restart while connected; the link recovers and nothing runs twice
+        using (var p = Process.Start(new ProcessStartInfo("ssh", restart!) { UseShellExecute = false })!) await p.WaitForExitAsync();
+        await Until(() => link.State != CompanionLinkState.Connected, "link noticed the restart", 60);
+        await Until(() => link.State == CompanionLinkState.Connected, "socket after restart", 120);
+        var afterRestart = await owner.CreateJobAsync(ReadDisk, null);
+        Assert.Equal("COMPLETED", (await WaitAsync(owner, afterRestart.Job.Id, d => JobWatch.IsFinished(d.Job.State))).Job.State);
+        Assert.Equal(3, exec.Runs);
+
+        // 7. test 23: the owner's switch closes the socket and refuses polling; nothing is delivered
+        (await raw.PutAsJsonAsync("api/v1/jarvis/companion/switch", new { disabled = true })).EnsureSuccessStatusCode();
+        await Until(() => link.State != CompanionLinkState.Connected, "switch closes the socket");
+        Assert.Equal("COMPANION_PAUSED", (await Assert.ThrowsAsync<NexusApiException>(() => companion.PollAsync(default))).Code);
+        Assert.Null(rejected); // paused is not "enroll again"
+        (await raw.PutAsJsonAsync("api/v1/jarvis/companion/switch", new { disabled = false })).EnsureSuccessStatusCode();
+        agent.Dispose();
+
+        // 8. a change approved while control is off here: the PC declines and nothing opens (HTTPS, one tick at a time)
+        var change2 = await owner.CreateJobAsync("Use the pc_open_app tool to open notepad. Do nothing else.", null);
+        var waiting = await WaitAsync(owner, change2.Job.Id, d => d.Job.State == "AWAITING_APPROVAL" || JobWatch.IsFinished(d.Job.State));
+        var step = Assert.Single(waiting.Steps, st => st.Status == "awaiting_approval");
         output.WriteLine($"approval card: reason={step.Reason ?? "(none)"} reversible={step.Tool?.Reversible} input={step.Input}");
         Assert.Equal("IT PC", step.Input.GetProperty("deviceName").GetString());
         Assert.Equal("pc:control", step.Tool?.Scope);
-        await owner.DecideStepAsync(change.Job.Id, step.Id, true, step.InputDigest);
-        control = false;
-        var refused = await WaitAsync(owner, change.Job.Id, d => JobWatch.IsFinished(d.Job.State), () => agent.RunOnceAsync(default));
-        var after = Assert.Single(refused.Steps, s => s.ToolId == "pc_open_app");
+        await owner.DecideStepAsync(change2.Job.Id, step.Id, true, step.InputDigest);
+        var manual = new CompanionAgent(companion, new CommandJournal(journalPath), exec, () => false, (t, b) => output.WriteLine($"notify: {t} {b}"));
+        var refused = await WaitAsync(owner, change2.Job.Id, d => JobWatch.IsFinished(d.Job.State), () => manual.RunOnceAsync(default));
+        var after = Assert.Single(refused.Steps, st => st.ToolId == "pc_open_app");
         Assert.Equal("failed", after.Status);
         Assert.Contains("declined", after.Error);
+        Assert.Equal(3, exec.Runs);
 
-        // 5. revoked in the Security Center: the next call is refused, while the owner stays signed in
+        // 9. test 22: revoked in the Security Center while the socket is up: closed at once; the owner stays signed in
+        await Until(() => link.State == CompanionLinkState.Connected, "socket before revoke", 90);
         await owner.RevokeDeviceAsync(rowId);
+        await Until(() => rejected is not null, "revocation closes the socket", 15);
+        output.WriteLine("rejected: " + rejected);
         Assert.Equal(401, (await Assert.ThrowsAsync<NexusApiException>(() => companion.StatusAsync(default))).Status);
         Assert.NotNull(await owner.GetJobsAsync());
+        link.Dispose();
+
+        // test 8 (PC side): the link's log has states and close codes only
+        foreach (var line in log) output.WriteLine("log: " + line);
+        Assert.NotEmpty(log);
+        Assert.DoesNotContain(log, l => l.Contains(token) || l.Contains("nx_dev_") || l.Contains("ticket", StringComparison.OrdinalIgnoreCase));
+        output.WriteLine("states: " + string.Join(" > ", states));
+        Directory.Delete(dir, recursive: true);
     }
 }

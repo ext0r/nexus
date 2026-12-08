@@ -17,6 +17,9 @@ public partial class MainWindow
     private readonly CompanionCredentialStore _companionStore = new(CompanionCredentialStore.DefaultPath);
     private CompanionAgent? _companion;
     private CompanionClient? _companionClient;
+    private CompanionConnection? _companionLink;
+    private CompanionMachineKey? _companionKey;
+    private TextBlock? _linkStatus;
     private volatile bool _controlOn = File.Exists(ControlSwitchPath) && File.ReadAllText(ControlSwitchPath).Trim() == "on";
 
     private void SetControl(bool on)
@@ -33,44 +36,92 @@ public partial class MainWindow
         StopCompanion();
         var cred = _companionStore.Load();
         if (cred is null || !_controlOn || _api is null) return;
-        _companionClient = new CompanionClient(new Uri(cred.ServerUrl), cred.Token, RemoteControlAgent.DeviceId);
-        var agent = new CompanionAgent(_companionClient, new CommandJournal(CommandJournal.DefaultPath), new LocalExecutor(), () => _controlOn,
-            (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)));
+        _companionKey = CompanionMachineKey.Load(CompanionMachineKey.DefaultPath);
+        if (_companionKey is null)
+        {
+            // DPAPI can no longer read the machine key (another Windows profile, a restored backup): enroll again
+            _companionStore.Clear();
+            SetControl(false);
+            Notify?.Invoke("Jarvis can no longer control this PC", "This PC's machine key is missing or unreadable. Enroll this PC again in Settings.");
+            return;
+        }
+        _companionClient = new CompanionClient(new Uri(cred.ServerUrl), cred.Token, RemoteControlAgent.DeviceId, _companionKey);
+        // the log never gets tickets, tokens or command contents: only link states and close codes
+        var link = new CompanionConnection(_companionClient, cred.DeviceRowId, _companionKey, () => _controlOn, line => System.Diagnostics.Debug.WriteLine(line));
+        link.StateChanged += s => Dispatcher.BeginInvoke(() => { if (_linkStatus is not null) _linkStatus.Text = LinkText(s); });
+        _companionLink = link;
+        var agent = new CompanionAgent(link, new CommandJournal(CommandJournal.DefaultPath), new LocalExecutor(), () => _controlOn,
+            (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)), link.WaitForWorkAsync);
         agent.Rotated += r =>
         {
             _companionStore.Save(cred with { Token = r.Token, ExpiresAt = r.ExpiresAt });
             _companionClient?.UseToken(r.Token);
         };
-        agent.CredentialRejected += why => Dispatcher.BeginInvoke(() =>
+        Action<string> rejected = why => Dispatcher.BeginInvoke(() =>
         {
+            if (_companionStore.Load() is null) return; // already handled
             _companionStore.Clear();
+            CompanionMachineKey.Delete(CompanionMachineKey.DefaultPath);
             SetControl(false);
             Notify?.Invoke("Jarvis can no longer control this PC", why + " Enroll this PC again in Settings.");
         });
+        agent.CredentialRejected += rejected;
+        link.CredentialRejected += rejected;
         _companion = agent;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        link.Start();
         agent.Start();
     }
 
-    private void StopCompanion()
+    // after sleep the socket is likely half-open: drop it; the agent reconciles its journal before taking new work
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
-        _companion?.Dispose();
-        _companion = null;
-        _companionClient?.Dispose();
-        _companionClient = null;
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume) _companionLink?.Reconnect();
     }
 
-    /// <summary>Tray menu and Ctrl+Alt+End: switch control off here, then cancel every Job on the server.</summary>
+    private static string LinkText(CompanionLinkState s) => "Connection: " + s switch
+    {
+        CompanionLinkState.Connected => "Connected (live)",
+        CompanionLinkState.Reconnecting => "Reconnecting",
+        CompanionLinkState.PollingFallback => "Polling fallback",
+        CompanionLinkState.Disconnected => "Disconnected",
+        _ => "Disabled"
+    };
+
+    private void StopCompanion()
+    {
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _companion?.Dispose();
+        _companion = null;
+        _companionLink?.Dispose();
+        _companionLink = null;
+        _companionClient?.Dispose();
+        _companionClient = null;
+        _companionKey?.Dispose();
+        _companionKey = null;
+        if (_linkStatus is not null) _linkStatus.Text = LinkText(CompanionLinkState.Disabled);
+    }
+
+    /// <summary>
+    /// Tray menu and Ctrl+Alt+End: nothing new starts here from this instant (the agent checks before every action),
+    /// then the server is told over whichever link is up (socket, companion HTTPS, or the owner's session), then the
+    /// link is closed. An action already running is not interrupted.
+    /// </summary>
     public async Task EmergencyStopAsync()
     {
-        SetControl(false);
+        _controlOn = false;
         var note = "Control of this PC is off.";
+        int? cancelled = null;
         try
         {
-            if (_api is not null)
-            {
-                var r = await _api.StopAllJobsAsync();
-                note += $" {r.GetProperty("cancelled").GetInt32()} Job(s) cancelled; an action already running finishes first.";
-            }
+            if (_companionLink is not null) cancelled = await _companionLink.EmergencyStopAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or CompanionSocketException) { }
+        SetControl(false);
+        try
+        {
+            if (cancelled is null && _api is not null) cancelled = (await _api.StopAllJobsAsync()).GetProperty("cancelled").GetInt32();
+            note += cancelled is { } n ? $" {n} Job(s) cancelled; an action already running finishes first." : " The server could not be reached to cancel Jobs; nothing new runs on this PC.";
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
         {
@@ -108,7 +159,9 @@ public partial class MainWindow
                 enroll.IsEnabled = false;
                 try
                 {
-                    var r = await _api.EnrollCompanionAsync(code.Text.Trim(), RemoteControlAgent.DeviceId, Environment.MachineName);
+                    // a new machine key for every enrolment: re-enrolling is how the key is rotated
+                    using var key = CompanionMachineKey.Create(CompanionMachineKey.DefaultPath);
+                    var r = await _api.EnrollCompanionAsync(code.Text.Trim(), RemoteControlAgent.DeviceId, Environment.MachineName, key.PublicKeySpki);
                     _companionStore.Save(new CompanionCredential(r.GetProperty("token").GetString()!, r.GetProperty("deviceId").GetString()!,
                         r.GetProperty("expiresAt").GetDateTimeOffset(), _api.ServerUrl.ToString()));
                     RenderView();
@@ -132,6 +185,9 @@ public partial class MainWindow
                 modes.Children.Add(chip);
             }
             body.Children.Add(modes);
+            _linkStatus = new TextBlock { Text = LinkText(_companionLink?.State ?? CompanionLinkState.Disabled), FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) };
+            AutomationProperties_SetName(_linkStatus, "Jarvis connection status");
+            body.Children.Add(_linkStatus);
             body.Children.Add(new TextBlock
             {
                 Text = "Off: Jarvis cannot act here; its PC steps fail without running. On: only named actions (disk usage, opening Notepad, Calculator or Paint), each change approved by you first. Emergency stop: the tray menu or Ctrl+Alt+End.",
@@ -149,6 +205,7 @@ public partial class MainWindow
                 }
                 SetControl(false);
                 _companionStore.Clear();
+                CompanionMachineKey.Delete(CompanionMachineKey.DefaultPath);
                 RenderView();
             };
             body.Children.Add(remove);

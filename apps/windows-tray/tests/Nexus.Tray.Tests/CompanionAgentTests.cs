@@ -18,23 +18,33 @@ public sealed class CompanionAgentTests : IDisposable
         public readonly List<string> Calls = new();
         public bool RefuseStart;
         public int StartStatus = 409;
+        public string StartCode = "COMMAND_CANCELLED";
+        public Exception? StartLost; // the start reached the server but the reply never came back
+        public int AckStatus;
         public int ResultStatus;
+        public string ResultCode = "BAD";
         public DateTimeOffset RotateFrom = DateTimeOffset.UtcNow.AddDays(20);
 
         public Task<IReadOnlyList<CompanionCommand>> PollAsync(CancellationToken ct) { Calls.Add("poll"); return Task.FromResult<IReadOnlyList<CompanionCommand>>(Polls.Count > 0 ? Polls.Dequeue() : new()); }
-        public Task AckAsync(string id, CancellationToken ct) { Calls.Add("ack " + id); return Task.CompletedTask; }
-        public Task StartAsync(string id, CancellationToken ct)
+        public Task AckAsync(string id, int attempt, CancellationToken ct)
         {
-            Calls.Add("start " + id);
-            return RefuseStart ? Task.FromException(new NexusApiException(StartStatus, "COMMAND_CANCELLED", "do not start")) : Task.CompletedTask;
+            Calls.Add($"ack {id} #{attempt}");
+            return AckStatus > 0 ? Task.FromException(new NexusApiException(AckStatus, "COMMAND_STALE_DELIVERY", "superseded")) : Task.CompletedTask;
+        }
+        public Task StartAsync(string id, int attempt, CancellationToken ct)
+        {
+            Calls.Add($"start {id} #{attempt}");
+            if (StartLost is { } lost) return Task.FromException(lost);
+            return RefuseStart ? Task.FromException(new NexusApiException(StartStatus, StartCode, "do not start")) : Task.CompletedTask;
         }
         public Task ResultAsync(string id, CommandOutcome o, CancellationToken ct)
         {
             Calls.Add($"result {id} {o.Ok}");
-            return ResultStatus > 0 ? Task.FromException(new NexusApiException(ResultStatus, "BAD", "rejected")) : Task.CompletedTask;
+            return ResultStatus > 0 ? Task.FromException(new NexusApiException(ResultStatus, ResultCode, "rejected")) : Task.CompletedTask;
         }
-        public Task DeclineAsync(string id, string reason, CancellationToken ct) { Calls.Add($"decline {id} {reason}"); return Task.CompletedTask; }
-        public Task<string> ReconcileAsync(string id, string journal, CommandOutcome? o, CancellationToken ct) { Calls.Add($"reconcile {id} {journal}"); return Task.FromResult("uncertain"); }
+        public Task DeclineAsync(string id, int attempt, string reason, CancellationToken ct) { Calls.Add($"decline {id} {reason}"); return Task.CompletedTask; }
+        public Task<string> ReconcileAsync(string id, int attempt, string journal, CommandOutcome? o, CancellationToken ct) { Calls.Add($"reconcile {id} #{attempt} {journal}"); return Task.FromResult("uncertain"); }
+        public Task<int> EmergencyStopAsync(CancellationToken ct) { Calls.Add("stop"); return Task.FromResult(1); }
         public Task<CompanionStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new CompanionStatus("d", "PC", RotateFrom.AddDays(7), RotateFrom));
         public Task<CompanionRotated> RotateAsync(CancellationToken ct) { Calls.Add("rotate"); return Task.FromResult(new CompanionRotated("nx_dev_new", DateTimeOffset.UtcNow.AddDays(30))); }
     }
@@ -46,7 +56,7 @@ public sealed class CompanionAgentTests : IDisposable
         public Task<CommandOutcome> RunAsync(string kind, JsonElement input, CancellationToken ct) { Runs++; return Task.FromResult(new CommandOutcome(true, new { drives = Array.Empty<object>() }, null)); }
     }
 
-    private static CompanionCommand Cmd(string id, string kind = "pc_disk_usage") => new(id, "job:" + id, kind, JsonDocument.Parse("{}").RootElement, "leased");
+    private static CompanionCommand Cmd(string id, string kind = "pc_disk_usage", int attempt = 1) => new(id, "job", "job:" + id, kind, JsonDocument.Parse("{}").RootElement, "leased", attempt);
 
     private (CompanionAgent agent, FakeApi api, FakeExecutor exec) Make(bool control = true)
     {
@@ -62,7 +72,7 @@ public sealed class CompanionAgentTests : IDisposable
         api.Polls.Enqueue([Cmd("a")]);
         await agent.RunOnceAsync(default);
         Assert.Equal(1, exec.Runs);
-        Assert.Equal(["poll", "ack a", "start a", "result a True"], api.Calls);
+        Assert.Equal(["poll", "ack a #1", "start a #1", "result a True"], api.Calls);
         Assert.Equal("reported", new CommandJournal(JournalPath).Get("job:a")!.State);
     }
 
@@ -82,12 +92,12 @@ public sealed class CompanionAgentTests : IDisposable
     public async Task After_a_crash_mid_action_it_asks_the_owner_instead_of_running_again()
     {
         // the previous process wrote "started" and died before writing an outcome
-        new CommandJournal(JournalPath).Write(new CommandJournal.Entry("job:a", "a", "pc_disk_usage", "started"));
+        new CommandJournal(JournalPath).Write(new CommandJournal.Entry("job:a", "a", "pc_disk_usage", "started", Attempt: 2));
         var (agent, api, exec) = Make();
         api.Polls.Enqueue([Cmd("a")]);
         await agent.RunOnceAsync(default);
         Assert.Equal(0, exec.Runs);
-        Assert.Equal("reconcile a started", api.Calls[0]);
+        Assert.Equal("reconcile a #2 started", api.Calls[0]);
         Assert.DoesNotContain(api.Calls, c => c.StartsWith("start"));
     }
 
@@ -142,9 +152,66 @@ public sealed class CompanionAgentTests : IDisposable
         var (agent, api, _) = Make();
         api.RefuseStart = true;
         api.StartStatus = 401;
+        api.StartCode = "DEVICE_TOKEN_EXPIRED";
         api.Polls.Enqueue([Cmd("a")]);
         var ex = await Assert.ThrowsAsync<NexusApiException>(() => agent.RunOnceAsync(default));
         Assert.Equal(401, ex.Status);
+    }
+
+    [Theory]
+    [InlineData("CLOCK_SKEW")]
+    [InlineData("SIGNATURE_INVALID")]
+    [InlineData("SIGNATURE_REPLAYED")]
+    [InlineData("COMPANION_PAUSED")]
+    public void Only_credential_codes_mean_enroll_again(string code)
+    {
+        Assert.False(CompanionAgent.MeansEnrollAgain(new NexusApiException(401, code, "x")));
+        Assert.True(CompanionAgent.MeansEnrollAgain(new NexusApiException(401, "COMPANION_REVOKED", "x")));
+    }
+
+    [Fact]
+    public async Task A_stale_delivery_is_not_acted_on()
+    {
+        var (agent, api, exec) = Make();
+        api.AckStatus = 409;
+        api.Polls.Enqueue([Cmd("a", attempt: 1)]);
+        await agent.RunOnceAsync(default);
+        Assert.Equal(0, exec.Runs);
+        Assert.DoesNotContain(api.Calls, c => c.StartsWith("start"));
+        Assert.Equal("refused", new CommandJournal(JournalPath).Get("job:a")!.State);
+    }
+
+    [Fact]
+    public async Task A_lost_start_reply_runs_nothing_and_tells_the_server_it_never_started()
+    {
+        var (agent, api, exec) = Make();
+        api.StartLost = new CompanionSocketException("The socket broke during the call.");
+        api.Polls.Enqueue([Cmd("a", attempt: 3)]);
+        await agent.RunOnceAsync(default);
+        Assert.Equal(0, exec.Runs);
+        Assert.Equal("not_started", new CommandJournal(JournalPath).Get("job:a")!.State);
+        api.StartLost = null;
+        await agent.RunOnceAsync(default); // after reconnect: the journal first
+        Assert.Contains("reconcile a #3 refused", api.Calls);
+        Assert.Equal("refused", new CommandJournal(JournalPath).Get("job:a")!.State);
+        api.Polls.Enqueue([Cmd("a", attempt: 4)]); // the server delivered it again: it never ran, so it may run once now
+        await agent.RunOnceAsync(default);
+        Assert.Equal(1, exec.Runs);
+    }
+
+    [Fact]
+    public async Task A_report_refused_for_a_bad_signature_or_clock_is_retried_not_dropped()
+    {
+        var (agent, api, exec) = Make();
+        api.ResultStatus = 401;
+        api.ResultCode = "CLOCK_SKEW";
+        api.Polls.Enqueue([Cmd("a")]);
+        await Assert.ThrowsAsync<NexusApiException>(() => agent.RunOnceAsync(default));
+        Assert.Equal("finished", new CommandJournal(JournalPath).Get("job:a")!.State);
+        api.ResultStatus = 0;
+        await agent.RunOnceAsync(default);
+        Assert.Equal("reported", new CommandJournal(JournalPath).Get("job:a")!.State);
+        Assert.Equal(1, exec.Runs);
     }
 
     [Fact]

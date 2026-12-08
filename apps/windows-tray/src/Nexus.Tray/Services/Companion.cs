@@ -43,38 +43,45 @@ public sealed class CompanionCredentialStore(string filePath)
     }
 }
 
-public sealed record CompanionCommand(string Id, string Key, string Kind, JsonElement Input, string State);
+public sealed record CompanionCommand(string Id, string JobId, string Key, string Kind, JsonElement Input, string State, int Attempt);
 public sealed record CompanionCommandList(IReadOnlyList<CompanionCommand> Commands);
 public sealed record CompanionStatus(string DeviceId, string Name, DateTimeOffset ExpiresAt, DateTimeOffset RotateFrom);
 public sealed record CompanionRotated(string Token, DateTimeOffset ExpiresAt);
 public sealed record CommandOutcome(bool Ok, object? Result, string? Error);
+public sealed record WsTicket(string Ticket, int ExpiresInSeconds, int Protocol);
 
 /// <summary>The PC's side of the command protocol (docs/JARVIS_DESKTOP_COMPANION.md, D2 state machine).</summary>
 public interface ICompanionApi
 {
     Task<IReadOnlyList<CompanionCommand>> PollAsync(CancellationToken ct);
-    Task AckAsync(string id, CancellationToken ct);
+    /// <summary>attempt: the delivery this PC was handed; a newer delivery of the same command answers 409 COMMAND_STALE_DELIVERY.</summary>
+    Task AckAsync(string id, int attempt, CancellationToken ct);
     /// <summary>Throws NexusApiException 409 when the server says do not start.</summary>
-    Task StartAsync(string id, CancellationToken ct);
+    Task StartAsync(string id, int attempt, CancellationToken ct);
     Task ResultAsync(string id, CommandOutcome outcome, CancellationToken ct);
-    Task DeclineAsync(string id, string reason, CancellationToken ct);
-    Task<string> ReconcileAsync(string id, string journal, CommandOutcome? outcome, CancellationToken ct);
+    Task DeclineAsync(string id, int attempt, string reason, CancellationToken ct);
+    Task<string> ReconcileAsync(string id, int attempt, string journal, CommandOutcome? outcome, CancellationToken ct);
     Task<CompanionStatus> StatusAsync(CancellationToken ct);
     Task<CompanionRotated> RotateAsync(CancellationToken ct);
+    /// <summary>Emergency stop from this PC: the server cancels the owner's Jobs. Returns how many.</summary>
+    Task<int> EmergencyStopAsync(CancellationToken ct);
 }
 
 /// <summary>
-/// Calls /jarvis/companion/* with the companion token and this machine's id. Separate from NexusApiClient on purpose:
-/// it never refreshes the owner's session, so a 401 here means the credential itself is expired or revoked.
+/// Calls /jarvis/companion/* over HTTPS (the polling transport) with the companion token, this machine's id, and a
+/// signature of every request by the machine key. Separate from NexusApiClient on purpose: it never refreshes the
+/// owner's session.
 /// </summary>
 public sealed class CompanionClient : ICompanionApi, IDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly HttpClient _http;
+    private readonly CompanionMachineKey _key;
     private string _token;
 
-    public CompanionClient(Uri serverUrl, string token, string machineId, HttpMessageHandler? handler = null)
+    public CompanionClient(Uri serverUrl, string token, string machineId, CompanionMachineKey key, HttpMessageHandler? handler = null)
     {
+        _key = key;
         _http = handler is null ? new HttpClient() : new HttpClient(handler);
         _http.BaseAddress = NexusApiClient.ValidateServerUrl(serverUrl);
         _http.Timeout = TimeSpan.FromSeconds(20);
@@ -84,12 +91,24 @@ public sealed class CompanionClient : ICompanionApi, IDisposable
     }
 
     public void UseToken(string token) => _token = token;
+    public Uri BaseAddress => _http.BaseAddress!;
 
     private async Task<T> SendAsync<T>(string path, object? body, CancellationToken ct, HttpMethod? method = null)
     {
-        using var request = new HttpRequestMessage(method ?? HttpMethod.Post, "api/v1/jarvis/companion/" + path);
+        method ??= HttpMethod.Post;
+        using var request = new HttpRequestMessage(method, "api/v1/jarvis/companion/" + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
-        if ((method ?? HttpMethod.Post) == HttpMethod.Post) request.Content = JsonContent.Create(body ?? new { }, options: Json);
+        // the exact bytes sent are the bytes signed
+        var bytes = method == HttpMethod.Post ? JsonSerializer.SerializeToUtf8Bytes(body ?? new { }, Json) : [];
+        if (method == HttpMethod.Post)
+        {
+            request.Content = new ByteArrayContent(bytes);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var pathAndQuery = new Uri(_http.BaseAddress!, request.RequestUri!).PathAndQuery;
+        request.Headers.Add("X-Nexus-Timestamp", ts);
+        request.Headers.Add("X-Nexus-Signature", Convert.ToBase64String(_key.Sign(CompanionMachineKey.RequestMessage(ts, method.Method, pathAndQuery, bytes))));
         using var response = await _http.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
         {
@@ -103,14 +122,16 @@ public sealed class CompanionClient : ICompanionApi, IDisposable
     private static string C(string id) => "commands/" + Uri.EscapeDataString(id);
 
     public async Task<IReadOnlyList<CompanionCommand>> PollAsync(CancellationToken ct) => (await SendAsync<CompanionCommandList>("commands/poll", null, ct)).Commands;
-    public Task AckAsync(string id, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/ack", null, ct);
-    public Task StartAsync(string id, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/start", null, ct);
+    public Task AckAsync(string id, int attempt, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/ack", new { attempt }, ct);
+    public Task StartAsync(string id, int attempt, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/start", new { attempt }, ct);
     public Task ResultAsync(string id, CommandOutcome o, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/result", o, ct);
-    public Task DeclineAsync(string id, string reason, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/decline", new { reason }, ct);
-    public async Task<string> ReconcileAsync(string id, string journal, CommandOutcome? o, CancellationToken ct) =>
-        (await SendAsync<JsonElement>(C(id) + "/reconcile", new { journal, ok = o?.Ok ?? false, result = o?.Result, error = o?.Error }, ct)).GetProperty("state").GetString()!;
+    public Task DeclineAsync(string id, int attempt, string reason, CancellationToken ct) => SendAsync<JsonElement>(C(id) + "/decline", new { attempt, reason }, ct);
+    public async Task<string> ReconcileAsync(string id, int attempt, string journal, CommandOutcome? o, CancellationToken ct) =>
+        (await SendAsync<JsonElement>(C(id) + "/reconcile", new { attempt, journal, ok = o?.Ok ?? false, result = o?.Result, error = o?.Error }, ct)).GetProperty("state").GetString()!;
     public Task<CompanionStatus> StatusAsync(CancellationToken ct) => SendAsync<CompanionStatus>("status", null, ct, HttpMethod.Get);
     public Task<CompanionRotated> RotateAsync(CancellationToken ct) => SendAsync<CompanionRotated>("rotate", null, ct);
+    public async Task<int> EmergencyStopAsync(CancellationToken ct) => (await SendAsync<JsonElement>("stop", null, ct)).GetProperty("cancelled").GetInt32();
+    public Task<WsTicket> WsTicketAsync(CancellationToken ct) => SendAsync<WsTicket>("ws-ticket", null, ct);
 
     public void Dispose() => _http.Dispose();
 }
@@ -118,12 +139,13 @@ public sealed class CompanionClient : ICompanionApi, IDisposable
 /// <summary>
 /// Append-only journal of every command this PC touched, keyed by the command key. "started" is flushed to disk
 /// before the PC asks to start, so after a crash the PC knows whether an action might have run.
-/// States: received, refused (did not act), started (may have acted), finished (outcome known), reported.
+/// States: received, refused (did not act), not_started (did not act, server not told yet), started (may have acted),
+/// finished (outcome known), reported.
 /// shortcut: the file only grows (a few hundred bytes per command); prune reported entries if it ever matters.
 /// </summary>
 public sealed class CommandJournal
 {
-    public sealed record Entry(string Key, string Id, string Kind, string State, bool? Ok = null, JsonElement? Result = null, string? Error = null);
+    public sealed record Entry(string Key, string Id, string Kind, string State, bool? Ok = null, JsonElement? Result = null, string? Error = null, int Attempt = 1);
 
     private readonly string _path;
     private readonly Dictionary<string, Entry> _latest = new();
@@ -144,7 +166,7 @@ public sealed class CommandJournal
 
     public Entry? Get(string key) { lock (_gate) return _latest.GetValueOrDefault(key); }
 
-    public IReadOnlyList<Entry> Unreported() { lock (_gate) return _latest.Values.Where(e => e.State is "started" or "finished").ToList(); }
+    public IReadOnlyList<Entry> Unreported() { lock (_gate) return _latest.Values.Where(e => e.State is "started" or "finished" or "not_started").ToList(); }
 
     public void Write(Entry e)
     {
@@ -233,6 +255,7 @@ public sealed class CompanionAgent : IDisposable
     private readonly ICommandExecutor _executor;
     private readonly Func<bool> _controlAllowed;
     private readonly Action<string, string> _notify;
+    private readonly Func<CancellationToken, Task> _waitForWork;
     private readonly CancellationTokenSource _stop = new();
     private DateTimeOffset _nextStatus = DateTimeOffset.MinValue;
 
@@ -241,8 +264,11 @@ public sealed class CompanionAgent : IDisposable
     /// <summary>After a rotation; the caller stores the new token with DPAPI.</summary>
     public event Action<CompanionRotated>? Rotated;
 
-    public CompanionAgent(ICompanionApi api, CommandJournal journal, ICommandExecutor executor, Func<bool> controlAllowed, Action<string, string> notify)
+    /// <summary>waitForWork: between ticks; by default 3 s (polling). With a ready WebSocket it returns on "commands available".</summary>
+    public CompanionAgent(ICompanionApi api, CommandJournal journal, ICommandExecutor executor, Func<bool> controlAllowed, Action<string, string> notify,
+        Func<CancellationToken, Task>? waitForWork = null)
     {
+        _waitForWork = waitForWork ?? (ct => Task.Delay(TimeSpan.FromSeconds(3), ct));
         _api = api;
         _journal = journal;
         _executor = executor;
@@ -260,13 +286,13 @@ public sealed class CompanionAgent : IDisposable
             {
                 if (_controlAllowed()) await RunOnceAsync(_stop.Token);
             }
-            catch (NexusApiException ex) when (ex.Status == 401)
+            catch (NexusApiException ex) when (MeansEnrollAgain(ex))
             {
                 CredentialRejected?.Invoke(ex.Message);
                 return;
             }
-            catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or JsonException) { }
-            try { await Task.Delay(TimeSpan.FromSeconds(3), _stop.Token); } catch (TaskCanceledException) { return; }
+            catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or JsonException or CompanionSocketException) { }
+            try { await _waitForWork(_stop.Token); } catch (OperationCanceledException) { return; }
         }
     }
 
@@ -283,6 +309,13 @@ public sealed class CompanionAgent : IDisposable
         foreach (var cmd in await _api.PollAsync(ct)) await HandleAsync(cmd, ct);
     }
 
+    /// <summary>
+    /// Only these mean the credential or key is gone for good. A bad clock, a replayed or rejected signature, the
+    /// owner's switch or the server's kill switch are retried later and never clear the credential.
+    /// </summary>
+    public static bool MeansEnrollAgain(NexusApiException ex) =>
+        ex.Status == 401 && ex.Code is "INVALID_DEVICE_TOKEN" or "DEVICE_TOKEN_EXPIRED" or "COMPANION_REVOKED" or "DEVICE_MISMATCH" or "COMPANION_KEY_MISSING";
+
     private async Task HandleAsync(CompanionCommand cmd, CancellationToken ct)
     {
         var seen = _journal.Get(cmd.Key);
@@ -292,27 +325,42 @@ public sealed class CompanionAgent : IDisposable
             await ReportAsync(seen, ct);
             return;
         }
-        _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "received"));
-        await _api.AckAsync(cmd.Id, ct);
+        _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "received", Attempt: cmd.Attempt));
+        try
+        {
+            await _api.AckAsync(cmd.Id, cmd.Attempt, ct);
+        }
+        catch (NexusApiException ex) when (ex.Status == 409)
+        {
+            // an older delivery (another one owns it now) or already settled: not ours to run
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "refused", Error: ex.Code, Attempt: cmd.Attempt));
+            return;
+        }
 
         var refusal = !_controlAllowed() ? "Control of this PC is switched off" : _executor.Refusal(cmd.Kind, cmd.Input);
         if (refusal is not null)
         {
-            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "refused", Error: refusal));
-            await _api.DeclineAsync(cmd.Id, refusal, ct);
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "refused", Error: refusal, Attempt: cmd.Attempt));
+            await _api.DeclineAsync(cmd.Id, cmd.Attempt, refusal, ct);
             return;
         }
 
-        _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "started"));
+        _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "started", Attempt: cmd.Attempt));
         try
         {
-            await _api.StartAsync(cmd.Id, ct);
+            await _api.StartAsync(cmd.Id, cmd.Attempt, ct);
         }
-        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
+        catch (NexusApiException ex)
         {
-            // no yes from the server, so nothing was done
-            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "refused", Error: ex.Message));
-            if (ex is NexusApiException { Status: 401 }) throw;
+            // the server said no (cancelled, stale delivery, switched off): nothing was done
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "refused", Error: ex.Code, Attempt: cmd.Attempt));
+            if (MeansEnrollAgain(ex)) throw;
+            return;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or CompanionSocketException)
+        {
+            // no answer: the server may have said yes, but this PC did not act. Tell it so before anything else.
+            _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "not_started", Error: ex.Message, Attempt: cmd.Attempt));
             return;
         }
 
@@ -325,22 +373,31 @@ public sealed class CompanionAgent : IDisposable
         }
         if (outcome.Error is { Length: > 900 }) outcome = outcome with { Error = outcome.Error[..900] }; // the server takes at most 1000
         var result = outcome.Result is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(outcome.Result);
-        _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "finished", outcome.Ok, result, outcome.Error));
+        _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "finished", outcome.Ok, result, outcome.Error, cmd.Attempt));
         if (cmd.Kind != "pc_disk_usage") _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
         await ReportAsync(_journal.Get(cmd.Key)!, ct);
     }
 
     private async Task ReportAsync(CommandJournal.Entry e, CancellationToken ct)
     {
+        if (e.State == "not_started")
+        {
+            // the start reply was lost; this PC never acted, so the server settles it as never started (or delivers it
+            // again if the start never arrived). Refused, not reported: a new delivery of it may still run.
+            try { await _api.ReconcileAsync(e.Id, e.Attempt, "refused", null, ct); }
+            catch (NexusApiException ex) when (ex.Status is >= 400 and < 500 and not 401 and not 429) { }
+            _journal.Write(e with { State = "refused" });
+            return;
+        }
         try
         {
             if (e.State == "finished")
                 await _api.ResultAsync(e.Id, new CommandOutcome(e.Ok ?? false, e.Result, e.Error), ct);
             else if (e.State == "started")
-                await _api.ReconcileAsync(e.Id, "started", null, ct); // it may have run: the owner decides
+                await _api.ReconcileAsync(e.Id, e.Attempt, "started", null, ct); // it may have run: the owner decides
             else return;
         }
-        catch (NexusApiException ex) when (ex.Status is >= 400 and < 500 and not 401)
+        catch (NexusApiException ex) when (ex.Status is >= 400 and < 500 and not 401 and not 429)
         {
             // settled differently, forgotten, or refused as malformed: retrying the same report would block every later
             // command, so stop here; the journal keeps what happened on this PC

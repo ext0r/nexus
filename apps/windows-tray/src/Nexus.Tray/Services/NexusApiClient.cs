@@ -289,8 +289,8 @@ public sealed class NexusApiClient : IDisposable
 
     /// <summary>Cancels every unfinished Job of the owner.</summary>
     /// <summary>Enrolls this PC as the Jarvis desktop companion with a fresh 2FA code; the token comes back once.</summary>
-    public Task<JsonElement> EnrollCompanionAsync(string code, string machineId, string name, CancellationToken ct = default) =>
-        SendAsync<JsonElement>(HttpMethod.Post, "api/v1/jarvis/companion/enroll", new { code, deviceId = machineId, name }, authorized: true, ct);
+    public Task<JsonElement> EnrollCompanionAsync(string code, string machineId, string name, string publicKey, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "api/v1/jarvis/companion/enroll", new { code, deviceId = machineId, name, publicKey }, authorized: true, ct);
 
     /// <summary>Revokes one device credential (Security Center); used to remove the companion from this PC.</summary>
     public Task<JsonElement> RevokeDeviceAsync(string deviceRowId, CancellationToken ct = default) =>
