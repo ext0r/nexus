@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ModelAttempt } from "../modules/jarvis/gateway.js";
-import { EMBEDDING_DIMS, EmbeddingError, normalize, type Embedder, type HistoryHit, type MemoryRecord, type MemoryStore, type NewMemory } from "../modules/jarvis/memory.js";
+import { EMBEDDING_DIMS, EmbeddingError, MAX_VECTOR_DISTANCE, normalize, type Embedder, type HistoryHit, type MemoryRecord, type MemoryStore, type NewMemory } from "../modules/jarvis/memory.js";
 
 type Stored = MemoryRecord & { normalized: string; embedding: number[] | null };
 
@@ -77,7 +77,7 @@ export class InMemoryMemoryStore implements MemoryStore {
     return this.rows
       .filter((r) => r.userId === userId && !r.supersededBy && r.embeddingModel === model && r.embedding)
       .map((r) => ({ r, d: 1 - cosine(r.embedding!, embedding) }))
-      .filter((x) => x.d < 0.75)
+      .filter((x) => x.d < MAX_VECTOR_DISTANCE)
       .sort((a, b) => a.d - b.d)
       .slice(0, limit)
       .map((x) => this.out(x.r));

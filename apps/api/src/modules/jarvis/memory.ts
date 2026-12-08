@@ -127,6 +127,11 @@ export class OpenRouterEmbedder implements Embedder {
 }
 
 export const EMBEDDING_DIMS = 2048;
+/**
+ * Cosine distance above which a vector match is noise. Measured 2026-12-08 on nemotron-3.5-embed-1b: related
+ * question/fact pairs 0.66-0.83, unrelated 0.93-0.96. Re-measure if JARVIS_EMBEDDING_MODEL changes.
+ */
+export const MAX_VECTOR_DISTANCE = 0.88;
 
 /** The production memory service: free embeddings when configured, every embedding attempt logged as a model call. */
 export function createMemoryService(
@@ -437,7 +442,7 @@ export class DrizzleMemoryStore implements MemoryStore {
       await this.db
         .select(COLUMNS)
         .from(jarvisMemories)
-        .where(and(this.active(userId), eq(jarvisMemories.embeddingModel, model), sql`${distance} < 0.75`))
+        .where(and(this.active(userId), eq(jarvisMemories.embeddingModel, model), sql`${distance} < ${MAX_VECTOR_DISTANCE}`))
         .orderBy(distance)
         .limit(limit)
     ).map(fromRow);
