@@ -134,6 +134,12 @@ public class CompanionIntegrationTests(ITestOutputHelper output)
         // unsigned, it is refused before the scope check (401); signed, the server suite shows 403 on every owner route
         Assert.Equal(401, (int)(await companionOnOwnerRoute.GetAsync("api/v1/jarvis/jobs")).StatusCode);
 
+        // D5: what the PC reports about itself is off until the owner switches pc:read on
+        var offRead = await owner.CreateJobAsync(ReadDisk, null);
+        var denied = await WaitAsync(owner, offRead.Job.Id, d => JobWatch.IsFinished(d.Job.State));
+        Assert.Contains(denied.Steps, st => st.ToolId == "pc_disk_usage" && st.Status == "denied");
+        (await raw.PutAsJsonAsync("api/v1/jarvis/permissions/pc:read", new { level = 1 })).EnsureSuccessStatusCode();
+
         // 3. the live link: socket ready, then a read is delivered and reported over it, with no HTTPS polling
         var log = new ConcurrentQueue<string>();
         var states = new ConcurrentQueue<CompanionLinkState>();
@@ -227,6 +233,36 @@ public class CompanionIntegrationTests(ITestOutputHelper output)
         output.WriteLine($"vision answer: {seen.Job.Outcome!.Length} chars, model {seen.Job.Model}");
         Assert.DoesNotContain("pixels", File.ReadAllText(journalPath), StringComparison.OrdinalIgnoreCase);
         Assert.True(new FileInfo(journalPath).Length < 64_000); // no image in the journal
+
+        // 8c. D5 reads through the real companion (pc:read is on): no approval, results to the model
+        var reads = await owner.CreateJobAsync("Use pc_get_memory_usage once and pc_list_running_apps once, then say the memory use in percent and how many apps are open. Do nothing else.", null);
+        var readDone = await WaitAsync(owner, reads.Job.Id, d => JobWatch.IsFinished(d.Job.State), () => viewer.RunOnceAsync(default));
+        foreach (var st in readDone.Steps) output.WriteLine($"d5 read step {st.ToolId} {st.Status}");
+        Assert.Equal("COMPLETED", readDone.Job.State);
+        Assert.Contains(readDone.Steps, st => st.ToolId == "pc_get_memory_usage" && st.Status == "succeeded");
+        Assert.Contains(readDone.Steps, st => st.ToolId == "pc_list_running_apps" && st.Status == "succeeded");
+        output.WriteLine($"d5 read answer: {readDone.Job.Outcome!.Length} chars");
+
+        // 8d. D5 close: the test opens Paint itself, then Jarvis closes exactly that process after the owner approves
+        var paintBefore = Process.GetProcessesByName("mspaint").Select(p => { using (p) return p.Id; }).ToHashSet();
+        Assert.True((await new LocalExecutor().RunAsync("pc_open_app", JsonDocument.Parse("""{"app":"paint"}""").RootElement, default)).Ok);
+        await Task.Delay(2500);
+        var paintPid = Process.GetProcessesByName("mspaint").Select(p => { using (p) return p.Id; }).Single(id => !paintBefore.Contains(id));
+        var closeOff = await owner.CreateJobAsync($"Use pc_close_app once with pid {paintPid} and app mspaint. Do nothing else.", null);
+        Assert.Contains((await WaitAsync(owner, closeOff.Job.Id, d => JobWatch.IsFinished(d.Job.State))).Steps, st => st.ToolId == "pc_close_app" && st.Status == "denied");
+        (await raw.PutAsJsonAsync("api/v1/jarvis/permissions/pc:apps:manage", new { level = 4 })).EnsureSuccessStatusCode();
+        var close = await owner.CreateJobAsync($"Use pc_close_app once with pid {paintPid} and app mspaint. Do nothing else.", null);
+        var closeAsks = await WaitAsync(owner, close.Job.Id, d => d.Job.State == "AWAITING_APPROVAL" || JobWatch.IsFinished(d.Job.State));
+        var closeStep = Assert.Single(closeAsks.Steps, st => st.Status == "awaiting_approval"); // level 4, and still asks
+        Assert.Equal("pc:apps:manage", closeStep.Tool?.Scope);
+        await owner.DecideStepAsync(close.Job.Id, closeStep.Id, true, closeStep.InputDigest);
+        var closed = await WaitAsync(owner, close.Job.Id, d => JobWatch.IsFinished(d.Job.State), () => viewer.RunOnceAsync(default));
+        foreach (var st in closed.Steps) output.WriteLine($"d5 close step {st.ToolId} {st.Status} verified={st.Verified} error={st.Error ?? "(none)"}");
+        Assert.Equal("COMPLETED", closed.Job.State);
+        Assert.Contains(closed.Steps, st => st.ToolId == "pc_close_app" && st.Status == "succeeded" && st.Verified == true);
+        Assert.DoesNotContain(Process.GetProcessesByName("mspaint"), p => { using (p) return p.Id == paintPid; });
+        // the same command again (a duplicate delivery or a re-poll) runs nothing
+        await viewer.RunOnceAsync(default);
 
         // 9. test 22: revoked in the Security Center while the socket is up: closed at once; the owner stays signed in
         await Until(() => link.State == CompanionLinkState.Connected, "socket before revoke", 90);
