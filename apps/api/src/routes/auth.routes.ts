@@ -153,11 +153,12 @@ async function issueInteractiveSession(params: {
 export function registerAuthRoutes(
   app: FastifyInstance,
   config: AppConfig,
-  authRepo: AuthRepository
+  authRepo: AuthRepository,
+  /** shared with companion enrollment, so a code used to sign in can not also enroll a machine */
+  totpReplayGuard: TotpReplayGuard = new TotpReplayGuard()
 ): void {
   const requireClient = requireScopes(config, authRepo, ["client:full"]);
   const loginGuard = new LoginGuard();
-  const totpReplayGuard = new TotpReplayGuard();
   let dummyHash: Promise<string> | null = null;
   const dummyPasswordHash = (): Promise<string> =>
     (dummyHash ??= hashPassword(generateOpaqueToken(24)));

@@ -120,6 +120,13 @@
       "when": 1796757396621,
       "tag": "0016_jarvis_job_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796758197055,
+      "tag": "0017_companion_credentials",
+      "breakpoints": true
     }
   ]
 }

@@ -85,6 +85,7 @@ export class InMemoryAuthRepository implements AuthRepository {
     deviceFingerprint: string | null;
     tokenHash: string | null;
     scopes: DeviceScope[];
+    tokenExpiresAt?: Date | null;
   }): Promise<DeviceRecord> {
     const now = new Date();
     const record: DeviceRecord = {
@@ -99,7 +100,10 @@ export class InMemoryAuthRepository implements AuthRepository {
       scopes: [...input.scopes],
       lastSeenAt: now,
       revokedAt: null,
-      createdAt: now
+      createdAt: now,
+      tokenExpiresAt: input.tokenExpiresAt ?? null,
+      previousTokenHash: null,
+      previousTokenExpiresAt: null
     };
     this.devices.push(record);
     return record;
@@ -110,7 +114,20 @@ export class InMemoryAuthRepository implements AuthRepository {
   }
 
   async findDeviceByTokenHash(tokenHash: string): Promise<DeviceRecord | null> {
-    return this.devices.find((d) => d.tokenHash === tokenHash && d.revokedAt === null) ?? null;
+    const now = Date.now();
+    return (
+      this.devices.find(
+        (d) => d.revokedAt === null && (d.tokenHash === tokenHash || (d.previousTokenHash === tokenHash && (d.previousTokenExpiresAt?.getTime() ?? 0) > now))
+      ) ?? null
+    );
+  }
+
+  async rotateDeviceToken(deviceId: string, input: { tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<void> {
+    const d = this.devices.find((x) => x.id === deviceId)!;
+    d.previousTokenHash = d.tokenHash;
+    d.previousTokenExpiresAt = input.previousValidUntil;
+    d.tokenHash = input.tokenHash;
+    d.tokenExpiresAt = input.tokenExpiresAt;
   }
 
   async findReusableInteractiveDevice(

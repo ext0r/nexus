@@ -1,0 +1,94 @@
+import { Type } from "@sinclair/typebox";
+import type { FastifyInstance } from "fastify";
+import type { AppConfig } from "../../config/env.js";
+import { decryptSecret } from "../../crypto/encryption.js";
+import type { TotpReplayGuard } from "../../crypto/login-guard.js";
+import { generateOpaqueToken, hashToken } from "../../crypto/tokens.js";
+import { matchTotpStep } from "../../crypto/totp.js";
+import { AppHttpError } from "../../errors/http-error.js";
+import { requireScopes } from "../../plugins/auth.js";
+import type { AuthRepository } from "../../repositories/auth.repository.js";
+
+export const COMPANION_TOKEN_DAYS = 30;
+export const COMPANION_ROTATE_DAYS = 7;
+export const COMPANION_GRACE_MS = 5 * 60_000;
+const DAY = 86_400_000;
+
+/**
+ * The desktop companion's own credential (companion:desktop): enrolled with a fresh 2FA code, bound to one machine,
+ * expiring after 30 days, rotated in the last 7, revocable on its own in the Security Center.
+ * It is never the owner's client:full session, and no other route accepts it.
+ */
+export function registerCompanionRoutes(
+  app: FastifyInstance,
+  deps: { config: AppConfig; authRepo: AuthRepository; totpReplayGuard: TotpReplayGuard; now?: () => Date }
+): void {
+  const now = deps.now ?? (() => new Date());
+  const requireClient = requireScopes(deps.config, deps.authRepo, ["client:full"]);
+  const requireCompanion = requireScopes(deps.config, deps.authRepo, ["companion:desktop"]);
+  // kill switch without a deploy: JARVIS_COMPANION_ENABLED=false answers 503 before any credential is looked at
+  const enabled = async () => {
+    if (!deps.config.JARVIS_COMPANION_ENABLED) throw new AppHttpError(503, "COMPANION_DISABLED", "The desktop companion is turned off on this server.");
+  };
+  const issue = () => {
+    const token = `nx_dev_${generateOpaqueToken(32)}`;
+    return { token, tokenHash: hashToken(token), expiresAt: new Date(now().getTime() + COMPANION_TOKEN_DAYS * DAY) };
+  };
+
+  app.post(
+    "/api/v1/jarvis/companion/enroll",
+    {
+      preHandler: [enabled, requireClient],
+      config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
+      schema: {
+        body: Type.Object(
+          { code: Type.String({ minLength: 6, maxLength: 10 }), deviceId: Type.String({ minLength: 8, maxLength: 200 }), name: Type.String({ minLength: 1, maxLength: 100 }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    async (request, reply) => {
+      const userId = request.auth!.userId;
+      const body = request.body as { code: string; deviceId: string; name: string };
+      const user = await deps.authRepo.findUserById(userId);
+      if (!user?.totpEnabled) throw new AppHttpError(403, "TOTP_REQUIRED", "Turn on 2FA first: enrolling the companion needs a fresh 2FA code.");
+      const step = matchTotpStep(decryptSecret(user.totpSecretEnc, deps.config.NEXUS_ENCRYPTION_KEY), body.code);
+      if (step === null || !deps.totpReplayGuard.accept(userId, step)) {
+        await deps.authRepo.appendSecurityEvent({ actorType: "user", actorId: userId, eventType: "companion_enroll_failed", ipAddress: request.ip });
+        throw new AppHttpError(401, "INVALID_TOTP_CODE", "Invalid or already used 2FA code.");
+      }
+      // one companion credential per machine: enrolling again replaces the old one
+      for (const d of await deps.authRepo.listDevicesByUser(userId)) {
+        if (d.platform === "windows_companion" && d.deviceFingerprint === body.deviceId && d.revokedAt === null) await deps.authRepo.revokeDevice(d.id, userId, now());
+      }
+      const t = issue();
+      const device = await deps.authRepo.createDevice({
+        userId, name: body.name, platform: "windows_companion", deviceFingerprint: body.deviceId, tokenHash: t.tokenHash, scopes: ["companion:desktop"], tokenExpiresAt: t.expiresAt
+      });
+      await deps.authRepo.appendSecurityEvent({ actorType: "user", actorId: userId, eventType: "companion_enrolled", ipAddress: request.ip, metadata: { deviceId: device.id, name: body.name } });
+      reply.code(201);
+      // the only time the token is shown; the app keeps it with DPAPI
+      return { token: t.token, deviceId: device.id, expiresAt: t.expiresAt.toISOString() };
+    }
+  );
+
+  app.post("/api/v1/jarvis/companion/rotate", { preHandler: [enabled, requireCompanion] }, async (request) => {
+    const auth = request.auth!;
+    const device = (await deps.authRepo.findDeviceById(auth.deviceId))!;
+    const presented = hashToken((request.headers.authorization ?? "").slice("Bearer ".length).trim());
+    if (presented !== device.tokenHash) throw new AppHttpError(409, "COMPANION_TOKEN_SUPERSEDED", "This token was already rotated; use the new one.");
+    const left = (device.tokenExpiresAt?.getTime() ?? 0) - now().getTime();
+    if (left > COMPANION_ROTATE_DAYS * DAY) throw new AppHttpError(409, "COMPANION_ROTATE_TOO_EARLY", `Rotation opens ${COMPANION_ROTATE_DAYS} days before expiry.`);
+    const t = issue();
+    await deps.authRepo.rotateDeviceToken(device.id, { tokenHash: t.tokenHash, tokenExpiresAt: t.expiresAt, previousValidUntil: new Date(now().getTime() + COMPANION_GRACE_MS) });
+    await deps.authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "companion_rotated", ipAddress: request.ip });
+    return { token: t.token, expiresAt: t.expiresAt.toISOString() };
+  });
+
+  // heartbeat: who the server thinks this is, and when to rotate
+  app.get("/api/v1/jarvis/companion/status", { preHandler: [enabled, requireCompanion] }, async (request) => {
+    const device = (await deps.authRepo.findDeviceById(request.auth!.deviceId))!;
+    const expires = device.tokenExpiresAt!;
+    return { deviceId: device.id, name: device.name, expiresAt: expires.toISOString(), rotateFrom: new Date(expires.getTime() - COMPANION_ROTATE_DAYS * DAY).toISOString() };
+  });
+}

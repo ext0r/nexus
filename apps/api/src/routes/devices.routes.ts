@@ -53,6 +53,9 @@ function defaultScopesForPlatform(platform: DevicePlatform): DeviceScope[] {
     case "windows_desktop":
     case "ios":
       return ["client:full"];
+    case "windows_companion":
+      // only /jarvis/companion/enroll (fresh TOTP) creates these; pairing never does
+      throw new AppHttpError(400, "PLATFORM_NOT_PAIRABLE", "The desktop companion is enrolled from the app with a 2FA code.");
   }
 }
 

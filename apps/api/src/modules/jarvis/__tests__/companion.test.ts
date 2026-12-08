@@ -1,0 +1,174 @@
+import * as OTPAuth from "otpauth";
+import { describe, expect, it } from "vitest";
+import { buildApp } from "../../../app.js";
+import { loadConfig } from "../../../config/env.js";
+import { InMemoryAuthRepository } from "../../../test/in-memory-auth-repository.js";
+import { InMemoryJarvisRepository } from "../../../test/in-memory-jarvis-repository.js";
+import { InMemoryJobRepository, InMemoryPermissionStore } from "../../../test/in-memory-jarvis-jobs.js";
+import { InMemorySkillRepository } from "../../../test/in-memory-jarvis-skills.js";
+import { InMemoryNotificationRepository } from "../../../test/in-memory-notification-repository.js";
+import { InMemoryMemoryStore } from "../../../test/in-memory-jarvis-memory.js";
+import { InMemoryMailRepository } from "../../../test/in-memory-mail-repository.js";
+import { InMemoryPackageRepository } from "../../../test/in-memory-package-repository.js";
+import { InMemoryPcRepository } from "../../../test/in-memory-pc-repository.js";
+import { InMemoryReminderRepository } from "../../../test/in-memory-reminder-repository.js";
+import { InMemoryXccRepository } from "../../../test/in-memory-xcc-repository.js";
+import type { ModelGateway } from "../gateway.js";
+import { ToolRegistry } from "../tools.js";
+
+const config = loadConfig({
+  NODE_ENV: "test", LOG_LEVEL: "silent", DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x",
+  JWT_ACCESS_SECRET: "test-access-secret-minimum-32-characters-long", JWT_REFRESH_SECRET: "test-refresh-secret-minimum-32-characters-long",
+  NEXUS_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", API_PUBLIC_URL: "https://nexus.example.com", JARVIS_COMPANION_ENABLED: "true"
+});
+const PC = "pc-fingerprint-0001";
+const gateway: ModelGateway = { configured: true, complete: async () => ({ model: "x", message: { content: "hi" }, attempts: [] }) };
+
+async function setup(cfg = config) {
+  const authRepo = new InMemoryAuthRepository();
+  const app = await buildApp({
+    config: cfg, authRepo, notificationRepo: new InMemoryNotificationRepository(), jarvisRepo: new InMemoryJarvisRepository(), jarvisGateway: gateway,
+    jarvisJobs: new InMemoryJobRepository(), jarvisPermissions: new InMemoryPermissionStore(), jarvisTools: new ToolRegistry([]), jarvisSkills: new InMemorySkillRepository(),
+    jarvisMemoryStore: new InMemoryMemoryStore(), enqueueJarvisJob: async () => {},
+    // every route group registered; the scope check refuses before any handler (or these stand-in services) runs
+    reminderRepo: new InMemoryReminderRepository(), mailRepo: new InMemoryMailRepository(), mailSyncService: {} as never,
+    packageRepo: new InMemoryPackageRepository(), packageTrackingService: {} as never, pcRepo: new InMemoryPcRepository(), pcService: {} as never,
+    statusService: {} as never, xccRepo: new InMemoryXccRepository(), xccService: {} as never,
+    healthChecker: { async checkDatabase() { return "ok"; }, async checkRedis() { return "ok"; } }
+  });
+  const boot = (await app.inject({ method: "POST", url: "/api/v1/auth/bootstrap", payload: { username: "xtor", displayName: "XTor", password: "StrongNexusPassword!2026" } })).json<{ totp: { otpauthUri: string } }>();
+  const code = (offset = 0) => OTPAuth.URI.parse(boot.totp.otpauthUri).generate({ timestamp: Date.now() + offset * 30_000 });
+  const login = (await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "xtor", password: "StrongNexusPassword!2026" } })).json<{ accessToken: string }>();
+  const owner = { authorization: `Bearer ${login.accessToken}` };
+  const call = (method: "GET" | "POST" | "DELETE", url: string, headers: Record<string, string>, payload?: object) =>
+    app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
+  return { app, authRepo, owner, code, call };
+}
+
+async function enrolled() {
+  const t = await setup();
+  expect((await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) })).statusCode).toBe(200);
+  const res = await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "Desk PC" });
+  expect(res.statusCode, res.body).toBe(201);
+  const body = res.json<{ token: string; deviceId: string; expiresAt: string }>();
+  return { ...t, ...body, companion: { authorization: `Bearer ${body.token}`, "x-nexus-device-id": PC } };
+}
+
+// one route per group that takes the owner's client:full session (plus the agents' ingest routes)
+const OWNER_ROUTES: Array<["GET" | "POST", string, object?]> = [
+  ["GET", "/api/v1/profile"],
+  ["GET", "/api/v1/security/devices"],
+  ["GET", "/api/v1/security/sessions"],
+  ["POST", "/api/v1/devices/pair/init", { name: "x", platform: "ios" }],
+  ["POST", "/api/v1/auth/2fa/setup", {}],
+  ["GET", "/api/v1/reminders"],
+  ["POST", "/api/v1/ws/ticket", {}],
+  ["GET", "/api/v1/packages"],
+  ["GET", "/api/v1/notifications"],
+  ["GET", "/api/v1/mail/accounts"],
+  ["GET", "/api/v1/control/devices"],
+  ["POST", "/api/v1/ai/chat", { messages: [{ role: "user", content: "hi" }] }],
+  ["POST", "/api/v1/voice/speak", { text: "hi" }],
+  ["GET", "/api/v1/jarvis/conversations"],
+  ["POST", "/api/v1/jarvis/chat", { message: "hi" }],
+  ["GET", "/api/v1/jarvis/jobs"],
+  ["POST", "/api/v1/jarvis/jobs", { objective: "x" }],
+  ["POST", "/api/v1/jarvis/stop", {}],
+  ["GET", "/api/v1/jarvis/activity"],
+  ["GET", "/api/v1/jarvis/memory"],
+  ["GET", "/api/v1/jarvis/skills"],
+  ["GET", "/api/v1/pc/status"],
+  ["GET", "/api/v1/xcc/nodes"],
+  // ingest (agent) scope; status and PC-ingest routes validate their body before auth, so they are covered by these same requireScopes checks
+  ["POST", "/api/v1/ingest/xcc/commands/poll", {}],
+  ["POST", "/api/v1/jarvis/companion/enroll", { code: "123456", deviceId: PC, name: "again" }]
+];
+
+describe("Desktop companion credential", () => {
+  it("is refused (403) by every route that takes the owner's session", async () => {
+    const t = await enrolled();
+    try {
+      const results: string[] = [];
+      for (const [method, url, payload] of OWNER_ROUTES) {
+        const r = await t.call(method, url, t.companion, payload);
+        results.push(`${method} ${url} ${r.statusCode}`);
+      }
+      expect(results.filter((r) => !r.endsWith(" 403"))).toEqual([]);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", t.companion)).statusCode).toBe(200);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", t.owner)).statusCode).toBe(403); // and the owner session is not a companion
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("is bound to its machine: a missing or different device id is refused and audited", async () => {
+    const t = await enrolled();
+    try {
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", { authorization: t.companion.authorization })).statusCode).toBe(401);
+      const other = await t.call("GET", "/api/v1/jarvis/companion/status", { ...t.companion, "x-nexus-device-id": "another-pc" });
+      expect(other.json()).toMatchObject({ error: { code: "DEVICE_MISMATCH" } });
+      expect((await t.authRepo.listSecurityEvents(100)).some((e: { eventType: string }) => e.eventType === "companion_device_mismatch")).toBe(true);
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("enrolment needs 2FA on and a fresh code; a code is accepted once, also across sign-in and enrolment; pairing can not mint one", async () => {
+    const t = await setup();
+    try {
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).json()).toMatchObject({ error: { code: "TOTP_REQUIRED" } });
+      await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) });
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC" })).statusCode).toBe(401);
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(201);
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(401); // replay
+      const challenge = (await t.call("POST", "/api/v1/auth/login", {}, { username: "xtor", password: "StrongNexusPassword!2026" })).json<{ challengeToken: string }>();
+      expect((await t.call("POST", "/api/v1/auth/2fa/verify", {}, { challengeToken: challenge.challengeToken, code: t.code(1) })).statusCode).toBe(200);
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(1), deviceId: PC, name: "PC" })).statusCode).toBe(401); // used to sign in
+      expect((await t.call("POST", "/api/v1/devices/pair/init", t.owner, { name: "x", platform: "windows_companion" })).statusCode).toBe(400);
+      expect((await t.call("POST", "/api/v1/devices/pair/init", t.owner, { name: "x", platform: "windows_desktop", scopes: ["companion:desktop"] })).statusCode).toBe(400);
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("expires after 30 days; rotates only in the last 7; the old token lasts 5 minutes; revocation is independent of the owner's session", async () => {
+    const t = await enrolled();
+    try {
+      const days = (Date.parse(t.expiresAt) - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(29.9);
+      expect((await t.call("POST", "/api/v1/jarvis/companion/rotate", t.companion)).json()).toMatchObject({ error: { code: "COMPANION_ROTATE_TOO_EARLY" } });
+      const device = (t.authRepo as unknown as { devices: Array<{ id: string; tokenExpiresAt: Date | null; previousTokenExpiresAt: Date | null }> }).devices.find((d) => d.id === t.deviceId)!;
+      device.tokenExpiresAt = new Date(Date.now() + 6 * 86_400_000); // now inside the last 7 days
+      const rotated = await t.call("POST", "/api/v1/jarvis/companion/rotate", t.companion);
+      expect(rotated.statusCode).toBe(200);
+      const fresh = { authorization: `Bearer ${rotated.json<{ token: string }>().token}`, "x-nexus-device-id": PC };
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", fresh)).statusCode).toBe(200);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", t.companion)).statusCode).toBe(200); // grace
+      expect((await t.call("POST", "/api/v1/jarvis/companion/rotate", t.companion)).json()).toMatchObject({ error: { code: "COMPANION_TOKEN_SUPERSEDED" } });
+      device.previousTokenExpiresAt = new Date(Date.now() - 1);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", t.companion)).statusCode).toBe(401); // grace over
+
+      device.tokenExpiresAt = new Date(Date.now() - 1);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", fresh)).json()).toMatchObject({ error: { code: "DEVICE_TOKEN_EXPIRED" } });
+      device.tokenExpiresAt = new Date(Date.now() + 86_400_000);
+
+      expect((await t.call("DELETE", `/api/v1/security/devices/${t.deviceId}`, t.owner)).statusCode).toBe(200);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", fresh)).statusCode).toBe(401);
+      expect((await t.call("GET", "/api/v1/jarvis/jobs", t.owner)).statusCode).toBe(200); // the owner is still signed in
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("the kill switch turns every companion route off", async () => {
+    const t = await setup(loadConfig({ ...process.env, NODE_ENV: "test", LOG_LEVEL: "silent", DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x",
+      JWT_ACCESS_SECRET: "test-access-secret-minimum-32-characters-long", JWT_REFRESH_SECRET: "test-refresh-secret-minimum-32-characters-long",
+      NEXUS_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", API_PUBLIC_URL: "https://nexus.example.com", JARVIS_COMPANION_ENABLED: "false" }));
+    try {
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(503);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", {})).statusCode).toBe(503);
+    } finally {
+      await t.app.close();
+    }
+  });
+});

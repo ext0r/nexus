@@ -43,6 +43,7 @@ const EnvSchema = Type.Object({
   AGENTROUTER_API_KEY: Type.String(),
   GOOGLE_AI_BASE_URL: Type.String({ minLength: 1 }),
   GOOGLE_AI_API_KEY: Type.String(),
+  JARVIS_COMPANION_ENABLED: Type.Boolean(),
   JARVIS_QUOTA_ROUTE: Type.String(),
   JARVIS_QUOTA_RPD: Type.Number({ minimum: 0 }),
   JARVIS_QUOTA_RPM: Type.Number({ minimum: 0 }),
@@ -151,6 +152,8 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     GOOGLE_AI_API_KEY: envSource.GOOGLE_AI_API_KEY ?? "",
     // Gemini free tier. PROVISIONAL caps until the owner reads the real ones in AI Studio (ai.dev/rate-limit):
     // 15/day assumes the reported 20/day applies. Every attempt counts, 503s included.
+    // desktop companion routes; off until the owner turns them on (kill switch without a deploy)
+    JARVIS_COMPANION_ENABLED: parseBoolean(envSource.JARVIS_COMPANION_ENABLED, false),
     JARVIS_QUOTA_ROUTE: envSource.JARVIS_QUOTA_ROUTE ?? "google:gemini-4-hydrogen",
     JARVIS_QUOTA_RPD: parseNumber(envSource.JARVIS_QUOTA_RPD, 15, "JARVIS_QUOTA_RPD"),
     JARVIS_QUOTA_RPM: parseNumber(envSource.JARVIS_QUOTA_RPM, 5, "JARVIS_QUOTA_RPM"),

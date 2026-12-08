@@ -39,6 +39,17 @@ export function createAuthVerifier(config: AppConfig, authRepo: AuthRepository) 
       if (!device || device.revokedAt !== null) {
         throw new AppHttpError(401, "INVALID_DEVICE_TOKEN", "Device token is invalid or revoked.");
       }
+      // the previous token after a rotation is valid only for its short grace, checked by the lookup
+      const current = device.tokenHash === tokenHash;
+      if (current && device.tokenExpiresAt && device.tokenExpiresAt.getTime() <= Date.now()) {
+        await authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "device_token_expired", ipAddress: request.ip });
+        throw new AppHttpError(401, "DEVICE_TOKEN_EXPIRED", "Device token has expired; enroll again.");
+      }
+      // a companion credential is bound to the machine that enrolled it
+      if (device.scopes.includes("companion:desktop") && request.headers["x-nexus-device-id"] !== device.deviceFingerprint) {
+        await authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "companion_device_mismatch", ipAddress: request.ip });
+        throw new AppHttpError(401, "DEVICE_MISMATCH", "This credential belongs to another machine.");
+      }
 
       await authRepo.touchDeviceLastSeen(device.id, new Date());
       const ctx: AuthContext = {

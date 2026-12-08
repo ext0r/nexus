@@ -38,6 +38,8 @@ import type { XccRepository } from "./modules/xcc/xcc.repository.js";
 import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
+import { TotpReplayGuard } from "./crypto/login-guard.js";
+import { registerCompanionRoutes } from "./modules/jarvis/companion.routes.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
 import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
 import { registerSecurityRoutes } from "./routes/security.routes.js";
@@ -204,7 +206,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   registerHealthRoutes(app, healthChecker);
   registerWebRoutes(app);
-  registerAuthRoutes(app, config, authRepo);
+  const totpReplayGuard = new TotpReplayGuard(); // one per process: a code used to sign in can not also enroll a machine
+  registerAuthRoutes(app, config, authRepo, totpReplayGuard);
+  registerCompanionRoutes(app, { config, authRepo, totpReplayGuard });
   registerDeviceRoutes(app, config, authRepo);
   registerSecurityRoutes(app, config, authRepo);
   registerProfileRoutes(app, config, authRepo);

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import type { DevicePlatform, DeviceScope } from "@nexus/shared-types";
 import type { NexusDb } from "../db/client.js";
 import {
@@ -38,6 +38,9 @@ export interface DeviceRecord {
   lastSeenAt: Date | null;
   revokedAt: Date | null;
   createdAt: Date;
+  tokenExpiresAt: Date | null;
+  previousTokenHash: string | null;
+  previousTokenExpiresAt: Date | null;
 }
 
 export interface PairingCodeRecord {
@@ -100,9 +103,12 @@ export interface AuthRepository {
     deviceFingerprint: string | null;
     tokenHash: string | null;
     scopes: DeviceScope[];
+    tokenExpiresAt?: Date | null;
   }): Promise<DeviceRecord>;
   findDeviceById(deviceId: string): Promise<DeviceRecord | null>;
+  /** the current token, or the previous one while its post-rotation grace lasts */
   findDeviceByTokenHash(tokenHash: string): Promise<DeviceRecord | null>;
+  rotateDeviceToken(deviceId: string, input: { tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<void>;
   findReusableInteractiveDevice(
     userId: string,
     platform: DevicePlatform,
@@ -226,6 +232,7 @@ export class DrizzleAuthRepository implements AuthRepository {
     deviceFingerprint: string | null;
     tokenHash: string | null;
     scopes: DeviceScope[];
+    tokenExpiresAt?: Date | null;
   }): Promise<DeviceRecord> {
     const [created] = await this.db
       .insert(devices)
@@ -236,6 +243,7 @@ export class DrizzleAuthRepository implements AuthRepository {
         deviceFingerprint: input.deviceFingerprint,
         tokenHash: input.tokenHash,
         scopes: input.scopes,
+        tokenExpiresAt: input.tokenExpiresAt ?? null,
         lastSeenAt: new Date()
       })
       .returning();
@@ -254,9 +262,21 @@ export class DrizzleAuthRepository implements AuthRepository {
     const [row] = await this.db
       .select()
       .from(devices)
-      .where(and(eq(devices.tokenHash, tokenHash), isNull(devices.revokedAt)))
+      .where(
+        and(
+          or(eq(devices.tokenHash, tokenHash), and(eq(devices.previousTokenHash, tokenHash), gt(devices.previousTokenExpiresAt, new Date()))),
+          isNull(devices.revokedAt)
+        )
+      )
       .limit(1);
     return row ?? null;
+  }
+
+  async rotateDeviceToken(deviceId: string, input: { tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<void> {
+    await this.db
+      .update(devices)
+      .set({ previousTokenHash: sql`${devices.tokenHash}`, previousTokenExpiresAt: input.previousValidUntil, tokenHash: input.tokenHash, tokenExpiresAt: input.tokenExpiresAt })
+      .where(eq(devices.id, deviceId));
   }
 
   async findReusableInteractiveDevice(

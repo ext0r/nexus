@@ -76,9 +76,14 @@ export const devices = pgTable(
     scopes: jsonb("scopes").$type<DeviceScope[]>().notNull(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** companion credentials expire (30 days); null = no expiry, as for the existing agent tokens */
+    tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
+    /** after a rotation the previous token keeps working until this time, in case the new one was lost in transit */
+    previousTokenHash: text("previous_token_hash"),
+    previousTokenExpiresAt: timestamp("previous_token_expires_at", { withTimezone: true })
   },
-  (table) => [index("devices_user_idx").on(table.userId)]
+  (table) => [index("devices_user_idx").on(table.userId), index("devices_previous_token_idx").on(table.previousTokenHash)]
 );
 
 export const pairingCodes = pgTable(

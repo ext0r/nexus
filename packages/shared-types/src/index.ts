@@ -2,9 +2,12 @@ export type DevicePlatform =
   | "windows_desktop"
   | "ios"
   | "windows_agent"
-  | "xcc_agent";
+  | "xcc_agent"
+  /** the Jarvis desktop companion credential: separate from the owner's session on the same PC */
+  | "windows_companion";
 
-export type DeviceScope = "client:full" | "ingest:pc" | "ingest:xcc";
+/** companion:desktop is accepted only by /api/v1/jarvis/companion/* and is never granted by pairing */
+export type DeviceScope = "client:full" | "ingest:pc" | "ingest:xcc" | "companion:desktop";
 
 export type NotificationCategory =
   | "email_new"
