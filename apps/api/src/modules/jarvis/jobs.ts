@@ -102,7 +102,8 @@ export interface JobRepository {
   /** inserts the steps and saves the transcript that planned them in one transaction */
   addSteps(job: JobRecord, steps: NewStep[], patch: JobPatch): Promise<StepRecord[]>;
   listSteps(jobId: string): Promise<StepRecord[]>;
-  updateStep(id: string, patch: StepPatch): Promise<void>;
+  /** with whenStatus, only updates a step still in that status; returns whether it did */
+  updateStep(id: string, patch: StepPatch, whenStatus?: StepStatus): Promise<boolean>;
   activeJobIds(): Promise<string[]>;
   /** marks approvals past their time as expired; returns the job ids to advance */
   expireApprovals(now: Date): Promise<string[]>;
@@ -200,15 +201,22 @@ export class JobRunner {
     }
   }
 
-  /** Owner declined or approval expired: tell the model, once. */
+  /**
+   * Every finished step the model has not heard about yet gets its tool message, built from the step row:
+   * declines and expiries, and any step whose result was saved just before a crash lost the transcript write.
+   */
   private async closeDecidedSteps(job: JobRecord, steps: StepRecord[]): Promise<boolean> {
     const answered = new Set(job.transcript.filter((m) => m.role === "tool").map((m) => (m as { tool_call_id: string }).tool_call_id));
-    const missing = steps.filter((s) => (s.status === "denied" || s.status === "expired") && !answered.has(s.toolCallId));
+    const finished: ReadonlySet<StepStatus> = new Set(["succeeded", "failed", "denied", "expired"]);
+    const missing = steps.filter((s) => finished.has(s.status) && !answered.has(s.toolCallId));
     if (missing.length === 0) return false;
     const transcript = [...job.transcript];
     for (const s of missing) {
-      const error = s.status === "expired" ? "The approval request expired; the action did not run." : (s.error ?? "The owner declined this action; it did not run.");
-      transcript.push({ role: "tool", tool_call_id: s.toolCallId, content: JSON.stringify({ error }) });
+      const body =
+        s.status === "succeeded"
+          ? s.verification ? { result: s.result, verification: s.verification } : s.result
+          : { error: s.status === "expired" ? "The approval request expired; the action did not run." : (s.error ?? "The owner declined this action; it did not run.") };
+      transcript.push({ role: "tool", tool_call_id: s.toolCallId, content: JSON.stringify(body ?? null).slice(0, MAX_TOOL_RESULT) });
     }
     await this.deps.repo.updateJob(job.id, { transcript, state: "OBSERVING" });
     return true;
@@ -389,12 +397,18 @@ export async function decideStep(
   if (step.status !== "awaiting_approval") return { ok: false, status: 409, code: "JARVIS_NOT_WAITING", message: "This step is not waiting for approval." };
   if (step.inputDigest !== input.inputDigest) return { ok: false, status: 409, code: "JARVIS_INPUT_CHANGED", message: "The action changed since it was shown; review it again." };
   if (step.approvalExpiresAt && step.approvalExpiresAt <= input.now) {
-    await repo.updateStep(step.id, { status: "expired", decidedAt: input.now });
+    await repo.updateStep(step.id, { status: "expired", decidedAt: input.now }, "awaiting_approval");
     await repo.updateJob(job.id, { state: "OBSERVING" });
     await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: "approval_expired" });
     return { ok: false, status: 410, code: "JARVIS_APPROVAL_EXPIRED", message: "This approval request expired." };
   }
-  await repo.updateStep(step.id, input.approve ? { status: "approved", decidedAt: input.now } : { status: "denied", decidedAt: input.now, error: "The owner declined this action; it did not run." });
+  const decided = await repo.updateStep(
+    step.id,
+    input.approve ? { status: "approved", decidedAt: input.now } : { status: "denied", decidedAt: input.now, error: "The owner declined this action; it did not run." },
+    "awaiting_approval"
+  );
+  // the expiry sweep or a second click got there first
+  if (!decided) return { ok: false, status: 409, code: "JARVIS_NOT_WAITING", message: "This step is not waiting for approval." };
   await repo.updateJob(job.id, { state: "EXECUTING" });
   await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: input.approve ? "approved" : "declined", detail: { inputDigest: step.inputDigest } });
   return { ok: true };
@@ -414,10 +428,12 @@ export async function resolveUncertain(
   if (!step) return { ok: false, status: 404, code: "JARVIS_STEP_NOT_FOUND", message: "Step not found." };
   if (step.status !== "uncertain") return { ok: false, status: 409, code: "JARVIS_NOT_UNCERTAIN", message: "This step is not waiting for a check." };
   const note = input.happened ? "The owner checked: it happened." : "The owner checked: it did not happen.";
-  await repo.updateStep(
+  const settled = await repo.updateStep(
     step.id,
-    input.happened ? { status: "succeeded", verified: true, verification: note, finishedAt: input.now } : { status: "failed", error: note, finishedAt: input.now }
+    input.happened ? { status: "succeeded", verified: true, verification: note, finishedAt: input.now } : { status: "failed", error: note, finishedAt: input.now },
+    "uncertain"
   );
+  if (!settled) return { ok: false, status: 409, code: "JARVIS_NOT_UNCERTAIN", message: "This step is not waiting for a check." };
   const transcript = [...job.transcript, { role: "tool" as const, tool_call_id: step.toolCallId, content: JSON.stringify(input.happened ? { result: note } : { error: note }) }];
   await repo.updateJob(job.id, { transcript, state: "OBSERVING", outcome: null });
   await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: "uncertain_resolved", detail: { happened: input.happened } });
@@ -468,8 +484,13 @@ export class DrizzleJobRepository implements JobRepository {
     return (await this.db.select().from(jarvisJobSteps).where(eq(jarvisJobSteps.jobId, jobId)).orderBy(asc(jarvisJobSteps.seq))).map(toStep);
   }
 
-  async updateStep(id: string, patch: StepPatch) {
-    await this.db.update(jarvisJobSteps).set(patch).where(eq(jarvisJobSteps.id, id));
+  async updateStep(id: string, patch: StepPatch, whenStatus?: StepStatus) {
+    const rows = await this.db
+      .update(jarvisJobSteps)
+      .set(patch)
+      .where(whenStatus ? and(eq(jarvisJobSteps.id, id), eq(jarvisJobSteps.status, whenStatus)) : eq(jarvisJobSteps.id, id))
+      .returning({ id: jarvisJobSteps.id });
+    return rows.length > 0;
   }
 
   async activeJobIds() {

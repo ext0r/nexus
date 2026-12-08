@@ -55,9 +55,10 @@ export class InMemoryJobRepository implements JobRepository {
     return structuredClone(this.steps.filter((s) => s.jobId === jobId).sort((a, b) => a.seq - b.seq));
   }
 
-  async updateStep(id: string, patch: Partial<StepRecord>) {
-    const s = this.steps.find((x) => x.id === id);
+  async updateStep(id: string, patch: Partial<StepRecord>, whenStatus?: StepRecord["status"]) {
+    const s = this.steps.find((x) => x.id === id && (!whenStatus || x.status === whenStatus));
     if (s) Object.assign(s, structuredClone(patch));
+    return !!s;
   }
 
   async activeJobIds() {

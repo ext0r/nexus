@@ -7,7 +7,7 @@ import { InMemoryJarvisRepository } from "../../../test/in-memory-jarvis-reposit
 import { InMemoryJobRepository, InMemoryPermissionStore } from "../../../test/in-memory-jarvis-jobs.js";
 import { InMemoryNotificationRepository } from "../../../test/in-memory-notification-repository.js";
 import { ModelGatewayError, type CompletionRequest, type CompletionResult, type ModelGateway, type ToolCall } from "../gateway.js";
-import { JobRunner, resolveUncertain } from "../jobs.js";
+import { decideStep, JobRunner, resolveUncertain } from "../jobs.js";
 import { PermissionEngine } from "../permissions.js";
 import { acceptsFreeformCommand, ToolRegistry, type JarvisTool } from "../tools.js";
 
@@ -160,6 +160,31 @@ describe("Jarvis Jobs", () => {
     expect(t.runs.add_note).toBeUndefined();
     expect(await t.job(id)).toMatchObject({ state: "COMPLETED" });
     expect(lastToolMessage(await t.job(id))).toContain("it happened");
+  });
+
+  it("tells the model a change's result when a crash lost the transcript write, without running it again", async () => {
+    const t = setup(["Added it, sir."]);
+    const id = (await t.repo.createJob({ userId: "u1", objective: "x", conversationId: null, transcript: [{ role: "user", content: "x" }] })).id;
+    const job = (await t.repo.getJob(id))!;
+    const [step] = await t.repo.addSteps(job, [{ seq: 0, toolId: "add_note", toolCallId: "c1", input: { text: "milk" }, inputDigest: "d", idempotencyKey: `${id}:0`, sideEffect: true }], {
+      transcript: [...job.transcript, { role: "assistant", content: null, tool_calls: [call("add_note", { text: "milk" }, "c1")] }]
+    });
+    t.notes.push("milk"); // it happened, and the step row says so, but the transcript never heard
+    await t.repo.updateStep(step!.id, { status: "succeeded", result: { ok: true }, verified: true, verification: "Note is in the list." });
+    await t.runner.advance(id);
+    expect(t.runs.add_note).toBeUndefined();
+    const sent = t.gateway.requests[0]!.messages;
+    expect(sent.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1", content: expect.stringContaining("Note is in the list.") });
+    expect((await t.job(id)).state).toBe("COMPLETED");
+  });
+
+  it("an approval that arrives after the expiry sweep is refused", async () => {
+    const t = setup([[call("add_note", { text: "milk" })]]);
+    const id = await t.start();
+    const [step] = await t.repo.listSteps(id);
+    await t.repo.expireApprovals(new Date(Date.now() + 16 * 60_000));
+    expect(await decideStep(t.repo, { userId: "u1", jobId: id, stepId: step!.id, approve: true, inputDigest: step!.inputDigest, now: new Date() })).toMatchObject({ ok: false, status: 409 });
+    expect((await t.repo.listSteps(id))[0]!.status).toBe("expired");
   });
 
   it("re-runs a read step that was interrupted", async () => {
