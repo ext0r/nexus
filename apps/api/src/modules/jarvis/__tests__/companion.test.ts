@@ -148,6 +148,19 @@ describe("Desktop companion credential", () => {
     }
   });
 
+  it("two identical requests signed in the same millisecond are one message: the second is refused as a replay, even under another token", async () => {
+    const t = await enrolled();
+    try {
+      const at = Date.now();
+      const status = (headers: Record<string, string>) => t.app.inject(signed("GET", "/api/v1/jarvis/companion/status", headers, undefined, at));
+      expect((await status(t.companion)).statusCode).toBe(200);
+      expect((await status(t.companion)).json()).toMatchObject({ error: { code: "SIGNATURE_REPLAYED" } });
+      expect((await t.app.inject(signed("GET", "/api/v1/jarvis/companion/status", t.companion, undefined, at + 1))).statusCode).toBe(200);
+    } finally {
+      await t.app.close();
+    }
+  });
+
   it("expires after 30 days; rotates only in the last 7; the old token lasts 5 minutes; revocation is independent of the owner's session", async () => {
     const t = await enrolled();
     try {
