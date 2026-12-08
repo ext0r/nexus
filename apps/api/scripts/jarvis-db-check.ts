@@ -12,6 +12,8 @@ import { DrizzleJobRepository } from "../src/modules/jarvis/jobs.js";
 import { DrizzleMemoryStore, MemoryService } from "../src/modules/jarvis/memory.js";
 import { DrizzleSkillRepository, resolveSkill } from "../src/modules/jarvis/skills.js";
 import { ToolRegistry } from "../src/modules/jarvis/tools.js";
+import { CompanionCommandService } from "../src/modules/jarvis/companion-service.js";
+import { deviceTools } from "../src/modules/jarvis/device-tools.js";
 import { DrizzleQuotaStore } from "../src/modules/jarvis/quota.js";
 import { FakeEmbedder } from "../src/test/in-memory-jarvis-memory.js";
 
@@ -152,6 +154,31 @@ assert.equal(await authA.findDeviceByTokenHash("h-old"), null); ok("the old toke
 assert.equal(await authA.rotateDeviceToken(comp.id, { presentedHash: "h-old", tokenHash: "h-x", tokenExpiresAt: new Date(), previousValidUntil: grace }), false); ok("a superseded token can not rotate again");
 await authA.revokeDevice(comp.id, userId, new Date());
 assert.equal(await authA.findDeviceByTokenHash(winner), null); ok("revoked: the current token is refused too");
+
+// D3, migration 0019: the machine key and the owner's switch, on real SQL
+const keyed = await authA.createDevice({ userId, name: "Keyed PC", platform: "windows_companion", deviceFingerprint: "keyed-0001", tokenHash: "h-keyed", scopes: ["companion:desktop"], tokenExpiresAt: new Date(Date.now() + 86_400_000), publicKey: "MFkw-test-key" });
+assert.equal((await authB.findDeviceByTokenHash("h-keyed"))?.publicKey, "MFkw-test-key"); ok("devices.public_key is stored and read back");
+assert.equal((await authB.findUserById(userId))?.companionDisabled, false); ok("users.companion_disabled defaults to false for existing rows");
+await authA.setCompanionDisabled(userId, true);
+assert.equal((await authB.findUserById(userId))?.companionDisabled, true); ok("the owner's switch is durable and seen by another process");
+await authA.setCompanionDisabled(userId, false);
+
+// D3: the socket and HTTPS are two callers of one service; from two pools at once they never share a command
+const svcSocket = new CompanionCommandService({ commands: ca, jobs, tools: new ToolRegistry(deviceTools()), enqueue: async () => {} });
+const svcHttps = new CompanionCommandService({ commands: cb, jobs: new DrizzleJobRepository(second.db), tools: new ToolRegistry(deviceTools()), enqueue: async () => {} });
+const shared = await jobs.createJob({ userId, objective: "shared queue", conversationId: null, transcript: [] });
+const sharedSteps = await jobs.addSteps(shared, Array.from({ length: 8 }, (_, i) => ({ seq: i, toolId: "pc_disk_usage", toolCallId: `s${i}`, input: {}, inputDigest: "d", idempotencyKey: `${shared.id}:${i}`, sideEffect: false })), {});
+for (const st of sharedSteps) await ca.dispatch({ userId, deviceId: keyed.id, jobId: shared.id, stepId: st.id, key: st.idempotencyKey, kind: "pc_disk_usage", input: {} }, new Date());
+assert.equal(await cb.hasPending(keyed.id), true); ok("hasPending sees the queue from another process");
+const both = await Promise.all([svcSocket.poll(keyed.id), svcHttps.poll(keyed.id), svcSocket.poll(keyed.id), svcHttps.poll(keyed.id)]);
+const delivered = both.flat().map((c) => c.id);
+assert.equal(delivered.length, 8); assert.equal(new Set(delivered).size, 8); ok("socket and HTTPS polling at once from 2 pools: 8 commands, each delivered once");
+const one = both.flat()[0]!;
+await svcSocket.ack(keyed.id, one.id, one.attempt);
+const starts = await Promise.allSettled([svcSocket.start(keyed.id, one.id, one.attempt), svcHttps.start(keyed.id, one.id, one.attempt)]);
+assert.ok(starts.some((r) => r.status === "fulfilled"));
+const [row] = await db.select().from(jarvisDeviceCommands).where(eq(jarvisDeviceCommands.id, one.id));
+assert.equal(row!.state, "executing"); assert.equal(row!.attempts, one.attempt); ok("start racing over both transports: one executing row, same delivery");
 
 await second.close();
 await close();
