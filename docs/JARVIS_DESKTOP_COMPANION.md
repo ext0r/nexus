@@ -1,6 +1,6 @@
 # Jarvis desktop companion
 
-**Status (2026-12-08): D1 built and integration-tested. The D2 server side is built and tested; the D2 desktop side is not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
+**Status (2026-12-08): D1 and D2 are built and integration-tested on a throwaway stack. D3–D6 are not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
 ## Progress
 
@@ -11,7 +11,7 @@
 | **D1 desktop** | Built: Ask → Jarvis chat on server history (voice stays Classic); Jobs view with live server state, Pause/Resume/Cancel/Stop all; approval cards; tray notifications; Settings switch back to Classic | `main` `10a1e65` |
 | D2 server: companion credential | Built and tested. Enrol with a fresh 2FA code (locks after wrong codes); `companion:desktop` only on `/jarvis/companion/*` (403 on 25 owner and agent routes); bound to the machine (`X-Nexus-Device-Id`); 30 days, rotation in the last 7 with a 5-minute grace; revoke in the Security Center; kill switch `JARVIS_COMPANION_ENABLED` (default off) | `server` `99b9ee5`, `cecf7b3`, migration 0017 |
 | D2 server: command protocol | Built and tested (in-memory protocol tests, plus Postgres races with two pools) | `server`, migration 0018 |
-| D2 desktop: enrollment UI, DPAPI credential, journal, agent, master switch, emergency stop | Not started | |
+| D2 desktop: enrollment UI, DPAPI credential, journal, agent, master switch, emergency stop | Built and tested (11 agent unit tests, plus an end-to-end test against a throwaway API). The Settings card and tray item were compiled but never displayed on screen. | `main` `59d7213` |
 | D3 WebSocket (polling today: 5 s while a Job is unfinished, 30 s otherwise) | Not started | |
 | D4–D6 vision step, named commands, keyboard/mouse | Not started | |
 
@@ -103,6 +103,63 @@
 | Independent revocation | Listed in the Security Center as its own device; revoking it does not sign the owner out, and signing out does not revoke it. Revocation is checked on every request (no cache). |
 | Storage | DPAPI, current user, entropy `Nexus.Tray.Companion.v1`, in `%LOCALAPPDATA%\Nexus\companion.bin`; written atomically like the session file. |
 | Audit | Enroll, rotate, revoke and every use failure write `security_audit` rows, as pairing does today. |
+
+## D2 test record (2026-12-08)
+
+**Server (vitest).** 188 tests pass. New in D2:
+- `companion.test.ts`, 6 tests:
+  - a companion token gets 403 on 25 routes across every owner and agent group;
+  - it is bound to the machine;
+  - enrolment needs 2FA and a fresh code, a code works once (also across sign-in), and wrong codes lock it;
+  - pairing can not mint one;
+  - 30-day expiry, rotation, 5-minute grace;
+  - revoking the owner's session leaves the credential working; revoking the credential leaves the owner signed in;
+  - the kill switch.
+- `device-commands.test.ts`, 7 tests:
+  - one delivery per command; another PC can not see or touch it;
+  - approval card names the PC; read-back verification;
+  - no enrolled PC means no command;
+  - a lost lease is delivered again under the same key; an executing command that goes silent becomes uncertain and is never delivered again; a late confirmed result settles it;
+  - cancel and emergency stop refuse to start, and a running action is waited for;
+  - pause and resume do not re-plan;
+  - decline and reconcile;
+  - a dry run never reaches the PC.
+
+**Postgres** (`scripts/jarvis-db-check.ts`, throwaway container, migrations 0000–0018). All pass:
+- one command per step when dispatching twice at once;
+- 8 concurrent polls from 2 pools deliver each of 10 commands exactly once;
+- `/start` racing cancel: one wins;
+- two results for one key: one is recorded;
+- sweep.
+
+**Desktop (xunit).** 78 pass:
+- `CompanionAgentTests`, 11 tests:
+  - runs once; a duplicate delivery is never run again;
+  - after a crash mid-action it reconciles instead of running;
+  - a finished but unreported result is sent after a restart;
+  - with control off it declines;
+  - an unlisted command is declined;
+  - a refused start runs nothing;
+  - a 401 surfaces;
+  - rotation;
+  - a torn journal line is ignored;
+  - its own allowlist.
+
+**End to end** (throwaway `jit-*` stack on the VPS, Qwen only, companion enabled). The 8 D1 integration tests pass. Then `CompanionIntegrationTests.EnrollRunRefuseAndRevoke` passes in 27 s:
+- enrolment is refused before 2FA, then succeeds with a fresh code;
+- the expiry is 30 days;
+- another machine id gets 401; the owner's token on companion routes gets 403; the companion token on `/jarvis/jobs` gets 403;
+- a real disk read through the queue gives COMPLETED;
+- an approved `pc_open_app` with control off is declined, so nothing opens;
+- after revocation the companion gets 401 while the owner stays signed in.
+
+The database afterwards showed both commands at 1 attempt, the credential revoked, and the audit rows `companion_enrolled`, `companion_device_mismatch` and `device_revoked`. The stack was removed by name; production was unchanged.
+
+**Not proven:**
+- With Qwen, no step had a "why" sentence (`reason` was empty on the cards).
+- Settings and the tray item have never been displayed.
+- Ctrl+Alt+End is registered when the window is created. After a `--tray` start the shortcut may not be registered until the window is first shown; the tray item always works.
+- Cancel does not interrupt a running action. The two built actions finish within seconds.
 
 ## D2 command state machine (server built, 2026-12-08)
 
