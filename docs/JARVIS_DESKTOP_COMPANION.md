@@ -1,6 +1,6 @@
 # Jarvis desktop companion
 
-**Status (2026-12-08): D1–D4 are built and integration-tested on a throwaway stack. D5 and D6 are not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
+**Status (2026-12-08): D1–D5 are built and integration-tested on a throwaway stack. D6 (keyboard and mouse) is not started and needs separate approval. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
 ## Progress
 
@@ -15,7 +15,8 @@
 | D3 server: shared command service, attempt fencing, owner's runtime switch, companion WebSocket, machine key, server-side argument validation | Built and tested (see the D3 test record) | `server` `5c17ced`…`18c2cb6`, migration 0019; wire reference: [JARVIS_COMPANION_PROTOCOL.md](JARVIS_COMPANION_PROTOCOL.md) |
 | D3 desktop: machine key (DPAPI), signed calls, socket link with polling fallback, connection state in Settings, emergency stop over the live link | Built and tested (unit tests, plus an end-to-end test against a throwaway API). The Settings card was compiled but not displayed on screen. | `main` `6a85f76` |
 | D4 PC vision: approved screenshot, analysed by Claude Haiku 5.5 only | Built and tested (see the D4 test record) | `server` `8bd2e9b`, `main` `aeec4f4`; no migration |
-| D5–D6 named commands, keyboard/mouse | Not started | |
+| D5 named PC commands, plus the screenshot privacy boundary | Built and tested (see the D5 test record) | `server` `1353c82`, `8a3dbfb`; `main` `b0eeaef`, `cf41870`; no migration |
+| D6 keyboard and mouse | Not started; needs separate approval | |
 
 **D1 limits, stated plainly:**
 - Pause, cancel and Stop all take effect between steps. A tool that is already running finishes; nothing interrupts it yet.
@@ -331,9 +332,11 @@ The server's permission engine decides first; the app adds its own checks:
 
 | Capability | Level | Local rule in the app |
 |---|---|---|
-| Screenshot, list screens and windows | 1 Observe | Balloon each time |
-| Open app, media keys, open https URL | 3 at first, 4 once earned | Same validation as today |
-| Close app | 3 at first | Protected-process list |
+| Screenshot (`pc:screen`) | 3: asks each time until level 4 | Notice each time; never journalled |
+| Apps, windows, system info (`pc:read`) | **0 (off) until the owner sets 1**; then no approval | Bounded results; no notice |
+| Open app (`pc:control`) | 3 at first, 4 once earned | Notepad, Calculator, Paint only |
+| Close app (`pc:apps:manage`) | **0 (off)**; when on, **asks every time, even at 4** | Graceful only; protected-process list; id must still be that app |
+| Media (`pc:media:control`) | **0 (off)**; controls ask at 3, status is a read | Windows media session only |
 | Lock | 3 | |
 | Sleep, restart, shutdown | 3, always | 60 s warning |
 | Keyboard and mouse | 3, **approval for every session** | Rules below |
@@ -395,6 +398,91 @@ The server's permission engine decides first; the app adds its own checks:
 - The tray test `Captures_the_real_desktop_per_monitor_DPI_and_each_screen` (trait `Desktop`) reads the live desktop. It fails on a locked or headless machine; exclude it there with `--filter Category!=Desktop`.
 
 **Not done.** Vision does not authorize anything: actions after it still need their own approval and the queue (tested). The tool cannot capture a single window, only screens. The Ask page shows the answer as text; it does not show the image. All screens captured together on a wide layout give small text, so the model may say it cannot read it.
+
+## Privacy boundary for screen content (2026-12-08, before D5)
+
+**Before:** the screenshot image went only to Haiku, but its text description joined the Job. Later turns could fall back to Gemini's free tier, and memory tools could send that text to the free embedder.
+
+**Now:**
+- A Job with a succeeded `pc_screenshot` step holds private context. This is derived from the saved steps, so it survives a restart, and `GET /jobs/:id` shows `privateContext: true`.
+- From then on every planning call sends `onlyRoutes: ["anthropic:claude-haiku-5-5"]`. The gateway drops all other routes for that request, so nothing falls through.
+- If Haiku does not answer, the Job is **paused** with the reason, and nothing goes to another model. Resume tries Haiku again. A Haiku refusal still ends the Job.
+- Its memory tools (`recall_memory`, `remember`, `correct_memory`, `search_history`) are taken out of the model's tool list, and refused if called anyway. Nothing from the Job reaches the embedder or permanent memory.
+- Jobs are never written into chat messages, and nothing summarises Job transcripts in the background.
+- Jobs without a screenshot keep their normal fallback and memory.
+
+**Still outside the boundary:** window titles, app lists and media titles from D5 reads follow the Job's normal routes. They are capped (40 entries, 120 characters per title) and are not stored on the PC. They are kept in the Job's steps and transcript like any tool result. Pinning those Jobs to Haiku as well is a one-line change (`PRIVATE_CONTEXT_TOOLS` in `jobs.ts`), left for the owner to decide.
+
+Tests: `privacy.test.ts` (6, mocked providers through the real gateway and runner). End to end: the screenshot Job's model calls were all Haiku, and none of its steps after the screenshot touched memory.
+
+## D5 named PC commands (2026-12-08)
+
+Every command is a fixed tool id with a strict schema. The server checks the arguments before queueing: the validator now also enforces `pattern`, `minimum` and `maximum`. The tray checks them again in `PcCommands.Refusal`. Commands use the existing queue (lease, ack, start, result, journal, fencing), socket or polling, the master switch and the emergency stop. The PC never runs anything elevated. Results are bounded: the worst case is 8,971 bytes, under the 16 KiB socket message.
+
+| Tool | Arguments | Scope, approval | Windows API | Failure |
+|---|---|---|---|---|
+| `pc_list_running_apps` | none | `pc:read` | `EnumWindows` (visible, unowned, not cloaked, not tool windows) | — |
+| `pc_check_app_running` | `app` (pattern `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`) | `pc:read` | `Process.GetProcessesByName` | bad name refused |
+| `pc_get_active_window` | none | `pc:read` | `GetForegroundWindow` | `window: null` |
+| `pc_list_open_windows` | none | `pc:read` | as the app list, with titles | — |
+| `pc_get_system_info` | none | `pc:read` | `RuntimeInformation`, read-only registry CPU name, `GlobalMemoryStatusEx` | no machine or user names (tested) |
+| `pc_get_cpu_usage` | none | `pc:read` | `GetSystemTimes` over 1 s | — |
+| `pc_get_memory_usage` | none | `pc:read` | `GlobalMemoryStatusEx` | — |
+| `pc_disk_usage` (the brief's `pc_get_disk_usage`; kept so D2–D4 and journals stay valid) | none | `pc:read` | `DriveInfo` | — |
+| `pc_get_network_status` | none | `pc:read` | `NetworkInterface` (type and speed only) | — |
+| `pc_get_uptime` | none | `pc:read` | `Environment.TickCount64` | — |
+| `pc_close_app` | `pid` (1–2147483647), `app` (pattern) | `pc:apps:manage`, asks every time | `CloseMainWindow`; Store apps: `WM_CLOSE` to the `ApplicationFrameHost` frame | refused if the id is no longer that app, the app is protected, outside the session, Nexus itself or windowless; not closed in 8 s means "may be asking to save, nothing was forced" |
+| `pc_open_app` | `app`: notepad, calculator, paint | `pc:control`, approval | `Process.Start` with a fixed full path | unchanged |
+| `pc_get_media_status` | none | `pc:media:control` | `GlobalSystemMediaTransportControlsSessionManager` | `session: null` |
+| `pc_media_play_pause`, `pc_media_next`, `pc_media_previous` | none | `pc:media:control`, approval | the same session's `TryTogglePlayPause` and `TrySkipNext`/`Previous` (no simulated keys) | "nothing is playing", or the app refused |
+
+**Permissions.**
+- `pc:read`, `pc:apps:manage` and `pc:media:control` are off by default.
+- **Behaviour change:** `pc:read` used to default to on (level 1), so disk usage now needs the owner to switch `pc:read` on as well.
+- `alwaysAsk` keeps `pc_close_app` at approval even at level 4.
+- Revocation applies to the next call.
+- Not built: shell, scripts, arbitrary paths or processes, force kill, registry writes, credentials, security settings, elevation, file access, keyboard, mouse. A request outside the registered tools has no tool to call.
+
+**UI.** It uses the existing Jobs view and approval card: requested action, scope, input (process id and app), reversibility, status, and the PC's verified result or failure. No redesign.
+
+**Limitations.**
+- A closed Store app (Calculator) can stay suspended in the background after its window closes. The result says `exited: false`.
+- Media controls were never pressed on the real desktop, because that would change your playback. They are tested on the server, and the status was read for real.
+- Window titles are capped but follow normal routes (see above).
+- One process id per close; several instances are several approvals.
+- `pc_list_running_apps` counts only apps with a visible window.
+
+## D5 test record (2026-12-08)
+
+M = mocked model, server suite. U = tray unit test. R = real desktop on this PC (trait `Desktop`). E = end to end on the throwaway stack with the real companion and Haiku.
+
+| # | Test | Evidence |
+|---|---|---|
+| 1 | List running apps | R (17 apps with a window), E |
+| 2 | Active window | R |
+| 3 | App running | R (`explorer` yes, a made-up name no) |
+| 4–6 | Open Notepad, Calculator, Paint | R: each opened (`running: true` with its process id) |
+| 7 | Graceful close | R: Notepad, Paint, and Calculator through its frame, only processes the test started. E: Paint closed by Jarvis after approval at level 4, verified. M: "did not close, nothing forced" reaches the model |
+| 8 | Arbitrary termination refused | U: a process id that no longer matches the name; a windowless process (a hidden PING started by the test) left running; no force kill exists |
+| 9 | System processes refused | U: lsass, csrss, winlogon, explorer, MsMpEng, svchost, Nexus.Tray, and the test host itself |
+| 10 | Malformed app ids | M + U |
+| 11–15 | CPU, memory, disk, network, uptime | R; M through the queue; E (memory) |
+| 16 | Bounded output | U (worst case 8,971 bytes); R (every read under 12 KB) |
+| 17–19 | Play/pause, next, previous | M only (not pressed on the real desktop) |
+| 20 | Media status | R (a session exists, paused); M |
+| 21 | Missing permissions | M (three scopes off by default; nothing queued); E (disk read and close denied before the grant) |
+| 22 | Revoked | M |
+| 23 | Master switch off | U (declined before running, every kind); E (D2 step) |
+| 24 | No approval bypass | M + E (level 4 still asks for a close) |
+| 25 | Emergency stop | E (D3 step); U |
+| 26 | Malicious arguments, server | M (17 bad close inputs, 5 bad names, unknown fields; nothing queued) |
+| 27 | Malicious arguments, PC | U |
+| 28 | Duplicate delivery | E: every D5 command `attempts = 1`; a re-poll after the close ran nothing. Existing D2/D3 tests |
+| 29 | Uncertain not replayed | M: a started close without an outcome becomes uncertain and the Job waits for the owner |
+| 30 | D1–D4 regression | Server 246 pass, 9 skipped (live). Tray 110 pass, 9 skipped (integration), plus 7 desktop tests. Stack: 8 D1 integration tests and the companion end to end (D2, D3, D4, D5) pass |
+| 31 | Privacy boundary | `privacy.test.ts` 6 pass; E |
+
+Postgres: `jarvis-db-check` on a fresh throwaway Postgres, 40 of 40 pass. The stack database ran migrations 0000–0020; D5 adds none.
 
 ## D4 test record (2026-12-08)
 
