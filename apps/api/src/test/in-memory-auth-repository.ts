@@ -122,12 +122,14 @@ export class InMemoryAuthRepository implements AuthRepository {
     );
   }
 
-  async rotateDeviceToken(deviceId: string, input: { tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<void> {
-    const d = this.devices.find((x) => x.id === deviceId)!;
+  async rotateDeviceToken(deviceId: string, input: { presentedHash: string; tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<boolean> {
+    const d = this.devices.find((x) => x.id === deviceId && x.tokenHash === input.presentedHash && x.revokedAt === null);
+    if (!d) return false;
     d.previousTokenHash = d.tokenHash;
     d.previousTokenExpiresAt = input.previousValidUntil;
     d.tokenHash = input.tokenHash;
     d.tokenExpiresAt = input.tokenExpiresAt;
+    return true;
   }
 
   async findReusableInteractiveDevice(

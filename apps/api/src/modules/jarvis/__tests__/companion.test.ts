@@ -119,6 +119,17 @@ describe("Desktop companion credential", () => {
       expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).json()).toMatchObject({ error: { code: "TOTP_REQUIRED" } });
       await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) });
       expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC" })).statusCode).toBe(401);
+      for (let i = 0; i < 4; i++) await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC" });
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(429); // locked, even with a good code
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("enrolment accepts a fresh code once, also across sign-in and enrolment; pairing can not mint one", async () => {
+    const t = await setup();
+    try {
+      await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) });
       expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(201);
       expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(401); // replay
       const challenge = (await t.call("POST", "/api/v1/auth/login", {}, { username: "xtor", password: "StrongNexusPassword!2026" })).json<{ challengeToken: string }>();
@@ -151,6 +162,16 @@ describe("Desktop companion credential", () => {
       device.tokenExpiresAt = new Date(Date.now() - 1);
       expect((await t.call("GET", "/api/v1/jarvis/companion/status", fresh)).json()).toMatchObject({ error: { code: "DEVICE_TOKEN_EXPIRED" } });
       device.tokenExpiresAt = new Date(Date.now() + 86_400_000);
+
+      // signing the owner out (revoking the session) leaves the companion credential working
+      const sessions = (await t.call("GET", "/api/v1/security/sessions", t.owner)).json<{ sessions: Array<{ id: string }> }>().sessions;
+      const other = await t.app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "xtor", password: "StrongNexusPassword!2026" } });
+      expect(other.statusCode).toBe(200); // 2FA on: a challenge, not a session; revoke the owner's existing one instead
+      expect((await t.call("DELETE", `/api/v1/security/sessions/${sessions[0]!.id}`, t.owner)).statusCode).toBe(200);
+      expect((await t.call("GET", "/api/v1/jarvis/companion/status", fresh)).statusCode).toBe(200);
+      expect((await t.call("GET", "/api/v1/jarvis/jobs", t.owner)).statusCode).toBe(401); // the owner is signed out
+      const relog = (await t.call("POST", "/api/v1/auth/2fa/verify", {}, { challengeToken: other.json<{ challengeToken: string }>().challengeToken, code: t.code(1) })).json<{ accessToken: string }>();
+      t.owner.authorization = `Bearer ${relog.accessToken}`;
 
       expect((await t.call("DELETE", `/api/v1/security/devices/${t.deviceId}`, t.owner)).statusCode).toBe(200);
       expect((await t.call("GET", "/api/v1/jarvis/companion/status", fresh)).statusCode).toBe(401);

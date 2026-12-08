@@ -2,7 +2,7 @@ import { Type } from "@sinclair/typebox";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../../config/env.js";
 import { decryptSecret } from "../../crypto/encryption.js";
-import type { TotpReplayGuard } from "../../crypto/login-guard.js";
+import { LoginGuard, type TotpReplayGuard } from "../../crypto/login-guard.js";
 import { generateOpaqueToken, hashToken } from "../../crypto/tokens.js";
 import { matchTotpStep } from "../../crypto/totp.js";
 import { AppHttpError } from "../../errors/http-error.js";
@@ -26,6 +26,8 @@ export function registerCompanionRoutes(
   const now = deps.now ?? (() => new Date());
   const requireClient = requireScopes(deps.config, deps.authRepo, ["client:full"]);
   const requireCompanion = requireScopes(deps.config, deps.authRepo, ["companion:desktop"]);
+  // wrong codes lock enrolment the same way they lock 2FA sign-in, so a stolen session can not guess its way in
+  const guard = new LoginGuard();
   // kill switch without a deploy: JARVIS_COMPANION_ENABLED=false answers 503 before any credential is looked at
   const enabled = async () => {
     if (!deps.config.JARVIS_COMPANION_ENABLED) throw new AppHttpError(503, "COMPANION_DISABLED", "The desktop companion is turned off on this server.");
@@ -50,13 +52,18 @@ export function registerCompanionRoutes(
     async (request, reply) => {
       const userId = request.auth!.userId;
       const body = request.body as { code: string; deviceId: string; name: string };
+      const key = "enroll:" + userId;
+      const wait = guard.retryAfterSeconds(key);
+      if (wait > 0) throw new AppHttpError(429, "ACCOUNT_LOCKED", `Too many failed attempts. Try again in ${Math.ceil(wait / 60)} minute(s).`);
       const user = await deps.authRepo.findUserById(userId);
       if (!user?.totpEnabled) throw new AppHttpError(403, "TOTP_REQUIRED", "Turn on 2FA first: enrolling the companion needs a fresh 2FA code.");
       const step = matchTotpStep(decryptSecret(user.totpSecretEnc, deps.config.NEXUS_ENCRYPTION_KEY), body.code);
       if (step === null || !deps.totpReplayGuard.accept(userId, step)) {
+        guard.recordFailure(key);
         await deps.authRepo.appendSecurityEvent({ actorType: "user", actorId: userId, eventType: "companion_enroll_failed", ipAddress: request.ip });
         throw new AppHttpError(401, "INVALID_TOTP_CODE", "Invalid or already used 2FA code.");
       }
+      guard.reset(key);
       // one companion credential per machine: enrolling again replaces the old one
       for (const d of await deps.authRepo.listDevicesByUser(userId)) {
         if (d.platform === "windows_companion" && d.deviceFingerprint === body.deviceId && d.revokedAt === null) await deps.authRepo.revokeDevice(d.id, userId, now());
@@ -80,7 +87,9 @@ export function registerCompanionRoutes(
     const left = (device.tokenExpiresAt?.getTime() ?? 0) - now().getTime();
     if (left > COMPANION_ROTATE_DAYS * DAY) throw new AppHttpError(409, "COMPANION_ROTATE_TOO_EARLY", `Rotation opens ${COMPANION_ROTATE_DAYS} days before expiry.`);
     const t = issue();
-    await deps.authRepo.rotateDeviceToken(device.id, { tokenHash: t.tokenHash, tokenExpiresAt: t.expiresAt, previousValidUntil: new Date(now().getTime() + COMPANION_GRACE_MS) });
+    // conditional on the presented token: two rotations racing can not both win
+    const rotated = await deps.authRepo.rotateDeviceToken(device.id, { presentedHash: presented, tokenHash: t.tokenHash, tokenExpiresAt: t.expiresAt, previousValidUntil: new Date(now().getTime() + COMPANION_GRACE_MS) });
+    if (!rotated) throw new AppHttpError(409, "COMPANION_TOKEN_SUPERSEDED", "This token was already rotated; use the new one.");
     await deps.authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "companion_rotated", ipAddress: request.ip });
     return { token: t.token, expiresAt: t.expiresAt.toISOString() };
   });

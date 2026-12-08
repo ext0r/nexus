@@ -108,7 +108,8 @@ export interface AuthRepository {
   findDeviceById(deviceId: string): Promise<DeviceRecord | null>;
   /** the current token, or the previous one while its post-rotation grace lasts */
   findDeviceByTokenHash(tokenHash: string): Promise<DeviceRecord | null>;
-  rotateDeviceToken(deviceId: string, input: { tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<void>;
+  /** false when the presented token is no longer the current one */
+  rotateDeviceToken(deviceId: string, input: { presentedHash: string; tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<boolean>;
   findReusableInteractiveDevice(
     userId: string,
     platform: DevicePlatform,
@@ -272,11 +273,13 @@ export class DrizzleAuthRepository implements AuthRepository {
     return row ?? null;
   }
 
-  async rotateDeviceToken(deviceId: string, input: { tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<void> {
-    await this.db
+  async rotateDeviceToken(deviceId: string, input: { presentedHash: string; tokenHash: string; tokenExpiresAt: Date; previousValidUntil: Date }): Promise<boolean> {
+    const rows = await this.db
       .update(devices)
       .set({ previousTokenHash: sql`${devices.tokenHash}`, previousTokenExpiresAt: input.previousValidUntil, tokenHash: input.tokenHash, tokenExpiresAt: input.tokenExpiresAt })
-      .where(eq(devices.id, deviceId));
+      .where(and(eq(devices.id, deviceId), eq(devices.tokenHash, input.presentedHash), isNull(devices.revokedAt)))
+      .returning({ id: devices.id });
+    return rows.length > 0;
   }
 
   async findReusableInteractiveDevice(
