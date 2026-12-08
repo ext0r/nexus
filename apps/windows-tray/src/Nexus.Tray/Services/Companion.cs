@@ -171,14 +171,21 @@ public interface ICommandExecutor
 public sealed class LocalExecutor : ICommandExecutor
 {
     // app name -> program to launch and the process that proves it opened (Windows 11 launches Store apps through stubs)
+    // full paths, never a PATH or working-directory lookup; Paint is a Store app reached through its execution alias
     public static readonly IReadOnlyDictionary<string, (string Exe, string Process)> Apps = new Dictionary<string, (string, string)>
     {
-        ["notepad"] = ("notepad.exe", "Notepad"),
-        ["calculator"] = ("calc.exe", "CalculatorApp"),
-        ["paint"] = ("mspaint.exe", "mspaint")
+        ["notepad"] = (Path.Combine(Environment.SystemDirectory, "notepad.exe"), "Notepad"),
+        ["calculator"] = (Path.Combine(Environment.SystemDirectory, "calc.exe"), "CalculatorApp"),
+        ["paint"] = (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "mspaint.exe"), "mspaint")
     };
 
-    public string? Refusal(string kind, JsonElement input) => kind switch
+    private static bool Elevated()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    public string? Refusal(string kind, JsonElement input) => Elevated() ? "Nexus is running as administrator; Jarvis never acts elevated" : kind switch
     {
         "pc_disk_usage" => null,
         "pc_open_app" => input.TryGetProperty("app", out var a) && a.ValueKind == JsonValueKind.String && Apps.ContainsKey(a.GetString()!) ? null : "That app is not on this PC's allowlist",
@@ -316,6 +323,7 @@ public sealed class CompanionAgent : IDisposable
             try { outcome = await _executor.RunAsync(cmd.Kind, cmd.Input, timeout.Token); }
             catch (Exception ex) { outcome = new CommandOutcome(false, null, ex.Message); }
         }
+        if (outcome.Error is { Length: > 900 }) outcome = outcome with { Error = outcome.Error[..900] }; // the server takes at most 1000
         var result = outcome.Result is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(outcome.Result);
         _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "finished", outcome.Ok, result, outcome.Error));
         if (cmd.Kind != "pc_disk_usage") _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
@@ -332,9 +340,10 @@ public sealed class CompanionAgent : IDisposable
                 await _api.ReconcileAsync(e.Id, "started", null, ct); // it may have run: the owner decides
             else return;
         }
-        catch (NexusApiException ex) when (ex.Status is 404 or 409)
+        catch (NexusApiException ex) when (ex.Status is >= 400 and < 500 and not 401)
         {
-            // the server already settled it differently (or forgot it); the journal keeps what happened here
+            // settled differently, forgotten, or refused as malformed: retrying the same report would block every later
+            // command, so stop here; the journal keeps what happened on this PC
         }
         _journal.Write(e with { State = "reported" });
     }

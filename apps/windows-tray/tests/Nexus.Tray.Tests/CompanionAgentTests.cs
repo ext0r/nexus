@@ -18,6 +18,7 @@ public sealed class CompanionAgentTests : IDisposable
         public readonly List<string> Calls = new();
         public bool RefuseStart;
         public int StartStatus = 409;
+        public int ResultStatus;
         public DateTimeOffset RotateFrom = DateTimeOffset.UtcNow.AddDays(20);
 
         public Task<IReadOnlyList<CompanionCommand>> PollAsync(CancellationToken ct) { Calls.Add("poll"); return Task.FromResult<IReadOnlyList<CompanionCommand>>(Polls.Count > 0 ? Polls.Dequeue() : new()); }
@@ -27,7 +28,11 @@ public sealed class CompanionAgentTests : IDisposable
             Calls.Add("start " + id);
             return RefuseStart ? Task.FromException(new NexusApiException(StartStatus, "COMMAND_CANCELLED", "do not start")) : Task.CompletedTask;
         }
-        public Task ResultAsync(string id, CommandOutcome o, CancellationToken ct) { Calls.Add($"result {id} {o.Ok}"); return Task.CompletedTask; }
+        public Task ResultAsync(string id, CommandOutcome o, CancellationToken ct)
+        {
+            Calls.Add($"result {id} {o.Ok}");
+            return ResultStatus > 0 ? Task.FromException(new NexusApiException(ResultStatus, "BAD", "rejected")) : Task.CompletedTask;
+        }
         public Task DeclineAsync(string id, string reason, CancellationToken ct) { Calls.Add($"decline {id} {reason}"); return Task.CompletedTask; }
         public Task<string> ReconcileAsync(string id, string journal, CommandOutcome? o, CancellationToken ct) { Calls.Add($"reconcile {id} {journal}"); return Task.FromResult("uncertain"); }
         public Task<CompanionStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new CompanionStatus("d", "PC", RotateFrom.AddDays(7), RotateFrom));
@@ -151,6 +156,21 @@ public sealed class CompanionAgentTests : IDisposable
         agent.Rotated += r => got = r;
         await agent.RunOnceAsync(default);
         Assert.Equal("nx_dev_new", got?.Token);
+    }
+
+    [Fact]
+    public async Task A_rejected_report_does_not_block_later_commands()
+    {
+        var (agent, api, exec) = Make();
+        api.ResultStatus = 400;
+        api.Polls.Enqueue([Cmd("a")]);
+        await agent.RunOnceAsync(default);
+        api.ResultStatus = 0;
+        api.Polls.Enqueue([Cmd("b")]);
+        await agent.RunOnceAsync(default);
+        Assert.Equal(2, exec.Runs);
+        Assert.Equal("reported", new CommandJournal(JournalPath).Get("job:a")!.State);
+        Assert.Single(api.Calls, c => c == "result a True"); // not re-sent on every tick
     }
 
     [Fact]
