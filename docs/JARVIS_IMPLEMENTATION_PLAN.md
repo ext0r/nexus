@@ -34,6 +34,12 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
 | 16 | Completion requires verification | 2 | |
 
+### 2026-12-08: desktop decisions
+
+- Owner approved the companion architecture: shell option (a), Jarvis tasks are called **Jobs**, master switch off by default, approval for every keyboard/mouse session, mandatory emergency stop, memory and skills before broad desktop autonomy.
+- Vision checked live: Gemini and Qwen read images; GPT-6.2-sol answers 402 for image input on the free-tier key.
+- Implementation breakdown written in JARVIS_DESKTOP_COMPANION.md, waiting for review.
+
 ### 2026-12-08: desktop app audit
 
 - **Inspected:** `apps/windows-tray` on `main` at `c717d8b` (structure, theme, API client, auth and DPAPI session, remote control, voice, tests), `agents/windows-agent`, `apps/scrapped-react-app` (legacy, unused).

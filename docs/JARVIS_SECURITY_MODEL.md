@@ -43,7 +43,7 @@ Every Jarvis table has `user_id`, and every repository method takes the caller's
 
 These need the owner's decision before the related milestone. Until then the earlier decision stands.
 
-1. **Terminal and PowerShell tools.** The directive lists them. On 2026-12-06 the owner chose not to give the model arbitrary shell access, because of email prompt injection, and on 2026-12-04 chose no SSH terminal and no stored SSH credentials. Jarvis keeps allowlisted actions (as the XCC quick actions do) unless the owner changes this.
+1. **Terminal and PowerShell tools: decided 2026-12-08, option (a).** Named, allowlisted commands only, compiled into the app and the tool registry. No model-generated scripts, even with per-run approval, until the owner explicitly authorizes it. No SSH terminal and no stored SSH credentials (2026-12-04). Desktop details: [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md).
 2. **Vault.** The vault design keeps secrets away from the AI entirely. Jarvis gets no vault tool.
 3. **Voice identity.** The directive asks for an original voice and no imitation of the film. The current assistant prompt imitates the film character, and the desktop uses a community "jarvis" Piper voice. The new Jarvis prompt is original. Changing the existing voice is the owner's call.
 4. **Telephony.** No provider is picked until Puerto Rico availability, pricing and trial limits are checked. The current Infobip account is a trial that rewrites every SMS text.
