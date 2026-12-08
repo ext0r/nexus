@@ -8,6 +8,8 @@ import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
 import { createJarvisGateway } from "./modules/jarvis/gateway.js";
 import { DrizzleJobRepository, DrizzlePermissionStore, JobRunner } from "./modules/jarvis/jobs.js";
 import { PermissionEngine } from "./modules/jarvis/permissions.js";
+import { createMemoryService, DrizzleMemoryStore } from "./modules/jarvis/memory.js";
+import { memoryTools } from "./modules/jarvis/memory-tools.js";
 import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
 import { DrizzleMailRepository } from "./modules/mail/mail.repository.js";
 import { NotificationDispatcher } from "./modules/notifications/dispatcher.js";
@@ -57,12 +59,14 @@ async function main(): Promise<void> {
   });
 
   const jobs = new DrizzleJobRepository(dbClient.db);
+  const modelLog = new DrizzleJarvisRepository(dbClient.db);
+  const memory = createMemoryService(config, new DrizzleMemoryStore(dbClient.db), modelLog);
   const runner = new JobRunner({
     repo: jobs,
     gateway: createJarvisGateway(config),
-    tools: new ToolRegistry(assistantTools({ assistant, mailRepo, packageRepo, reminderRepo })),
+    tools: new ToolRegistry([...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }), ...memoryTools(memory)]),
     permissions: new PermissionEngine(new DrizzlePermissionStore(dbClient.db)),
-    modelLog: new DrizzleJarvisRepository(dbClient.db),
+    modelLog,
     publish(userId, type, payload) {
       void publisher.publish(JARVIS_EVENTS_CHANNEL, JSON.stringify({ userId, type, payload })).catch(() => {});
     }

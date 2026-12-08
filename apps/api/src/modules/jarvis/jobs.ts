@@ -197,6 +197,10 @@ export class JobRunner {
         continue;
       }
       if (steps.length >= MAX_STEPS) return this.finish(job, "FAILED", `Stopped after ${MAX_STEPS} steps without finishing.`);
+      if (steps.length === 0 && this.deps.tools.get("recall_memory") && !job.transcript.some((m) => m.role === "assistant")) {
+        await this.recallAtStart(job);
+        continue;
+      }
       if (await this.plan(job, steps)) return;
     }
   }
@@ -251,7 +255,7 @@ export class JobRunner {
 
     let result: unknown;
     try {
-      result = await withTimeout(tool.run(job.userId, step.input), tool.timeoutMs);
+      result = await withTimeout(tool.run(job.userId, step.input, { jobId: job.id, stepId: step.id, conversationId: job.conversationId }), tool.timeoutMs);
     } catch (err) {
       const message = err instanceof Error ? err.message : "The tool failed.";
       if (err instanceof ToolTimeout && tool.sideEffect) {
@@ -294,6 +298,23 @@ export class JobRunner {
     await this.deps.repo.updateJob(job.id, { state: "AWAITING_INPUT", outcome: `${step.toolId}: ${why} Check it before running the Job again.` });
     await this.deps.repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: "uncertain", detail: { why } });
     this.publish(job, "jarvis.job", { state: "AWAITING_INPUT" });
+  }
+
+  /**
+   * Before the first plan: look up what Jarvis knows about the objective, as an ordinary first step, so the lookup is
+   * permission-checked, audited and saved in the transcript (a resumed Job sees the same context).
+   */
+  private async recallAtStart(job: JobRecord): Promise<void> {
+    const input = { query: job.objective.slice(0, 500) };
+    const toolCallId = "recall_at_start";
+    await this.deps.repo.addSteps(
+      job,
+      [{ seq: 0, toolId: "recall_memory", toolCallId, input, inputDigest: inputDigest("recall_memory", input), idempotencyKey: `${job.id}:0`, sideEffect: false }],
+      {
+        state: "EXECUTING",
+        transcript: [...job.transcript, { role: "assistant", content: null, tool_calls: [{ id: toolCallId, type: "function", function: { name: "recall_memory", arguments: JSON.stringify(input) } }] }]
+      }
+    );
   }
 
   /** Returns true when the Job finished (or failed). */

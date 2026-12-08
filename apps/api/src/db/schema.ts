@@ -11,8 +11,10 @@ import {
   text,
   timestamp,
   uniqueIndex,
-  uuid
+  uuid,
+  vector
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import type {
   CarrierCode,
   ComponentStatusState,
@@ -629,7 +631,10 @@ export const jarvisMessages = pgTable(
     model: text("model"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
   },
-  (table) => [index("jarvis_messages_conversation_idx").on(table.conversationId, table.createdAt)]
+  (table) => [
+    index("jarvis_messages_conversation_idx").on(table.conversationId, table.createdAt),
+    index("jarvis_messages_fts_idx").using("gin", sql`to_tsvector('english', ${table.content})`)
+  ]
 );
 
 // One row per model request, failed ones included: which model handled what, and why a fallback happened.
@@ -743,4 +748,37 @@ export const jarvisPermissions = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [primaryKey({ columns: [table.userId, table.scope] })]
+);
+
+// Jarvis memory (M2 step 2). A correction writes a new row and points the old one at it; recall ignores superseded rows.
+export const jarvisMemories = pgTable(
+  "jarvis_memories",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    category: text("category").notNull(),
+    content: text("content").notNull(),
+    // lower-cased, punctuation-free content: the same fact saved twice is one row
+    normalized: text("normalized").notNull(),
+    // confirmed (the owner said so through the API), inferred (Jarvis wrote it), unverified (imported or doubtful)
+    status: text("status").notNull(),
+    confidence: real("confidence").notNull(),
+    entity: text("entity"),
+    // where it came from: { kind: "owner" | "conversation" | "job", conversationId?, jobId?, stepId? }
+    source: jsonb("source").notNull(),
+    // shortcut: 2048 dims exceeds pgvector's 2000-dim index limit, so recall scans exactly; fine for one owner's thousands of rows, use halfvec + HNSW past ~50k
+    embedding: vector("embedding", { dimensions: 2048 }),
+    embeddingModel: text("embedding_model"),
+    supersededBy: uuid("superseded_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    lastRecalledAt: timestamp("last_recalled_at", { withTimezone: true })
+  },
+  (table) => [
+    index("jarvis_memories_user_idx").on(table.userId, table.updatedAt),
+    uniqueIndex("jarvis_memories_active_unique").on(table.userId, table.normalized).where(sql`${table.supersededBy} is null`),
+    index("jarvis_memories_fts_idx").using("gin", sql`to_tsvector('english', ${table.content})`)
+  ]
 );

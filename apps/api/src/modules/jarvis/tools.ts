@@ -17,7 +17,16 @@ export type JarvisScope =
   | "pc:read"
   | "servers:read"
   | "reminders:read"
-  | "reminders:write";
+  | "reminders:write"
+  | "memory:read"
+  | "memory:write";
+
+/** Where a call comes from, for provenance (a memory records the Job and step that wrote it). */
+export interface ToolContext {
+  jobId?: string;
+  stepId?: string;
+  conversationId?: string | null;
+}
 
 export interface Verification {
   ok: boolean;
@@ -34,7 +43,7 @@ export interface JarvisTool {
   /** changes something outside Jarvis: needs approval at first, is checked afterwards, and is never replayed blindly */
   sideEffect: boolean;
   timeoutMs: number;
-  run(userId: string, args: Record<string, unknown>): Promise<unknown>;
+  run(userId: string, args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;
   /** reads the change back; required for every side-effect tool */
   verify?(userId: string, args: Record<string, unknown>, result: unknown): Promise<Verification>;
 }

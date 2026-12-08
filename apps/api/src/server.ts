@@ -5,6 +5,7 @@ import { buildApp } from "./app.js";
 import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
 import { DrizzleJobRepository, DrizzlePermissionStore } from "./modules/jarvis/jobs.js";
+import { DrizzleMemoryStore } from "./modules/jarvis/memory.js";
 import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
     jarvisRepo: new DrizzleJarvisRepository(dbClient.db),
     jarvisJobs: new DrizzleJobRepository(dbClient.db),
     jarvisPermissions: new DrizzlePermissionStore(dbClient.db),
+    jarvisMemoryStore: new DrizzleMemoryStore(dbClient.db),
     async enqueueJarvisJob(jobId) {
       await queues.jarvisJobsQueue.add("advance", { jobId });
     },

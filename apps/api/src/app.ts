@@ -50,6 +50,9 @@ import { registerJarvisJobRoutes } from "./modules/jarvis/jobs.routes.js";
 import type { JobRepository } from "./modules/jarvis/jobs.js";
 import type { PermissionStore } from "./modules/jarvis/permissions.js";
 import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
+import { createMemoryService, type MemoryService, type MemoryStore } from "./modules/jarvis/memory.js";
+import { memoryTools } from "./modules/jarvis/memory-tools.js";
+import { registerJarvisMemoryRoutes } from "./modules/jarvis/memory.routes.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -79,6 +82,9 @@ export interface AppDependencies {
   jarvisGateway?: ModelGateway;
   jarvisJobs?: JobRepository;
   jarvisPermissions?: PermissionStore;
+  jarvisMemoryStore?: MemoryStore;
+  /** tests pass a service with a fake embedder; production builds one from config */
+  jarvisMemory?: MemoryService;
   /** tests pass their own tools; production wraps the assistant's */
   jarvisTools?: ToolRegistry;
   /** hands a Job to jarvis-worker; Jobs routes are only registered when this is set */
@@ -272,18 +278,20 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   if (deps.jarvisRepo) {
     const gateway = deps.jarvisGateway ?? createJarvisGateway(config);
-    registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat: new JarvisChat(deps.jarvisRepo, gateway) });
+    const memory = deps.jarvisMemory ?? (deps.jarvisMemoryStore ? createMemoryService(config, deps.jarvisMemoryStore, deps.jarvisRepo) : undefined);
+    registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat: new JarvisChat(deps.jarvisRepo, gateway, undefined, memory) });
     if (deps.jarvisJobs && deps.jarvisPermissions && deps.enqueueJarvisJob) {
       const tools =
         deps.jarvisTools ??
-        new ToolRegistry(
-          assistantTools({
+        new ToolRegistry([
+          ...assistantTools({
             assistant,
             ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}),
             ...(deps.packageRepo ? { packageRepo: deps.packageRepo } : {}),
             ...(deps.reminderRepo ? { reminderRepo: deps.reminderRepo } : {})
-          })
-        );
+          }),
+          ...(memory ? memoryTools(memory) : [])
+        ]);
       registerJarvisJobRoutes(app, {
         config,
         authRepo,
@@ -293,6 +301,10 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         tools,
         enqueueJob: deps.enqueueJarvisJob
       });
+      if (memory && deps.jarvisMemoryStore) {
+        const jobs = deps.jarvisJobs;
+        registerJarvisMemoryRoutes(app, { config, authRepo, memory, store: deps.jarvisMemoryStore, audit: (e) => jobs.audit(e) });
+      }
     }
   }
 

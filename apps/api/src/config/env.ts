@@ -42,6 +42,7 @@ const EnvSchema = Type.Object({
   AGENTROUTER_BASE_URL: Type.String({ minLength: 1 }),
   AGENTROUTER_API_KEY: Type.String(),
   JARVIS_VISION_ROUTES: Type.Array(Type.Object({ provider: Type.String({ minLength: 1 }), model: Type.String({ minLength: 1 }) })),
+  JARVIS_EMBEDDING_MODEL: Type.String(),
   JARVIS_LLM_TIMEOUT_MS: Type.Number({ minimum: 1000 }),
   ELEVENLABS_API_KEY: Type.String(),
   ELEVENLABS_VOICE_ID: Type.String(),
@@ -144,6 +145,8 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       envSource.JARVIS_VISION_ROUTES ||
         "openrouter:nvidia/nemotron-3.5-super-vl:free,openrouter:google/gemma-4-26b-a4b-it:free,openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,openrouter:openrouter/free"
     ),
+    // free on OpenRouter (2048 dims, checked 2026-12-08); empty turns memory embeddings off (keyword + recency only)
+    JARVIS_EMBEDDING_MODEL: envSource.JARVIS_EMBEDDING_MODEL ?? "nvidia/nemotron-3.5-embed-1b:free",
     JARVIS_LLM_TIMEOUT_MS: parseNumber(envSource.JARVIS_LLM_TIMEOUT_MS, 60_000, "JARVIS_LLM_TIMEOUT_MS"),
     ELEVENLABS_API_KEY: envSource.ELEVENLABS_API_KEY ?? "",
     ELEVENLABS_VOICE_ID: envSource.ELEVENLABS_VOICE_ID ?? "",
