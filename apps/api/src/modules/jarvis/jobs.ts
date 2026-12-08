@@ -323,6 +323,14 @@ export class JobRunner {
       return true;
     }
 
+    // what runs is exactly what was approved: a stored input changed after the decision invalidates it
+    if (step.status === "approved" && inputDigest(step.toolId, step.input) !== step.inputDigest) {
+      const error = "The action's input changed after it was approved; it did not run.";
+      await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: "approval_invalidated", detail: { reason: "input changed" } });
+      await this.complete(job, step, { status: "failed", error }, { error });
+      return false;
+    }
+
     if (tool.device) return this.dispatch(job, step, tool);
 
     await repo.updateStep(step.id, { status: "running", startedAt: this.now() });
