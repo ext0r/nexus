@@ -7,6 +7,9 @@ import { Assistant } from "./modules/assistant/assistant.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
 import { createJarvisGateway, quotaFromConfig } from "./modules/jarvis/gateway.js";
 import { DrizzleQuotaStore } from "./modules/jarvis/quota.js";
+import { DrizzleDeviceCommandStore } from "./modules/jarvis/device-commands.js";
+import { companionDeviceResolver, deviceTools } from "./modules/jarvis/device-tools.js";
+import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import { DrizzleJobRepository, DrizzlePermissionStore, JobRunner } from "./modules/jarvis/jobs.js";
 import { PermissionEngine } from "./modules/jarvis/permissions.js";
 import { createMemoryService, DrizzleMemoryStore } from "./modules/jarvis/memory.js";
@@ -63,7 +66,12 @@ async function main(): Promise<void> {
   const jobs = new DrizzleJobRepository(dbClient.db);
   const modelLog = new DrizzleJarvisRepository(dbClient.db);
   const memory = createMemoryService(config, new DrizzleMemoryStore(dbClient.db), modelLog);
-  const toolRegistry = new ToolRegistry([...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }), ...memoryTools(memory)]);
+  const toolRegistry = new ToolRegistry([
+    ...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }),
+    ...memoryTools(memory),
+    ...(config.JARVIS_COMPANION_ENABLED ? deviceTools() : [])
+  ]);
+  const commands = new DrizzleDeviceCommandStore(dbClient.db);
   const runner = new JobRunner({
     repo: jobs,
     gateway: createJarvisGateway(config, undefined, quotaFromConfig(config, new DrizzleQuotaStore(dbClient.db))),
@@ -72,6 +80,8 @@ async function main(): Promise<void> {
     toolsFor: skillToolsResolver({ repo: new DrizzleSkillRepository(dbClient.db), registry: toolRegistry }),
     permissions: new PermissionEngine(new DrizzlePermissionStore(dbClient.db)),
     modelLog,
+    commands,
+    companionDevice: companionDeviceResolver(new DrizzleAuthRepository(dbClient.db)),
     publish(userId, type, payload) {
       void publisher.publish(JARVIS_EVENTS_CHANNEL, JSON.stringify({ userId, type, payload })).catch(() => {});
     }
@@ -92,7 +102,12 @@ async function main(): Promise<void> {
       .expireApprovals(new Date())
       .then((ids) => Promise.all(ids.map(enqueue)))
       .catch((err: unknown) => console.error("Jarvis approval expiry failed:", err));
-  }, 30_000);
+    // PC commands: lost leases go back to pending, unclaimed ones expire, silent running ones become uncertain
+    void commands
+      .sweep(new Date())
+      .then((ids) => Promise.all(ids.map(enqueue)))
+      .catch((err: unknown) => console.error("Jarvis device command sweep failed:", err));
+  }, 15_000);
   expiry.unref();
 
   const shutdown = async (): Promise<void> => {

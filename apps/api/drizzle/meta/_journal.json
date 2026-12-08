@@ -127,6 +127,13 @@
       "when": 1796758197055,
       "tag": "0017_companion_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796758765696,
+      "tag": "0018_jarvis_device_commands",
+      "breakpoints": true
     }
   ]
 }

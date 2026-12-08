@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { createDbClient } from "../src/db/client.js";
 import { runMigrations } from "../src/db/migrate.js";
-import { users } from "../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { devices, jarvisDeviceCommands, users } from "../src/db/schema.js";
+import { DrizzleDeviceCommandStore } from "../src/modules/jarvis/device-commands.js";
 import { DrizzleJarvisRepository } from "../src/modules/jarvis/conversations.js";
 import { DrizzleJobRepository } from "../src/modules/jarvis/jobs.js";
 import { DrizzleMemoryStore, MemoryService } from "../src/modules/jarvis/memory.js";
@@ -84,7 +86,38 @@ await qa.block("google:test", new Date("2026-12-09T08:00:00Z"), "429 PerDay");
 const blocked = await qb.reserve("google:test", { at: new Date("2026-12-09T07:00:00Z"), tokens: 1, priority: "interactive", limits: lim });
 assert.equal(blocked.ok, false); ok("a 429 block written by one process stops the other");
 assert.equal((await qb.usage("google:test", at)).today, 15); ok("usage survives in Postgres");
-await second.close();
 
+// device commands: two pools stand in for two PC polls (or an API and a worker) racing on the same rows
+const [pc] = await db.insert(devices).values({ userId, name: "PC", platform: "windows_companion", deviceFingerprint: "pc-1", tokenHash: "h-pc-1", scopes: ["companion:desktop"] }).returning();
+const ca = new DrizzleDeviceCommandStore(db), cb = new DrizzleDeviceCommandStore(second.db);
+const cmdJob = await jobs.createJob({ userId, objective: "pc", conversationId: null, transcript: [] });
+const cmdSteps = await jobs.addSteps(cmdJob, Array.from({ length: 10 }, (_, i) => ({ seq: i, toolId: "pc_disk_usage", toolCallId: `p${i}`, input: {}, inputDigest: "d", idempotencyKey: `${cmdJob.id}:${i}`, sideEffect: false })), {});
+const now = new Date();
+const twice = await Promise.all([ca, cb].map((s) => s.dispatch({ userId, deviceId: pc.id, jobId: cmdJob.id, stepId: cmdSteps[0]!.id, key: cmdSteps[0]!.idempotencyKey, kind: "pc_disk_usage", input: {} }, now)));
+assert.equal(twice[0]!.id, twice[1]!.id); ok("dispatching one step twice at once makes one command");
+for (const s of cmdSteps.slice(1)) await ca.dispatch({ userId, deviceId: pc.id, jobId: cmdJob.id, stepId: s.id, key: s.idempotencyKey, kind: "pc_disk_usage", input: {} }, now);
+const polls = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? ca : cb).lease(pc.id, new Date(), 3)));
+const leased = polls.flat().map((c) => c.id);
+assert.equal(leased.length, 10); assert.equal(new Set(leased).size, 10); ok("8 concurrent polls from 2 pools: each of 10 commands delivered exactly once");
+const [k] = await Promise.all([ca.get(leased[0]!, pc.id)]);
+await ca.transition(k!.id, ["leased"], { state: "acknowledged" }, new Date());
+const [started, cancelled] = await Promise.all([
+  ca.transition(k!.id, ["acknowledged"], { state: "executing" }, new Date()),
+  cb.transition(k!.id, ["pending", "leased", "acknowledged"], { state: "cancelled" })
+]);
+assert.equal([started, cancelled].filter(Boolean).length, 1); ok(`start racing cancel: exactly one wins (${started ? "start" : "cancel"})`);
+const r = leased[1]!;
+await ca.transition(r, ["leased"], { state: "acknowledged" }, new Date());
+await ca.transition(r, ["acknowledged"], { state: "executing" }, new Date());
+const results = await Promise.all([ca.transition(r, ["executing", "uncertain"], { state: "succeeded" }), cb.transition(r, ["executing", "uncertain"], { state: "failed" })]);
+assert.equal(results.filter(Boolean).length, 1); ok("two results for one key at once: exactly one recorded");
+await db.update(jarvisDeviceCommands).set({ leaseExpiresAt: new Date(Date.now() - 1000) }).where(eq(jarvisDeviceCommands.state, "leased"));
+await ca.transition(leased[2]!, ["leased"], { state: "executing", leaseExpiresAt: new Date(Date.now() - 1000) });
+const swept = await Promise.all([ca.sweep(new Date()), cb.sweep(new Date())]);
+const states = (await db.select().from(jarvisDeviceCommands)).map((c: { id: string; state: string }) => [c.id, c.state]);
+const byId = Object.fromEntries(states);
+assert.equal(byId[leased[2]!], "uncertain"); assert.ok(swept.flat().includes(cmdJob.id));
+assert.equal(states.filter(([, st]: string[]) => st === "pending").length, 7); ok("sweep: lost leases back to pending, a silent running one uncertain");
+await second.close();
 await close();
 console.log("all live checks passed");

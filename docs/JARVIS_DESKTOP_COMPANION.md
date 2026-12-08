@@ -1,6 +1,6 @@
 # Jarvis desktop companion
 
-**Status (2026-12-08): D1 built and integration-tested; D2–D6 not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
+**Status (2026-12-08): D1 built and integration-tested. The D2 server side is built and tested; the D2 desktop side is not started. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
 ## Progress
 
@@ -9,7 +9,9 @@
 | Gemini quota (prerequisite) | Built. Shared Postgres cap: provisional 15/day, real quota unverified. | `server` `d4f91d7`, [provider diagnostics](JARVIS_PROVIDER_DIAGNOSTICS.md) |
 | Server for D1 | Built: Job pause/resume (between steps); approval-card fields (reason, tool, scope, reversibility from code) | `server` `743c708`, migration 0016 |
 | **D1 desktop** | Built: Ask → Jarvis chat on server history (voice stays Classic); Jobs view with live server state, Pause/Resume/Cancel/Stop all; approval cards; tray notifications; Settings switch back to Classic | `main` `10a1e65` |
-| D2 enrollment, master switch, command protocol | Not started | |
+| D2 server: companion credential | Built and tested. Enrol with a fresh 2FA code (locks after wrong codes); `companion:desktop` only on `/jarvis/companion/*` (403 on 25 owner and agent routes); bound to the machine (`X-Nexus-Device-Id`); 30 days, rotation in the last 7 with a 5-minute grace; revoke in the Security Center; kill switch `JARVIS_COMPANION_ENABLED` (default off) | `server` `99b9ee5`, `cecf7b3`, migration 0017 |
+| D2 server: command protocol | Built and tested (in-memory protocol tests, plus Postgres races with two pools) | `server`, migration 0018 |
+| D2 desktop: enrollment UI, DPAPI credential, journal, agent, master switch, emergency stop | Not started | |
 | D3 WebSocket (polling today: 5 s while a Job is unfinished, 30 s otherwise) | Not started | |
 | D4–D6 vision step, named commands, keyboard/mouse | Not started | |
 
@@ -102,41 +104,71 @@
 | Storage | DPAPI, current user, entropy `Nexus.Tray.Companion.v1`, in `%LOCALAPPDATA%\Nexus\companion.bin`; written atomically like the session file. |
 | Audit | Enroll, rotate, revoke and every use failure write `security_audit` rows, as pairing does today. |
 
-## D2 command state machine (draft for implementation, 2026-12-08)
+## D2 command state machine (server built, 2026-12-08)
 
-How the runner and the PC meet. It refines the protocol below.
+How the runner and the PC meet. It refines the protocol below. The advisor reviewed the draft, and six corrections are built in.
+Code: `device-commands.ts`, `device-tools.ts`, `companion.routes.ts` and `jobs.ts` (`dispatch`, `awaitDevice` and `cancel`). Tests: `device-commands.test.ts`, plus the Postgres races in `scripts/jarvis-db-check.ts`.
 
-**Runner.**
-- A *device tool* (`device: true` in the registry) never runs in the worker. When its step executes (after approval, if it needs one), the runner inserts one `jarvis_device_commands` row and moves the step to the new status `dispatched`. The step's idempotency key becomes the command's unique key, and the Job moves to the new waiting state `AWAITING_DEVICE`.
-- `dispatched` is not `running`: the crash rule (a running side-effect step becomes uncertain) does not apply. Pause, approve and cancel all enqueue an advance, but an advance returns at `AWAITING_DEVICE` without touching the step.
-- When the PC reports a result, the server sets the step to `succeeded` or `failed` with that result, and the Job to `OBSERVING`, then enqueues an advance. From there the transcript backfill (`closeDecidedSteps`) gives the model the tool message.
+**Runner (the one writer of step results).**
+- A *device tool* (`device: true`) never runs in the worker. When its step executes, after approval if it needs one, the runner writes one `jarvis_device_commands` row, keyed by the step's idempotency key. Writing it twice returns the same row. The step then becomes `dispatched` and the Job `AWAITING_DEVICE`.
+- **The guard is on the step, not on the Job state.** While any step is `dispatched`, an advance reads its command and plans nothing. This holds after pause and resume too, so the model is never called with an unanswered tool call.
+- `dispatched` is not `running`, so a worker restart does not make it uncertain. Pause leaves `AWAITING_DEVICE` alone.
+- The PC's routes change only the command row and enqueue the Job. The runner then records the step through the same path as every other tool: verify, audit, event, and the tool message for the model.
 
-**Command states.** Every transition is a conditional update (`WHERE state = expected`):
+**Command states.** Every transition is a conditional update (`WHERE state IN (…)`):
 
 | From | To | When |
 |---|---|---|
-| — | `pending` | runner dispatch (expires 2 min after creation if no PC picks it up) |
-| `pending` | `leased` | `/poll` by the Job's target device; lease 30 s; attempt + 1 |
-| `leased` | `pending` | lease ran out before ack (nothing ran: safe to lease again, same key) |
-| `leased` | `acknowledged` | `/ack`: the PC wrote `received` to its journal |
-| `acknowledged` | `executing` | `/start`: refused if cancelled, expired, the Job is cancelled or paused, or the lease is gone; on yes the lease extends to the tool timeout + 30 s |
-| `executing` | `succeeded` / `failed` | `/result`, accepted once per key; a repeat with the same outcome answers OK, a different one 409 |
-| `pending` / `leased` / `acknowledged` | `cancelled` | Job cancel or emergency stop; `/start` then refuses |
-| `pending` | `expired` | not picked up in 2 min (PC off, companion disabled, master switch off); step `failed`, "The PC did not pick it up" |
-| `acknowledged` / `executing` | `uncertain` | lease ran out without a result; **never re-leased**; step `uncertain`, Job `AWAITING_INPUT` (the existing owner-resolves flow) |
-| `uncertain` | `pending` / result / stays | `/reconcile` with the journal entry: `received` only → `pending` (it never ran); finished → that result; `started` without an outcome → stays uncertain for the owner |
+| — | `pending` | dispatch; it expires if not picked up within 2 min |
+| `pending` | `leased` | `/poll` by the target PC (`FOR UPDATE SKIP LOCKED`); lease 30 s; attempts + 1 |
+| `leased` / `acknowledged` | `pending` | lease ran out before `/start` said yes. Nothing ran, so it is delivered again under the same key. |
+| `leased` | `acknowledged` | `/ack` while the lease lasts; the PC journal shows `received` |
+| `acknowledged` | `executing` | `/start` while the lease lasts. Refused, and the command is cancelled, if the Job is cancelled or finished. Pause does not refuse. On yes, the lease is the tool timeout + 30 s. A repeated `/start` answers yes again, and the PC journal keeps it to one run. |
+| `executing` / `uncertain` | `succeeded` / `failed` | `/result`, once per key. The same outcome again answers OK; a different one gets 409. |
+| `leased` / `acknowledged` | `declined` | `/decline`: control is switched off, the kind is unknown, or the app is outside the PC's own allowlist. The model hears "The PC declined". |
+| `pending` / `leased` / `acknowledged` | `cancelled` | Job cancel or emergency stop |
+| `pending` | `expired` | not picked up in 2 min (PC off, companion off, control off) |
+| `executing` | `uncertain` | lease ran out without a result. **It is never delivered again.** The step becomes `uncertain` and the Job `AWAITING_INPUT`. |
 
-**Cancel and stop** refuse to start. They do not interrupt an `executing` command until an executor honours a cancellation token and a test shows it.
+**`/reconcile`.** After a PC restart, the PC sends this for every journal entry it has not finished reporting:
+- **Before `/start` said yes** (`leased` or `acknowledged`): back to `pending` with a new 2-minute window.
+- **`finished`:** that outcome, as `/result`.
+- **`received` or `refused` while `executing` or `uncertain`:** `failed`, "The PC's journal shows it never started". It is not delivered again; the model may plan it again.
+- **`started` without an outcome, or no entry, while `executing`:** `uncertain`, for the owner to resolve.
 
-**Verification** for a device change is the executor's own read-back, reported with the result: for example, the app it opened is found running, with its process id. `verify` checks that evidence and never passes without it. A read command has no side effect and no verify.
+**A late result for an uncertain step.**
+- If the owner has not resolved the step yet, the PC's report settles it. A success needs the PC's read-back to pass verify; without that, the owner still decides.
+- If the owner already resolved it, the report is kept on the command and audited as `device_result_after_owner`.
 
-**First tools (protocol proof only):** `pc_disk_usage` (read, level 1) and `pc_open_app` (change, reversible: close it). Power, screenshots-to-model and input control come later.
+**Cancel and emergency stop.**
+- They refuse to start: commands that are pending, leased or acknowledged are cancelled first, conditionally.
+- A command already `executing` is **waited for, not interrupted**. The Job shows "Cancelling: waiting for the PC to finish the action it already started" and becomes `CANCELLED` once the result or lease expiry arrives. The step keeps what really happened.
+- `/start` racing cancel was tested on Postgres with two pools: exactly one wins.
 
-**Target device:** the owner's most recently seen, unrevoked companion. With none enrolled, the tool fails with "No enrolled PC". The step records the device id at dispatch.
+**Verification, labelled "Confirmed by the PC".** This replaces the earlier sentence that called a separate screenshot step the check.
+- For a device change, the evidence is the PC's own read-back. For example, `pc_open_app` reports the process it found running, with its id.
+- `verify` passes only with that evidence. A success without it leaves the step unverified, so the Job cannot report COMPLETED.
+- A read command has no verify.
 
-**On the PC:**
-- The `CompanionAgent` polls only while it is enrolled **and** the master switch is on, so with the switch off commands expire unclaimed.
-- Its SQLite journal holds key, state and outcome. It writes `received` before ack and `started` before acting. A key already `started` is never executed again.
+**Tools (protocol proof only):**
+- `pc_disk_usage`: scope `pc:read`, read.
+- `pc_open_app`: scope `pc:control`, a change, reversible ("close it"). Allowlist: notepad, calculator, paint, explorer.
+- A scope the owner never set defaults to approval for changes; it is never allowed by default.
+- Both tools are registered only when `JARVIS_COMPANION_ENABLED=true`.
+- A skill dry run drops the device flag, so it never reaches the PC (tested).
+
+**Target PC:** chosen at plan time. It is the owner's most recently seen, enrolled, unexpired companion. Its id and name go into the step input, so the approval digest covers them and the card names the PC. With none enrolled, the step fails with "No enrolled PC", and no command is written.
+
+**Sweep:** the worker runs it every 15 s, together with approval expiry.
+
+**On the PC (next):**
+- The `CompanionAgent` polls only while it is enrolled **and** the master switch is on. With the switch off, commands expire unclaimed.
+- Its journal is keyed by command key. It writes `received` before ack and `started` before `/start`, flushed to disk before acting, then `finished` with the outcome, then `reported`.
+- A key already `started` is never executed again. No entry means unknown.
+
+**Rollback:** an older worker does not know `dispatched` or `AWAITING_DEVICE`. Before rolling the code back, cancel those Jobs:
+`UPDATE jarvis_jobs SET cancel_requested = true WHERE state = 'AWAITING_DEVICE';`
+Then let the sweep settle them, or set them `CANCELLED`.
 
 ## Command protocol (uncertain outcomes)
 
@@ -155,7 +187,7 @@ Each desktop action is a row in `jarvis_device_commands`, linked to its Job step
    - the app can not be reached: it stays `uncertain`, and the Job waits for the owner.
 6. **Cancel and emergency stop.** Cancelling sets `cancelled` on every non-final command of the Job; `/start` then refuses, and an executing action is told to stop on its next check (input sessions check every event). The emergency stop does this for all Jobs, ends input control, and the app turns its master switch off.
 
-Verification after a success (for example a screenshot showing the app opened) is a separate Job step, so "succeeded" means "the app reports it did it", and the Job reports "verified" only after that check.
+Verification of a device change is the PC's own read-back, labelled "Confirmed by the PC" (see the D2 state machine above). A success without it is not verified.
 
 ## Permissions on the desktop
 

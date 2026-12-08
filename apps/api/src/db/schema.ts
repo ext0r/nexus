@@ -864,3 +864,28 @@ export const jarvisQuotaBlocks = pgTable("jarvis_quota_blocks", {
   blockedUntil: timestamp("blocked_until", { withTimezone: true }).notNull(),
   reason: text("reason").notNull()
 });
+
+/** One desktop action of a Job step, delivered to the owner's PC (docs/JARVIS_DESKTOP_COMPANION.md, D2 state machine). */
+export const jarvisDeviceCommands = pgTable(
+  "jarvis_device_commands",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    deviceId: uuid("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id").notNull().references(() => jarvisJobs.id, { onDelete: "cascade" }),
+    stepId: uuid("step_id").notNull().unique().references(() => jarvisJobSteps.id, { onDelete: "cascade" }),
+    // the step's idempotency key: the PC's journal is keyed by it, so a command exists once and runs at most once
+    key: text("key").notNull().unique(),
+    kind: text("kind").notNull(),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    state: text("state").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    result: jsonb("result").$type<unknown>(),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_device_commands_device_idx").on(table.deviceId, table.state), index("jarvis_device_commands_state_idx").on(table.state)]
+);

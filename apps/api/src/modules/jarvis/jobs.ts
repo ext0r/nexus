@@ -5,7 +5,8 @@ import { jarvisAudit, jarvisJobs, jarvisJobSteps, jarvisPermissions } from "../.
 import type { JarvisRepository } from "./conversations.js";
 import { ModelGatewayError, type ModelGateway, type ModelMessage, type ToolCall } from "./gateway.js";
 import type { PermissionEngine, PermissionLevel, PermissionStore } from "./permissions.js";
-import type { JarvisScope, ToolRegistry } from "./tools.js";
+import type { JarvisScope, JarvisTool, ToolRegistry } from "./tools.js";
+import { COMMAND_FINAL, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
 
 export type JobState =
   | "QUEUED"
@@ -18,13 +19,17 @@ export type JobState =
   | "FAILED"
   | "PAUSED"
   | "CANCELLED"
-  | "AWAITING_INPUT";
+  | "AWAITING_INPUT"
+  /** a step runs on the PC; the Job waits for its result */
+  | "AWAITING_DEVICE";
 
 export type StepStatus =
   | "planned"
   | "awaiting_approval"
   | "approved"
   | "running"
+  /** handed to the PC as a device command; not "running", so a worker restart does not make it uncertain */
+  | "dispatched"
   | "succeeded"
   | "failed"
   | "denied"
@@ -34,7 +39,7 @@ export type StepStatus =
 
 export const TERMINAL_STATES: ReadonlySet<JobState> = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const WAITING_STATES: ReadonlySet<JobState> = new Set(["AWAITING_APPROVAL", "AWAITING_INPUT", "PAUSED"]);
-export const ACTIVE_STATES: JobState[] = ["QUEUED", "PLANNING", "EXECUTING", "OBSERVING", "VERIFYING"];
+export const ACTIVE_STATES: JobState[] = ["QUEUED", "PLANNING", "EXECUTING", "OBSERVING", "VERIFYING", "AWAITING_DEVICE"];
 
 export interface JobRecord {
   id: string;
@@ -173,6 +178,10 @@ export interface JobRunnerDeps {
   modelLog: Pick<JarvisRepository, "recordModelCalls">;
   publish?: Publish;
   now?: () => Date;
+  /** desktop commands; without it, device tools fail with "No PC" */
+  commands?: DeviceCommandStore;
+  /** the owner's PC that device steps go to: the most recently seen enrolled companion */
+  companionDevice?: (userId: string) => Promise<{ id: string; name: string } | null>;
 }
 
 /**
@@ -202,7 +211,7 @@ export class JobRunner {
       if (job.cancelRequested) return this.cancel(job);
       if (job.pauseRequested) {
         // takes effect between steps; a Job waiting for the owner keeps that state, so its pending step is not planned again
-        if (job.state !== "PAUSED" && job.state !== "AWAITING_APPROVAL" && job.state !== "AWAITING_INPUT") {
+        if (job.state !== "PAUSED" && job.state !== "AWAITING_APPROVAL" && job.state !== "AWAITING_INPUT" && job.state !== "AWAITING_DEVICE") {
           await this.deps.repo.updateJob(job.id, { state: "PAUSED" });
           this.publish(job, "jarvis.job", { state: "PAUSED" });
         }
@@ -211,6 +220,13 @@ export class JobRunner {
       if (WAITING_STATES.has(job.state)) return;
 
       const steps = await this.deps.repo.listSteps(job.id);
+
+      // a step on the PC: nothing is planned until its command settles, whatever the Job state says (e.g. after resume)
+      const dispatched = steps.find((s) => s.status === "dispatched");
+      if (dispatched) {
+        if (await this.awaitDevice(job, dispatched)) return;
+        continue;
+      }
 
       // a step left running by a crash: a read can run again, a change might already have happened
       const running = steps.find((s) => s.status === "running");
@@ -287,6 +303,8 @@ export class JobRunner {
       return true;
     }
 
+    if (tool.device) return this.dispatch(job, step, tool);
+
     await repo.updateStep(step.id, { status: "running", startedAt: this.now() });
     await repo.updateJob(job.id, { state: "EXECUTING" });
     this.publish(job, "jarvis.step", { stepId: step.id, toolId: tool.id, status: "running" });
@@ -309,6 +327,13 @@ export class JobRunner {
       return false;
     }
 
+    await this.succeeded(job, step, tool, result);
+    return false;
+  }
+
+  /** A finished action: read it back (side effects), audit, and hand the result to the model. */
+  private async succeeded(job: JobRecord, step: StepRecord, tool: JarvisTool, result: unknown): Promise<void> {
+    const { repo } = this.deps;
     let verification: { ok: boolean; evidence: string } | null = null;
     if (tool.sideEffect && tool.verify) {
       verification = await tool.verify(job.userId, step.input, result).catch((err: unknown) => ({ ok: false, evidence: `Could not check: ${err instanceof Error ? err.message : "error"}.` }));
@@ -320,6 +345,51 @@ export class JobRunner {
       { status: "succeeded", result, ...(verification ? { verified: verification.ok, verification: verification.evidence } : {}) },
       verification ? { result, verification: verification.evidence } : result
     );
+  }
+
+  /** Hands a device step to the PC. Idempotent: a crash before the step update dispatches the same command again. */
+  private async dispatch(job: JobRecord, step: StepRecord, tool: JarvisTool): Promise<boolean> {
+    const { repo, commands } = this.deps;
+    const deviceId = typeof step.input.device === "string" ? step.input.device : null;
+    if (!commands || !deviceId) {
+      await this.complete(job, step, { status: "failed", error: "No enrolled PC." }, { error: "No enrolled PC: the owner has to enroll the desktop companion first." });
+      return false;
+    }
+    const { device: _device, deviceName: _name, ...input } = step.input;
+    const cmd = await commands.dispatch({ userId: job.userId, deviceId, jobId: job.id, stepId: step.id, key: step.idempotencyKey, kind: tool.id, input }, this.now());
+    await repo.updateStep(step.id, { status: "dispatched", startedAt: this.now() });
+    await repo.updateJob(job.id, { state: "AWAITING_DEVICE" });
+    await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: "dispatched", detail: { commandId: cmd.id, deviceId } });
+    this.publish(job, "jarvis.step", { stepId: step.id, toolId: tool.id, status: "dispatched" });
+    return true;
+  }
+
+  /** The runner is the one writer of step results: the PC's report only moves the command row. Returns true to wait. */
+  private async awaitDevice(job: JobRecord, step: StepRecord): Promise<boolean> {
+    const cmd = await this.deps.commands?.forStep(step.id);
+    if (!cmd) {
+      // dispatched without a command can not happen (the command is written first); nothing ran, so plan the step again
+      await this.deps.repo.updateStep(step.id, { status: "approved", startedAt: null });
+      return false;
+    }
+    if (cmd.state === "uncertain") {
+      await this.uncertain(job, step, cmd.error ?? "The PC stopped reporting while the action was running; it may or may not have happened.");
+      return true;
+    }
+    if (!COMMAND_FINAL.has(cmd.state)) {
+      if (job.state !== "AWAITING_DEVICE") await this.deps.repo.updateJob(job.id, { state: "AWAITING_DEVICE" });
+      return true;
+    }
+    if (cmd.state === "succeeded") {
+      const tool = (await this.tools(job)).get(step.toolId);
+      if (tool) {
+        await this.succeeded(job, step, tool, cmd.result);
+        return false;
+      }
+    }
+    const error = deviceError(cmd);
+    await this.deps.repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: "executed_failed", detail: { error, command: cmd.state } });
+    await this.complete(job, step, { status: "failed", error, result: cmd.result }, { error });
     return false;
   }
 
@@ -376,6 +446,8 @@ export class JobRunner {
       return this.verifyAndFinish({ ...job, transcript }, steps, res.message.content?.trim() || "(no report)");
     }
 
+    // the target PC is fixed here, in the step input, so the approval digest covers it and the card can name it
+    const pc = calls.some((c) => tools.get(c.function.name)?.device) ? ((await this.deps.companionDevice?.(job.userId)) ?? null) : null;
     const newSteps: NewStep[] = calls.map((call, i) => {
       const seq = steps.length + i;
       const tool = tools.get(call.function.name);
@@ -387,6 +459,10 @@ export class JobRunner {
         else bad = "Tool arguments must be a JSON object.";
       } catch {
         bad = "Tool arguments were not valid JSON.";
+      }
+      if (tool?.device && !bad) {
+        if (pc) input = { ...input, device: pc.id, deviceName: pc.name };
+        else bad = "No enrolled PC: the owner has to enroll the desktop companion first.";
       }
       return {
         seq,
@@ -428,6 +504,21 @@ export class JobRunner {
   }
 
   private async cancel(job: JobRecord): Promise<void> {
+    // cancel refuses to start a PC action; one already running is waited for (it is not interrupted)
+    let waiting = false;
+    for (const s of await this.deps.repo.listSteps(job.id)) {
+      if (s.status !== "dispatched" || !this.deps.commands) continue;
+      const cmd = await this.deps.commands.forStep(s.id);
+      const now = cmd && ((await this.deps.commands.transition(cmd.id, ["pending", "leased", "acknowledged"], { state: "cancelled", error: "Cancelled by the owner before it started." })) ?? (await this.deps.commands.forStep(s.id)));
+      if (now?.state === "executing") waiting = true;
+      else if (now?.state === "succeeded") await this.deps.repo.updateStep(s.id, { status: "succeeded", result: now.result, finishedAt: this.now() });
+      else if (now?.state === "uncertain") await this.deps.repo.updateStep(s.id, { status: "uncertain", error: now.error });
+      else await this.deps.repo.updateStep(s.id, { status: now?.state === "failed" ? "failed" : "cancelled", ...(now ? { error: deviceError(now) } : {}), finishedAt: this.now() });
+    }
+    if (waiting) {
+      if (!job.outcome) await this.deps.repo.updateJob(job.id, { outcome: "Cancelling: waiting for the PC to finish the action it already started." });
+      return;
+    }
     for (const s of await this.deps.repo.listSteps(job.id)) {
       if (s.status === "planned" || s.status === "awaiting_approval" || s.status === "approved") {
         await this.deps.repo.updateStep(s.id, { status: "cancelled", finishedAt: this.now() });
@@ -437,6 +528,13 @@ export class JobRunner {
     await this.deps.repo.audit({ userId: job.userId, jobId: job.id, event: "job_cancelled" });
     this.publish(job, "jarvis.job", { state: "CANCELLED" });
   }
+}
+
+function deviceError(cmd: CommandRecord): string {
+  if (cmd.state === "expired") return "The PC did not pick the action up in time (offline, companion off, or control switched off); it did not run.";
+  if (cmd.state === "declined") return `The PC declined: ${cmd.error ?? "no reason given"}. It did not run.`;
+  if (cmd.state === "cancelled") return "Cancelled before the PC started it; it did not run.";
+  return cmd.error ?? "The action failed on the PC.";
 }
 
 export type DecideResult = { ok: true } | { ok: false; status: 404 | 409 | 410; code: string; message: string };
@@ -479,23 +577,25 @@ export async function decideStep(
  */
 export async function resolveUncertain(
   repo: JobRepository,
-  input: { userId: string; jobId: string; stepId: string; happened: boolean; now: Date }
+  input: { userId: string; jobId: string; stepId: string; happened: boolean; now: Date; note?: string; result?: unknown }
 ): Promise<DecideResult> {
   const job = await repo.getJob(input.jobId, input.userId);
   if (!job) return { ok: false, status: 404, code: "JARVIS_JOB_NOT_FOUND", message: "Job not found." };
   const step = (await repo.listSteps(job.id)).find((s) => s.id === input.stepId);
   if (!step) return { ok: false, status: 404, code: "JARVIS_STEP_NOT_FOUND", message: "Step not found." };
   if (step.status !== "uncertain") return { ok: false, status: 409, code: "JARVIS_NOT_UNCERTAIN", message: "This step is not waiting for a check." };
-  const note = input.happened ? "The owner checked: it happened." : "The owner checked: it did not happen.";
+  const note = input.note ?? (input.happened ? "The owner checked: it happened." : "The owner checked: it did not happen.");
   const settled = await repo.updateStep(
     step.id,
-    input.happened ? { status: "succeeded", verified: true, verification: note, finishedAt: input.now } : { status: "failed", error: note, finishedAt: input.now },
+    input.happened
+      ? { status: "succeeded", verified: true, verification: note, finishedAt: input.now, ...(input.result !== undefined ? { result: input.result } : {}) }
+      : { status: "failed", error: note, finishedAt: input.now },
     "uncertain"
   );
   if (!settled) return { ok: false, status: 409, code: "JARVIS_NOT_UNCERTAIN", message: "This step is not waiting for a check." };
   const transcript = [...job.transcript, { role: "tool" as const, tool_call_id: step.toolCallId, content: JSON.stringify(input.happened ? { result: note } : { error: note }) }];
   await repo.updateJob(job.id, { transcript, state: "OBSERVING", outcome: null });
-  await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: "uncertain_resolved", detail: { happened: input.happened } });
+  await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: step.toolId, event: "uncertain_resolved", detail: { happened: input.happened, by: input.note ? "device" : "owner" } });
   return { ok: true };
 }
 
@@ -573,7 +673,7 @@ export class DrizzleJobRepository implements JobRepository {
   }
 
   async requestPause(userId: string, jobId: string, pause: boolean) {
-    const unfinished = inArray(jarvisJobs.state, ["QUEUED", "PLANNING", "AWAITING_APPROVAL", "EXECUTING", "OBSERVING", "VERIFYING", "PAUSED", "AWAITING_INPUT"]);
+    const unfinished = inArray(jarvisJobs.state, ["QUEUED", "PLANNING", "AWAITING_APPROVAL", "EXECUTING", "OBSERVING", "VERIFYING", "PAUSED", "AWAITING_INPUT", "AWAITING_DEVICE"]);
     const where = and(eq(jarvisJobs.id, jobId), eq(jarvisJobs.userId, userId), unfinished);
     const rows = await this.db.update(jarvisJobs).set({ pauseRequested: pause, updatedAt: new Date() }).where(where).returning({ id: jarvisJobs.id });
     // resuming a paused Job: OBSERVING lets the runner pick up where it stopped
@@ -582,7 +682,7 @@ export class DrizzleJobRepository implements JobRepository {
   }
 
   async requestCancel(userId: string, jobId?: string) {
-    const unfinished = inArray(jarvisJobs.state, ["QUEUED", "PLANNING", "AWAITING_APPROVAL", "EXECUTING", "OBSERVING", "VERIFYING", "PAUSED", "AWAITING_INPUT"]);
+    const unfinished = inArray(jarvisJobs.state, ["QUEUED", "PLANNING", "AWAITING_APPROVAL", "EXECUTING", "OBSERVING", "VERIFYING", "PAUSED", "AWAITING_INPUT", "AWAITING_DEVICE"]);
     const rows = await this.db
       .update(jarvisJobs)
       .set({ cancelRequested: true, updatedAt: new Date() })

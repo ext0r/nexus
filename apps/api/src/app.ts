@@ -39,7 +39,9 @@ import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
 import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { TotpReplayGuard } from "./crypto/login-guard.js";
-import { registerCompanionRoutes } from "./modules/jarvis/companion.routes.js";
+import { registerCompanionCommandRoutes, registerCompanionRoutes } from "./modules/jarvis/companion.routes.js";
+import type { DeviceCommandStore } from "./modules/jarvis/device-commands.js";
+import { deviceTools } from "./modules/jarvis/device-tools.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
 import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
 import { registerSecurityRoutes } from "./routes/security.routes.js";
@@ -91,6 +93,7 @@ export interface AppDependencies {
   jarvisSkills?: SkillRepository;
   /** shared request count for capped routes (Gemini free tier) */
   jarvisQuota?: QuotaStore;
+  jarvisCommands?: DeviceCommandStore;
   /** tests pass a service with a fake embedder; production builds one from config */
   jarvisMemory?: MemoryService;
   /** tests pass their own tools; production wraps the assistant's */
@@ -300,7 +303,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
             ...(deps.packageRepo ? { packageRepo: deps.packageRepo } : {}),
             ...(deps.reminderRepo ? { reminderRepo: deps.reminderRepo } : {})
           }),
-          ...(memory ? memoryTools(memory) : [])
+          ...(memory ? memoryTools(memory) : []),
+          ...(config.JARVIS_COMPANION_ENABLED ? deviceTools() : [])
         ]);
       registerJarvisJobRoutes(app, {
         config,
@@ -314,6 +318,10 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       });
       if (deps.jarvisSkills) {
         registerJarvisSkillRoutes(app, { config, authRepo, skills: deps.jarvisSkills, jobs: deps.jarvisJobs, tools, enqueueJob: deps.enqueueJarvisJob });
+      }
+      if (deps.jarvisCommands) {
+        const enqueue = deps.enqueueJarvisJob;
+        registerCompanionCommandRoutes(app, { config, authRepo, commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id) });
       }
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;

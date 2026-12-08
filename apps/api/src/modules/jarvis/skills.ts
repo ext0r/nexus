@@ -181,6 +181,8 @@ export function narrowTools(registry: ToolRegistry, ids: string[], dryRun: boole
         run: async (_userId, args) => ({ simulated: true, note: "Dry run: this action was not performed.", tool: id, input: args })
       };
       delete stub.verify;
+      delete stub.device; // a dry run must never reach the PC
+
       return stub;
     })
   );

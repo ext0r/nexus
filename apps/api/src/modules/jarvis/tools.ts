@@ -15,6 +15,7 @@ export type JarvisScope =
   | "packages:read"
   | "packages:write"
   | "pc:read"
+  | "pc:control"
   | "servers:read"
   | "reminders:read"
   | "reminders:write"
@@ -45,6 +46,8 @@ export interface JarvisTool {
   /** for side-effect tools: how the owner can undo it, declared in code; absent = not known to be reversible */
   reversible?: string;
   timeoutMs: number;
+  /** runs on the owner's PC: the runner dispatches a device command instead of calling run */
+  device?: true;
   run(userId: string, args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;
   /** reads the change back; required for every side-effect tool */
   verify?(userId: string, args: Record<string, unknown>, result: unknown): Promise<Verification>;
