@@ -349,7 +349,7 @@ export class JobRunner {
     this.publish(job, "jarvis.job", { state: "PLANNING" });
     let res;
     try {
-      res = await this.deps.gateway.complete({ messages: [{ role: "system", content: JOB_PROMPT }, ...job.transcript], tools: tools.specs(), maxTokens: 1500 });
+      res = await this.deps.gateway.complete({ messages: [{ role: "system", content: JOB_PROMPT }, ...job.transcript], tools: tools.specs(), maxTokens: 1500, priority: job.dryRun ? "background" : "interactive" });
       await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", res.attempts);
     } catch (err) {
       if (err instanceof ModelGatewayError) await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", err.attempts);

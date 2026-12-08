@@ -9,6 +9,7 @@ import { DrizzleJobRepository } from "../src/modules/jarvis/jobs.js";
 import { DrizzleMemoryStore, MemoryService } from "../src/modules/jarvis/memory.js";
 import { DrizzleSkillRepository, resolveSkill } from "../src/modules/jarvis/skills.js";
 import { ToolRegistry } from "../src/modules/jarvis/tools.js";
+import { DrizzleQuotaStore } from "../src/modules/jarvis/quota.js";
 import { FakeEmbedder } from "../src/test/in-memory-jarvis-memory.js";
 
 const url = process.argv[2]!;
@@ -69,6 +70,21 @@ await jobs.updateStep(step!.id, { status: "awaiting_approval", approvalExpiresAt
 assert.deepEqual(await jobs.expireApprovals(new Date()), [job.id]); ok("expireApprovals");
 assert.equal(await jobs.updateStep(step!.id, { status: "approved" }, "awaiting_approval"), false); ok("a late approval can not overwrite an expiry");
 await assert.rejects(jobs.addSteps(job, [{ seq: 0, toolId: "read_inbox", toolCallId: "c2", input: {}, inputDigest: "d", idempotencyKey: `${job.id}:0`, sideEffect: false }], {})); ok("unique idempotency key");
+
+// quota: two connection pools stand in for the API and a worker, racing for the same Gemini cap
+const second = createDbClient(url) as unknown as { db: any; close: () => Promise<void> };
+const qa = new DrizzleQuotaStore(db), qb = new DrizzleQuotaStore(second.db);
+const lim = { perDay: 15, perMinute: 1000, tokensPerMinute: 10_000_000, interactiveReserve: 0.2 };
+const at = new Date("2026-12-08T20:00:00Z");
+const race = await Promise.all(Array.from({ length: 24 }, (_, i) => (i % 2 ? qa : qb).reserve("google:test", { at, tokens: 10, priority: "interactive", limits: lim })));
+assert.equal(race.filter((r) => r.ok).length, 15); ok("24 concurrent reservations from 2 pools: exactly 15 granted (cap 15)");
+const bg = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? qa : qb).reserve("google:bg", { at, tokens: 10, priority: "background", limits: lim })));
+assert.equal(bg.filter((r) => r.ok).length, 12); ok("20 concurrent background reservations: exactly 12 (80% of 15)");
+await qa.block("google:test", new Date("2026-12-09T08:00:00Z"), "429 PerDay");
+const blocked = await qb.reserve("google:test", { at: new Date("2026-12-09T07:00:00Z"), tokens: 1, priority: "interactive", limits: lim });
+assert.equal(blocked.ok, false); ok("a 429 block written by one process stops the other");
+assert.equal((await qb.usage("google:test", at)).today, 15); ok("usage survives in Postgres");
+await second.close();
 
 await close();
 console.log("all live checks passed");

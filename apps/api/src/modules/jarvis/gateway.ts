@@ -6,6 +6,7 @@
  * Retrying or falling back re-sends a prompt, never a tool action: a completion has no side effects,
  * and tools run outside the gateway, so a model switch can not replay something that already happened.
  */
+import { estimateTokens, nextPacificMidnight, type QuotaLimits, type QuotaPriority, type QuotaStore } from "./quota.js";
 
 export interface ToolCall {
   id: string;
@@ -39,6 +40,8 @@ export interface CompletionRequest {
   /** JSON-schema structured output; models that reject it are skipped like any other refusal. */
   jsonSchema?: { name: string; schema: Record<string, unknown> };
   temperature?: number;
+  /** background work (skill tests, upkeep) may not use the share of a capped route kept for the owner's own requests */
+  priority?: QuotaPriority;
 }
 
 /** Why an attempt failed, so a provider problem is never mistaken for a model answer. */
@@ -54,7 +57,8 @@ export type FailureKind =
   | "timeout"
   | "network"
   | "empty_answer"
-  | "bad_response";
+  | "bad_response"
+  | "quota_cap"; // our own cap for the route (Gemini free tier) was reached; nothing was sent
 
 export interface ModelAttempt {
   /** the route tried, provider:model, e.g. "agentrouter:gpt-6.2-sol" */
@@ -186,8 +190,14 @@ function failureFrom(posted: Posted): AttemptFailure {
   const category = err.type ?? (typeof err.code === "string" ? err.code : undefined) ?? (typeof json?.type === "string" ? json.type : undefined);
   // OpenRouter puts the upstream's own reason in metadata ("temporarily rate-limited upstream", "Google AI Studio")
   const raw = typeof err.metadata?.raw === "string" ? err.metadata.raw : "";
+  // Google lists which quota ran out (…PerDay… or …PerMinute…) and how long to wait ("27s")
+  const details = Array.isArray((err as { details?: unknown }).details) ? ((err as { details: Array<Record<string, unknown>> }).details) : [];
+  const quotaIds = details.flatMap((d) => (Array.isArray(d.violations) ? (d.violations as Array<{ quotaId?: string }>).map((v) => v.quotaId) : [])).filter(Boolean);
+  const delay = details.map((d) => (typeof d.retryDelay === "string" ? Number.parseFloat(d.retryDelay) : NaN)).find((n) => Number.isFinite(n));
+  const retryAt = delay !== undefined ? Date.now() + delay * 1000 : posted.retryAt;
   const upstream = err.metadata?.provider_name ? ` [${err.metadata.provider_name}]` : "";
-  const text = `HTTP ${status}${category ? ` ${category}` : ""}: ${err.message ?? "request failed"}${raw ? ` (${raw.slice(0, 160)})` : ""}${upstream}`.slice(0, 400);
+  const quota = quotaIds.length ? ` [quota: ${[...new Set(quotaIds)].join(", ")}]` : "";
+  const text = `HTTP ${status}${category ? ` ${category}` : ""}: ${(err.message ?? "request failed").slice(0, 200)}${raw ? ` (${raw.slice(0, 160)})` : ""}${upstream}${quota}`.slice(0, 500);
   const kind: FailureKind =
     category === "unauthorized_client_error" ? "unauthorized_client"
     : status === 401 || status === 403 ? "auth"
@@ -196,7 +206,7 @@ function failureFrom(posted: Posted): AttemptFailure {
     : status >= 500 ? "unavailable"
     : "rejected";
   // 429 is not retried on the same route: free models have a daily allowance and a retry only spends it
-  return new AttemptFailure(text, status >= 500, kind, status, posted.retryAt);
+  return new AttemptFailure(text, status >= 500, kind, status, retryAt);
 }
 
 function nonEmpty(answer: ProviderAnswer, finish: string | undefined): ProviderAnswer {
@@ -365,6 +375,8 @@ export interface RoutedGatewayOptions {
   retries?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** routes with a request quota ("google:gemini-4-hydrogen"): reserved in a shared store before every attempt, never retried */
+  quota?: { store: QuotaStore; limits: Record<string, QuotaLimits> };
 }
 
 export const hasImage = (req: CompletionRequest): boolean =>
@@ -411,14 +423,28 @@ export class RoutedGateway implements ModelGateway {
         attempts.push({ model: name, ok: false, error: `skipped: rate limited until ${new Date(until).toISOString()}`, errorKind: "rate_limited", latencyMs: 0, ...tag });
         continue;
       }
-      for (let tryNo = 0; tryNo <= retries; tryNo++) {
+      const limits = this.opts.quota?.limits[name];
+      // a capped route is never retried: a 503 may still count against the quota, and the next route can answer instead
+      for (let tryNo = 0; tryNo <= (limits ? 0 : retries); tryNo++) {
         const started = now();
+        let reservation: string | null = null;
+        if (limits) {
+          const reserved = await this.opts.quota!.store
+            .reserve(name, { at: new Date(now()), tokens: estimateTokens(req), priority: req.priority ?? "interactive", limits })
+            .catch(() => ({ ok: false as const, reason: "quota store unavailable, so nothing was sent (fail closed)" }));
+          if (!reserved.ok) {
+            attempts.push({ model: name, ok: false, error: `skipped: ${reserved.reason}`, errorKind: "quota_cap", latencyMs: 0, ...tag });
+            break;
+          }
+          reservation = reserved.id;
+        }
         try {
           const { message, usage, returnedModel, upstream } = await provider.once(route.model, req);
           if (image && !this.readsImages(route.model, returnedModel)) {
             throw new AttemptFailure(`answered by ${returnedModel ?? "an unnamed model"}, which is not a known vision model`, false, "rejected", 200);
           }
           attempts.push({ model: name, ok: true, httpStatus: 200, latencyMs: now() - started, ...usage, ...(returnedModel ? { returnedModel } : {}), ...(upstream ? { upstream } : {}), ...tag });
+          if (reservation) await this.opts.quota!.store.settle(reservation, "ok").catch(() => undefined);
           return { model: name, ...(returnedModel ? { returnedModel } : {}), message, attempts };
         } catch (err) {
           const failure = err instanceof AttemptFailure ? err : new AttemptFailure(errorText(err), true, "network");
@@ -432,6 +458,15 @@ export class RoutedGateway implements ModelGateway {
             ...tag
           });
           if (failure.kind === "rate_limited") this.cooldown.set(name, failure.retryAt ?? now() + 60_000);
+          if (reservation) {
+            await this.opts.quota!.store.settle(reservation, failure.kind).catch(() => undefined);
+            if (failure.kind === "rate_limited") {
+              // the daily quota is gone until midnight Pacific; a per-minute one for Google's stated delay
+              const daily = /PerDay/i.test(failure.message);
+              const until = daily ? nextPacificMidnight(new Date(now())) : new Date(failure.retryAt ?? now() + 60_000);
+              await this.opts.quota!.store.block(name, until, failure.message.slice(0, 300)).catch(() => undefined);
+            }
+          }
           if (!failure.retryable) break; // this route refuses the request: go to the next one
           if (tryNo < retries) await sleep(500 * 2 ** tryNo);
         }
@@ -462,12 +497,14 @@ export function createJarvisGateway(
     GOOGLE_AI_BASE_URL: string;
     GOOGLE_AI_API_KEY: string;
   },
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  quota?: RoutedGatewayOptions["quota"]
 ): RoutedGateway {
   const common = { timeoutMs: config.JARVIS_LLM_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) };
   return new RoutedGateway({
     routes: config.JARVIS_MODEL_ROUTES,
     visionRoutes: config.JARVIS_VISION_ROUTES,
+    ...(quota ? { quota } : {}),
     providers: {
       openrouter: new ChatCompletionsProvider({ ...common, baseUrl: config.OPENROUTER_BASE_URL, apiKey: config.OPENROUTER_API_KEY }),
       agentrouter: new ResponsesProvider({ ...common, baseUrl: config.AGENTROUTER_BASE_URL, apiKey: config.AGENTROUTER_API_KEY }),
@@ -475,6 +512,20 @@ export function createJarvisGateway(
       google: new ChatCompletionsProvider({ ...common, baseUrl: config.GOOGLE_AI_BASE_URL, apiKey: config.GOOGLE_AI_API_KEY, google: true })
     }
   });
+}
+
+/** The configured cap for the one quota-managed route. shortcut: one route; make it a list when a second capped model is used. */
+export function quotaFromConfig(
+  config: { JARVIS_QUOTA_ROUTE: string; JARVIS_QUOTA_RPD: number; JARVIS_QUOTA_RPM: number; JARVIS_QUOTA_TPM: number; JARVIS_QUOTA_INTERACTIVE_RESERVE: number },
+  store: QuotaStore | undefined
+): RoutedGatewayOptions["quota"] {
+  if (!store || !config.JARVIS_QUOTA_ROUTE) return undefined;
+  return {
+    store,
+    limits: {
+      [config.JARVIS_QUOTA_ROUTE]: { perDay: config.JARVIS_QUOTA_RPD, perMinute: config.JARVIS_QUOTA_RPM, tokensPerMinute: config.JARVIS_QUOTA_TPM, interactiveReserve: config.JARVIS_QUOTA_INTERACTIVE_RESERVE }
+    }
+  };
 }
 
 /** "agentrouter:gpt-6.2-sol,openrouter:google/gemini-4-hydrogen" -> routes. Model ids may contain ":" (e.g. ":free"). */

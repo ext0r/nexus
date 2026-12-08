@@ -834,3 +834,26 @@ export const jarvisSkillVersions = pgTable(
   },
   (table) => [uniqueIndex("jarvis_skill_versions_unique").on(table.skillId, table.version)]
 );
+
+/** One row per request attempt to a quota-managed route (Gemini free tier), reserved before it is sent. */
+export const jarvisQuotaEvents = pgTable(
+  "jarvis_quota_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    route: text("route").notNull(),
+    /** Pacific-time calendar day: Google resets daily quota at midnight PT */
+    day: text("day").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    tokens: integer("tokens").notNull(),
+    priority: text("priority").notNull(),
+    outcome: text("outcome")
+  },
+  (table) => [index("jarvis_quota_events_route_at_idx").on(table.route, table.at), index("jarvis_quota_events_route_day_idx").on(table.route, table.day)]
+);
+
+/** A provider's own 429 for a route, shared by every process. */
+export const jarvisQuotaBlocks = pgTable("jarvis_quota_blocks", {
+  route: text("route").primaryKey(),
+  blockedUntil: timestamp("blocked_until", { withTimezone: true }).notNull(),
+  reason: text("reason").notNull()
+});

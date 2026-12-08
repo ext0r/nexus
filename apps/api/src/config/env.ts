@@ -43,6 +43,11 @@ const EnvSchema = Type.Object({
   AGENTROUTER_API_KEY: Type.String(),
   GOOGLE_AI_BASE_URL: Type.String({ minLength: 1 }),
   GOOGLE_AI_API_KEY: Type.String(),
+  JARVIS_QUOTA_ROUTE: Type.String(),
+  JARVIS_QUOTA_RPD: Type.Number({ minimum: 0 }),
+  JARVIS_QUOTA_RPM: Type.Number({ minimum: 0 }),
+  JARVIS_QUOTA_TPM: Type.Number({ minimum: 0 }),
+  JARVIS_QUOTA_INTERACTIVE_RESERVE: Type.Number({ minimum: 0, maximum: 1 }),
   JARVIS_VISION_ROUTES: Type.Array(Type.Object({ provider: Type.String({ minLength: 1 }), model: Type.String({ minLength: 1 }) })),
   JARVIS_EMBEDDING_MODEL: Type.String(),
   JARVIS_LLM_TIMEOUT_MS: Type.Number({ minimum: 1000 }),
@@ -144,6 +149,13 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     AGENTROUTER_API_KEY: envSource.AGENTROUTER_API_KEY ?? "",
     GOOGLE_AI_BASE_URL: (envSource.GOOGLE_AI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/+$/, ""),
     GOOGLE_AI_API_KEY: envSource.GOOGLE_AI_API_KEY ?? "",
+    // Gemini free tier. PROVISIONAL caps until the owner reads the real ones in AI Studio (ai.dev/rate-limit):
+    // 15/day assumes the reported 20/day applies. Every attempt counts, 503s included.
+    JARVIS_QUOTA_ROUTE: envSource.JARVIS_QUOTA_ROUTE ?? "google:gemini-4-hydrogen",
+    JARVIS_QUOTA_RPD: parseNumber(envSource.JARVIS_QUOTA_RPD, 15, "JARVIS_QUOTA_RPD"),
+    JARVIS_QUOTA_RPM: parseNumber(envSource.JARVIS_QUOTA_RPM, 5, "JARVIS_QUOTA_RPM"),
+    JARVIS_QUOTA_TPM: parseNumber(envSource.JARVIS_QUOTA_TPM, 250_000, "JARVIS_QUOTA_TPM"),
+    JARVIS_QUOTA_INTERACTIVE_RESERVE: parseNumber(envSource.JARVIS_QUOTA_INTERACTIVE_RESERVE, 0.2, "JARVIS_QUOTA_INTERACTIVE_RESERVE"),
     // image requests only; free OpenRouter vision models verified live (docs/JARVIS_PROVIDER_DIAGNOSTICS.md)
     JARVIS_VISION_ROUTES: parseRoutes(
       envSource.JARVIS_VISION_ROUTES ||
@@ -187,6 +199,12 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .filter((item) => item.length > 0)
   };
 
+  // privacy switch: Google's free tier may use prompts to improve its products; off removes every google route
+  if (!parseBoolean(envSource.JARVIS_GOOGLE_FREE_TIER, true)) {
+    candidate.JARVIS_MODEL_ROUTES = candidate.JARVIS_MODEL_ROUTES.filter((r) => r.provider !== "google");
+    candidate.JARVIS_VISION_ROUTES = candidate.JARVIS_VISION_ROUTES.filter((r) => r.provider !== "google");
+    if (candidate.JARVIS_MODEL_ROUTES.length === 0) throw new Error("Invalid Nexus API configuration: JARVIS_GOOGLE_FREE_TIER=false leaves no Jarvis model route.");
+  }
   // the owner's rule: GPT models never go through OpenRouter (its key must not be used for them)
   const allRoutes = [...candidate.JARVIS_MODEL_ROUTES, ...candidate.JARVIS_VISION_ROUTES];
   const gptOnOpenRouter = allRoutes.find((r) => r.provider === "openrouter" && /(^|\/)(gpt|o\d)/i.test(r.model));

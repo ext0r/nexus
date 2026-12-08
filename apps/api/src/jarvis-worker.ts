@@ -5,7 +5,8 @@ import { loadConfig } from "./config/env.js";
 import { createDbClient } from "./db/client.js";
 import { Assistant } from "./modules/assistant/assistant.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
-import { createJarvisGateway } from "./modules/jarvis/gateway.js";
+import { createJarvisGateway, quotaFromConfig } from "./modules/jarvis/gateway.js";
+import { DrizzleQuotaStore } from "./modules/jarvis/quota.js";
 import { DrizzleJobRepository, DrizzlePermissionStore, JobRunner } from "./modules/jarvis/jobs.js";
 import { PermissionEngine } from "./modules/jarvis/permissions.js";
 import { createMemoryService, DrizzleMemoryStore } from "./modules/jarvis/memory.js";
@@ -65,7 +66,7 @@ async function main(): Promise<void> {
   const toolRegistry = new ToolRegistry([...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }), ...memoryTools(memory)]);
   const runner = new JobRunner({
     repo: jobs,
-    gateway: createJarvisGateway(config),
+    gateway: createJarvisGateway(config, undefined, quotaFromConfig(config, new DrizzleQuotaStore(dbClient.db))),
     tools: toolRegistry,
     // a skill Job sees only its pinned version's tools (stubbed in a dry run), rebuilt from the Job row on every advance
     toolsFor: skillToolsResolver({ repo: new DrizzleSkillRepository(dbClient.db), registry: toolRegistry }),

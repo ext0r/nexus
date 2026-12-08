@@ -134,3 +134,32 @@ The owner's Google AI Pro subscription is a consumer plan; the API key runs on t
 Jarvis now uses `google:gemini-4-hydrogen` first, through `https://generativelanguage.googleapis.com/v1beta/openai` with `GOOGLE_AI_API_KEY`.
 
 **Thought signatures.** Gemini returns `extra_content.google.thought_signature` on each tool call. Google rejects the next turn with HTTP 400 if it is missing (tested live). The adapter keeps real signatures. Tool calls Gemini did not make (the Job's `recall_at_start` step, or a fallback model's calls) get Google's documented placeholder `skip_thought_signature_validator`, which was accepted live. Other providers never see the field.
+
+## Gemini quota manager (2026-12-08)
+
+**The real quota is not verified.** An API key can't read the AI Studio rate-limit page; it needs the owner's Google sign-in. The caps below are **provisional** and configurable:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `JARVIS_QUOTA_RPD` | 15 | requests per Pacific day; assumes the reported 20/day applies |
+| `JARVIS_QUOTA_RPM` | 5 | requests in any rolling 60 s |
+| `JARVIS_QUOTA_TPM` | 250000 | estimated input tokens in any rolling 60 s (about 4 characters per token, 1,000 per image) |
+| `JARVIS_QUOTA_INTERACTIVE_RESERVE` | 0.2 | background work (skill dry-run tests) stops at 80% of the daily cap |
+
+How it works (`modules/jarvis/quota.ts`, tables `jarvis_quota_events` and `jarvis_quota_blocks`, migration 0015):
+
+- **Reserve before sending.** Every attempt to the capped route first reserves a slot in Postgres, inside one transaction under a per-route advisory lock. The API and every worker share the count, and a restart keeps it.
+- **Every attempt counts,** failures included. The outcome is recorded on the row.
+- **No retries.** The capped route is never retried, not even on a 503. The next provider answers instead, and the attempt list records which one.
+- **Google's own 429s.** The `quotaId` is read from Google's error body:
+  - `…PerDay…` blocks the route for every process until midnight Pacific. This uses `America/Los_Angeles`, so daylight-saving changes are handled (tested).
+  - A per-minute 429 blocks for Google's `retryDelay`.
+- **Fail closed.** If the quota store can't be reached, or can't hand out a database connection within 5 s, Hydrogen is skipped and nothing is sent untracked.
+- **Proof:** `scripts/jarvis-db-check.ts` against a throwaway Postgres raced two connection pools:
+  - 24 concurrent reservations: exactly 15 granted.
+  - 20 concurrent background reservations: exactly 12 granted.
+  - A block written by one pool stops the other.
+
+**What a 15-request cap means in practice:** every Job step is one request, so a cap of 15 covers about 3–5 Jobs, or 15 chat turns, a day. After that, Jarvis falls back to the next route (GPT via AgentRouter, which is currently blocked, then Qwen, which is paid).
+
+**Privacy.** Google's free tier may use prompts to improve its products. Anything routed to Hydrogen goes there: the chat history window, recalled memories, and Job tool results, including mail text a Job reads. Scrubbing text would not make that safe, so the control is routing: `JARVIS_GOOGLE_FREE_TIER=false` removes every `google:` route. Embeddings and vision use OpenRouter free models, which carry the same caveat.

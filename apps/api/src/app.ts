@@ -44,7 +44,8 @@ import { registerSecurityRoutes } from "./routes/security.routes.js";
 import { registerProfileRoutes } from "./routes/profile.routes.js";
 import { registerReminderRoutes, type ReminderRepository } from "./modules/reminders/reminders.js";
 import { JarvisChat, type JarvisRepository } from "./modules/jarvis/conversations.js";
-import { createJarvisGateway, type ModelGateway } from "./modules/jarvis/gateway.js";
+import { createJarvisGateway, quotaFromConfig, type ModelGateway } from "./modules/jarvis/gateway.js";
+import type { QuotaStore } from "./modules/jarvis/quota.js";
 import { registerJarvisRoutes } from "./modules/jarvis/routes.js";
 import { registerJarvisJobRoutes } from "./modules/jarvis/jobs.routes.js";
 import type { JobRepository } from "./modules/jarvis/jobs.js";
@@ -86,6 +87,8 @@ export interface AppDependencies {
   jarvisPermissions?: PermissionStore;
   jarvisMemoryStore?: MemoryStore;
   jarvisSkills?: SkillRepository;
+  /** shared request count for capped routes (Gemini free tier) */
+  jarvisQuota?: QuotaStore;
   /** tests pass a service with a fake embedder; production builds one from config */
   jarvisMemory?: MemoryService;
   /** tests pass their own tools; production wraps the assistant's */
@@ -280,7 +283,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerSmsRoutes(app, { config, authRepo, assistant });
 
   if (deps.jarvisRepo) {
-    const gateway = deps.jarvisGateway ?? createJarvisGateway(config);
+    const gateway = deps.jarvisGateway ?? createJarvisGateway(config, undefined, quotaFromConfig(config, deps.jarvisQuota));
     const memory = deps.jarvisMemory ?? (deps.jarvisMemoryStore ? createMemoryService(config, deps.jarvisMemoryStore, deps.jarvisRepo) : undefined);
     registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat: new JarvisChat(deps.jarvisRepo, gateway, undefined, memory) });
     if (deps.jarvisJobs && deps.jarvisPermissions && deps.enqueueJarvisJob) {
