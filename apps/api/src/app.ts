@@ -138,6 +138,14 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   app.decorateRequest("auth", null);
 
+  // Fastify's own JSON parser, but keeping the exact bytes: companion requests are signed over them
+  const parseJson = app.getDefaultJsonParser("error", "error");
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
+    request.rawBody = body as Buffer;
+    parseJson(request, (body as Buffer).toString("utf8"), done);
+  });
+
   await app.register(helmet, {
     contentSecurityPolicy: false
   });

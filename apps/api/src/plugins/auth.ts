@@ -4,6 +4,7 @@ import type { AppConfig } from "../config/env.js";
 import { hashToken, verifyAccessToken } from "../crypto/tokens.js";
 import { AppHttpError } from "../errors/http-error.js";
 import type { AuthRepository } from "../repositories/auth.repository.js";
+import { checkRequestSignature } from "../modules/jarvis/machine-key.js";
 
 export interface AuthContext {
   actorType: "user" | "device";
@@ -16,6 +17,8 @@ export interface AuthContext {
 declare module "fastify" {
   interface FastifyRequest {
     auth: AuthContext | null;
+    /** the exact JSON body bytes, for the companion's request signature */
+    rawBody?: Buffer;
   }
 }
 
@@ -49,6 +52,15 @@ export function createAuthVerifier(config: AppConfig, authRepo: AuthRepository) 
       if (device.scopes.includes("companion:desktop") && request.headers["x-nexus-device-id"] !== device.deviceFingerprint) {
         await authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "companion_device_mismatch", ipAddress: request.ip });
         throw new AppHttpError(401, "DEVICE_MISMATCH", "This credential belongs to another machine.");
+      }
+      // and every request is signed with the machine key that never left that PC
+      if (device.scopes.includes("companion:desktop")) {
+        try {
+          checkRequestSignature(device.publicKey, request);
+        } catch (err) {
+          await authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "companion_signature_rejected", ipAddress: request.ip, metadata: { code: (err as AppHttpError).code } });
+          throw err;
+        }
       }
 
       await authRepo.touchDeviceLastSeen(device.id, new Date());

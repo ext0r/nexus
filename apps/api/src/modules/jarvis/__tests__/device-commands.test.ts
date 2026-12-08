@@ -1,3 +1,4 @@
+import { bindKey, newMachineKey, signed } from "../../../test/companion-signer.js";
 import * as OTPAuth from "otpauth";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../../../app.js";
@@ -54,11 +55,13 @@ async function harness(opts: { enroll?: boolean } = {}) {
   const login = (await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "xtor", password: "StrongNexusPassword!2026" } })).json<{ accessToken: string }>();
   const owner = { authorization: `Bearer ${login.accessToken}` };
   const req = async (method: "GET" | "POST" | "PUT", url: string, headers: Record<string, string>, payload?: object) => {
-    const r = await app.inject({ method, url: `/api/v1/jarvis${url}`, headers, ...(payload ? { payload } : {}) });
+    const r = await app.inject(signed(method, `/api/v1/jarvis${url}`, headers, payload));
     return { status: r.statusCode, body: r.json<Record<string, any>>() };
   };
   const enroll = async (deviceId: string, offset: number) => {
-    const r = await req("POST", "/companion/enroll", owner, { code: code(offset), deviceId, name: `PC ${deviceId}` });
+    const key = newMachineKey();
+    const r = await req("POST", "/companion/enroll", owner, { code: code(offset), deviceId, name: `PC ${deviceId}`, publicKey: key.publicKey });
+    bindKey(deviceId, key.privateKey);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     return { authorization: `Bearer ${r.body.token}`, "x-nexus-device-id": deviceId };
   };

@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from "node:crypto";
+import { bindKey, newMachineKey, signed } from "../../../test/companion-signer.js";
 import * as OTPAuth from "otpauth";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../../../app.js";
@@ -41,16 +43,20 @@ async function setup(cfg = config) {
   const login = (await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "xtor", password: "StrongNexusPassword!2026" } })).json<{ accessToken: string }>();
   const owner = { authorization: `Bearer ${login.accessToken}` };
   const call = (method: "GET" | "POST" | "DELETE", url: string, headers: Record<string, string>, payload?: object) =>
-    app.inject({ method, url, headers, ...(payload ? { payload } : {}) });
+    app.inject(signed(method, url, headers, payload));
   return { app, authRepo, owner, code, call };
 }
+
+const PUB = newMachineKey().publicKey;
 
 async function enrolled() {
   const t = await setup();
   expect((await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) })).statusCode).toBe(200);
-  const res = await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "Desk PC" });
+  const key = newMachineKey();
+  const res = await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "Desk PC", publicKey: key.publicKey });
   expect(res.statusCode, res.body).toBe(201);
   const body = res.json<{ token: string; deviceId: string; expiresAt: string }>();
+  bindKey(PC, key.privateKey);
   return { ...t, ...body, companion: { authorization: `Bearer ${body.token}`, "x-nexus-device-id": PC } };
 }
 
@@ -81,7 +87,7 @@ const OWNER_ROUTES: Array<["GET" | "POST", string, object?]> = [
   ["GET", "/api/v1/xcc/nodes"],
   // ingest (agent) scope; status and PC-ingest routes validate their body before auth, so they are covered by these same requireScopes checks
   ["POST", "/api/v1/ingest/xcc/commands/poll", {}],
-  ["POST", "/api/v1/jarvis/companion/enroll", { code: "123456", deviceId: PC, name: "again" }]
+  ["POST", "/api/v1/jarvis/companion/enroll", { code: "123456", deviceId: PC, name: "again", publicKey: PUB }]
 ];
 
 describe("Desktop companion credential", () => {
@@ -116,11 +122,11 @@ describe("Desktop companion credential", () => {
   it("enrolment needs 2FA on and a fresh code; a code is accepted once, also across sign-in and enrolment; pairing can not mint one", async () => {
     const t = await setup();
     try {
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).json()).toMatchObject({ error: { code: "TOTP_REQUIRED" } });
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC", publicKey: PUB })).json()).toMatchObject({ error: { code: "TOTP_REQUIRED" } });
       await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) });
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC" })).statusCode).toBe(401);
-      for (let i = 0; i < 4; i++) await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC" });
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(429); // locked, even with a good code
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC", publicKey: PUB })).statusCode).toBe(401);
+      for (let i = 0; i < 4; i++) await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: "000000", deviceId: PC, name: "PC", publicKey: PUB });
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC", publicKey: PUB })).statusCode).toBe(429); // locked, even with a good code
     } finally {
       await t.app.close();
     }
@@ -130,11 +136,11 @@ describe("Desktop companion credential", () => {
     const t = await setup();
     try {
       await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) });
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(201);
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(401); // replay
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC", publicKey: PUB })).statusCode).toBe(201);
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC", publicKey: PUB })).statusCode).toBe(401); // replay
       const challenge = (await t.call("POST", "/api/v1/auth/login", {}, { username: "xtor", password: "StrongNexusPassword!2026" })).json<{ challengeToken: string }>();
       expect((await t.call("POST", "/api/v1/auth/2fa/verify", {}, { challengeToken: challenge.challengeToken, code: t.code(1) })).statusCode).toBe(200);
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(1), deviceId: PC, name: "PC" })).statusCode).toBe(401); // used to sign in
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(1), deviceId: PC, name: "PC", publicKey: PUB })).statusCode).toBe(401); // used to sign in
       expect((await t.call("POST", "/api/v1/devices/pair/init", t.owner, { name: "x", platform: "windows_companion" })).statusCode).toBe(400);
       expect((await t.call("POST", "/api/v1/devices/pair/init", t.owner, { name: "x", platform: "windows_desktop", scopes: ["companion:desktop"] })).statusCode).toBe(400);
     } finally {
@@ -181,12 +187,50 @@ describe("Desktop companion credential", () => {
     }
   });
 
+  it("needs the machine key: enrolment takes a P-256 public key; a stolen token without the private key gets nowhere", async () => {
+    const t = await setup();
+    try {
+      await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) });
+      const enroll = (extra: object) => t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC", ...extra });
+      expect((await enroll({})).statusCode).toBe(400); // no key: there is no unsigned companion
+      const rsa = generateKeyPairSync("rsa", { modulusLength: 1024 }).publicKey.export({ format: "der", type: "spki" }).toString("base64");
+      expect((await enroll({ publicKey: rsa })).json()).toMatchObject({ error: { code: "INVALID_PUBLIC_KEY" } });
+      expect((await enroll({ publicKey: "A".repeat(124) })).json()).toMatchObject({ error: { code: "INVALID_PUBLIC_KEY" } });
+    } finally {
+      await t.app.close();
+    }
+    const e = await enrolled();
+    try {
+      const url = "/api/v1/jarvis/companion/status";
+      const raw = (headers: Record<string, string>, payload?: string) => e.app.inject({ method: "POST", url: "/api/v1/jarvis/companion/rotate", headers, ...(payload ? { payload } : {}) });
+      expect((await e.app.inject({ method: "GET", url, headers: e.companion })).statusCode).toBe(401);
+      expect((await e.app.inject({ method: "GET", url, headers: e.companion })).json()).toMatchObject({ error: { code: "SIGNATURE_REQUIRED" } });
+      // the thief signs with a key of their own
+      const thief = newMachineKey();
+      bindKey("thief-box", thief.privateKey);
+      const forged = signed("GET", url, { ...e.companion, "x-nexus-device-id": "thief-box" });
+      expect((await e.app.inject({ ...forged, headers: { ...forged.headers, "x-nexus-device-id": PC } })).json()).toMatchObject({ error: { code: "SIGNATURE_INVALID" } });
+      // an old signature, a replayed one, a body changed after signing
+      expect((await e.app.inject(signed("GET", url, e.companion, undefined, Date.now() - 6 * 60_000))).json()).toMatchObject({ error: { code: "CLOCK_SKEW" } });
+      const once = signed("GET", url, e.companion);
+      expect((await e.app.inject(once)).statusCode).toBe(200);
+      expect((await e.app.inject(once)).json()).toMatchObject({ error: { code: "SIGNATURE_REPLAYED" } });
+      const good = signed("POST", "/api/v1/jarvis/companion/rotate", e.companion, { a: 1 });
+      expect((await raw(good.headers, '{"a":2}')).json()).toMatchObject({ error: { code: "SIGNATURE_INVALID" } });
+      // signed for another path
+      const other = signed("GET", "/api/v1/jarvis/companion/status?x=1", e.companion);
+      expect((await e.app.inject({ ...other, url })).json()).toMatchObject({ error: { code: "SIGNATURE_INVALID" } });
+    } finally {
+      await e.app.close();
+    }
+  });
+
   it("the kill switch turns every companion route off", async () => {
     const t = await setup(loadConfig({ ...process.env, NODE_ENV: "test", LOG_LEVEL: "silent", DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x",
       JWT_ACCESS_SECRET: "test-access-secret-minimum-32-characters-long", JWT_REFRESH_SECRET: "test-refresh-secret-minimum-32-characters-long",
       NEXUS_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", API_PUBLIC_URL: "https://nexus.example.com", JARVIS_COMPANION_ENABLED: "false" }));
     try {
-      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC" })).statusCode).toBe(503);
+      expect((await t.call("POST", "/api/v1/jarvis/companion/enroll", t.owner, { code: t.code(0), deviceId: PC, name: "PC", publicKey: PUB })).statusCode).toBe(503);
       expect((await t.call("GET", "/api/v1/jarvis/companion/status", {})).statusCode).toBe(503);
     } finally {
       await t.app.close();

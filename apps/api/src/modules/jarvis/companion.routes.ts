@@ -8,6 +8,7 @@ import { matchTotpStep } from "../../crypto/totp.js";
 import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
+import { parsePublicKey } from "./machine-key.js";
 import type { CompanionCommandService, JournalState, Outcome } from "./companion-service.js";
 
 export const COMPANION_TOKEN_DAYS = 30;
@@ -52,14 +53,19 @@ export function registerCompanionRoutes(
       config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
       schema: {
         body: Type.Object(
-          { code: Type.String({ minLength: 6, maxLength: 10 }), deviceId: Type.String({ minLength: 8, maxLength: 200 }), name: Type.String({ minLength: 1, maxLength: 100 }) },
+          {
+            code: Type.String({ minLength: 6, maxLength: 10 }), deviceId: Type.String({ minLength: 8, maxLength: 200 }), name: Type.String({ minLength: 1, maxLength: 100 }),
+            // the PC's machine key (SPKI, base64): required, there is no unsigned companion
+            publicKey: Type.String({ minLength: 80, maxLength: 300 })
+          },
           { additionalProperties: false }
         )
       }
     },
     async (request, reply) => {
       const userId = request.auth!.userId;
-      const body = request.body as { code: string; deviceId: string; name: string };
+      const body = request.body as { code: string; deviceId: string; name: string; publicKey: string };
+      parsePublicKey(body.publicKey); // a bad key fails before the 2FA code is spent
       const key = "enroll:" + userId;
       const wait = guard.retryAfterSeconds(key);
       if (wait > 0) throw new AppHttpError(429, "ACCOUNT_LOCKED", `Too many failed attempts. Try again in ${Math.ceil(wait / 60)} minute(s).`);
@@ -81,7 +87,7 @@ export function registerCompanionRoutes(
       }
       const t = issue();
       const device = await deps.authRepo.createDevice({
-        userId, name: body.name, platform: "windows_companion", deviceFingerprint: body.deviceId, tokenHash: t.tokenHash, scopes: ["companion:desktop"], tokenExpiresAt: t.expiresAt
+        userId, name: body.name, platform: "windows_companion", deviceFingerprint: body.deviceId, tokenHash: t.tokenHash, scopes: ["companion:desktop"], tokenExpiresAt: t.expiresAt, publicKey: body.publicKey
       });
       await deps.authRepo.appendSecurityEvent({ actorType: "user", actorId: userId, eventType: "companion_enrolled", ipAddress: request.ip, metadata: { deviceId: device.id, name: body.name } });
       reply.code(201);

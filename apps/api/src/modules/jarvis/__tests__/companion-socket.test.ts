@@ -7,6 +7,8 @@ import { InMemoryDeviceCommandStore } from "../../../test/in-memory-device-comma
 import { InMemoryJarvisRepository } from "../../../test/in-memory-jarvis-repository.js";
 import { InMemoryJobRepository, InMemoryPermissionStore } from "../../../test/in-memory-jarvis-jobs.js";
 import { InMemoryNotificationRepository } from "../../../test/in-memory-notification-repository.js";
+import { bindKey, newMachineKey, signed, wsProof } from "../../../test/companion-signer.js";
+import type { KeyObject } from "node:crypto";
 import { Close, CompanionSocketHub } from "../companion-socket.js";
 import { companionDeviceResolver, deviceTools } from "../device-tools.js";
 import type { CompletionResult, ModelGateway, ToolCall } from "../gateway.js";
@@ -55,15 +57,17 @@ async function harness(extraEnv: Record<string, string> = {}) {
   const login = (await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "xtor", password: "StrongNexusPassword!2026" } })).json<{ accessToken: string }>();
   const owner = { authorization: `Bearer ${login.accessToken}` };
   const http = async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: Record<string, string>, payload?: object) => {
-    const r = await app.inject({ method, url: `/api/v1${url}`, headers, ...(payload ? { payload } : {}) });
+    const r = await app.inject(signed(method, `/api/v1${url}`, headers, payload));
     return { status: r.statusCode, body: r.json<Msg>() };
   };
   const enroll = async (machine: string, offset: number) => {
-    const r = await http("POST", "/jarvis/companion/enroll", owner, { code: code(offset), deviceId: machine, name: `PC ${machine}` });
+    const key = newMachineKey();
+    const r = await http("POST", "/jarvis/companion/enroll", owner, { code: code(offset), deviceId: machine, name: `PC ${machine}`, publicKey: key.publicKey });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    return { token: r.body.token as string, rowId: r.body.deviceId as string, headers: { authorization: `Bearer ${r.body.token}`, "x-nexus-device-id": machine } };
+    bindKey(machine, key.privateKey);
+    return { token: r.body.token as string, rowId: r.body.deviceId as string, key: key.privateKey, headers: { authorization: `Bearer ${r.body.token}`, "x-nexus-device-id": machine } };
   };
-  let pc = { token: "", rowId: "", headers: {} as Record<string, string> };
+  let pc = { token: "", rowId: "", key: null as unknown as KeyObject, headers: {} as Record<string, string> };
   if (extraEnv.JARVIS_COMPANION_ENABLED !== "false") {
     await http("POST", "/auth/2fa/enable", owner, { code: code(-1) });
     pc = await enroll("desk-pc-0001", 0);
@@ -110,7 +114,14 @@ async function harness(extraEnv: Record<string, string> = {}) {
         client.send({ v: 1, req: id, ...m });
         for (;;) { const r = await client.next(); if (r.type === "reply" && r.req === id) return r; }
       },
-      auth: async (t: string) => { client.send({ v: 1, type: "auth", ticket: t }); return client.next(); }
+      /** ticket, then the machine-key proof over the server's nonce */
+      auth: async (t: string, as: { rowId: string; key: KeyObject } = pc) => {
+        client.send({ v: 1, type: "auth", ticket: t });
+        const challenge = await client.next();
+        if (challenge.type !== "challenge") return challenge;
+        client.send({ v: 1, type: "proof", signature: wsProof(as.key, as.rowId, challenge.nonce) });
+        return client.next();
+      }
     };
     return client;
   };
@@ -175,7 +186,7 @@ describe("Companion WebSocket (D3)", () => {
       const mine = (await t.ticket()).body.ticket as string;
       const theirs = (await t.ticket(other.headers)).body.ticket as string;
       const a = await t.open();
-      expect(await a.auth(theirs)).toMatchObject({ type: "ready", deviceId: other.rowId });
+      expect(await a.auth(theirs, other)).toMatchObject({ type: "ready", deviceId: other.rowId });
       const b = await t.open();
       expect(await b.auth(mine)).toMatchObject({ type: "ready", deviceId: t.pc().rowId });
       const c = await t.open();
@@ -295,6 +306,36 @@ describe("Companion WebSocket (D3)", () => {
       expect((await t.http("POST", "/jarvis/companion/stop", t.owner)).status).toBe(403); // the owner uses /jarvis/stop
     } finally {
       await t.app.close();
+    }
+  });
+
+  it("the socket needs the machine-key proof over its own nonce", async () => {
+    const t = await harness();
+    try {
+      const stranger = newMachineKey(); // a stolen token and ticket, signed with the wrong key
+      const c = await t.open();
+      c.send({ v: 1, type: "auth", ticket: (await t.ticket()).body.ticket });
+      const { nonce } = await c.expect("challenge");
+      c.send({ v: 1, type: "proof", signature: wsProof(stranger.privateKey, t.pc().rowId, nonce) });
+      expect(await c.closed()).toEqual({ code: Close.unauthenticated, reason: "SIGNATURE_INVALID" });
+    } finally {
+      await t.app.close();
+    }
+    const u = await harness();
+    try {
+      const c = await u.open();
+      c.send({ v: 1, type: "auth", ticket: (await u.ticket()).body.ticket });
+      const challenge = await c.next();
+      expect(challenge).toMatchObject({ type: "challenge" });
+      c.send({ v: 1, type: "proof", signature: wsProof(u.pc().key, u.pc().rowId, "some-other-nonce") });
+      expect(await c.closed()).toEqual({ code: Close.unauthenticated, reason: "SIGNATURE_INVALID" });
+      const d = await u.open();
+      d.send({ v: 1, type: "auth", ticket: (await u.ticket()).body.ticket });
+      await d.next();
+      d.send({ v: 1, type: "heartbeat" });
+      expect(await d.closed()).toEqual({ code: Close.unauthenticated, reason: "SIGNATURE_REQUIRED" });
+    } finally {
+      await u.app.close();
     }
   });
 

@@ -9,6 +9,8 @@ import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { CompanionCommandService } from "./companion-service.js";
 import type { DeviceCommandStore } from "./device-commands.js";
 import { JournalField, OutcomeFields, AttemptField } from "./companion.routes.js";
+import { verifySignature, wsProofMessage } from "./machine-key.js";
+import { randomBytes } from "node:crypto";
 
 /**
  * D3: the desktop companion's WebSocket. It is a second transport for the same CompanionCommandService: it never
@@ -54,6 +56,7 @@ const ClientMessage = Type.Union([
 type ClientMessage = Static<typeof ClientMessage>;
 const AuthMessage = TypeCompiler.Compile(Type.Object({ v: Type.Integer(), type: Type.Literal("auth"), ticket: Type.String({ minLength: 20, maxLength: 100 }) }, strict));
 const checkMessage = TypeCompiler.Compile(ClientMessage);
+const ProofMessage = TypeCompiler.Compile(Type.Object({ v: Type.Literal(1), type: Type.Literal("proof"), signature: Type.String({ minLength: 80, maxLength: 100 }) }, strict));
 
 interface Socket {
   readyState: number;
@@ -142,8 +145,6 @@ export function registerCompanionSocket(
     service: CompanionCommandService;
     commands: DeviceCommandStore;
     gate: (deviceId: string) => Promise<void>;
-    /** step 7: signed challenge with the machine key; null = accepted */
-    proveMachine?: (conn: { deviceId: string; send: (m: Record<string, unknown>) => void; next: () => Promise<unknown> }) => Promise<string | null>;
   }
 ): void {
   const { hub } = deps;
@@ -160,7 +161,7 @@ export function registerCompanionSocket(
   );
 
   // the ticket travels in the first message, never in the URL, so it is in no access log
-  app.get("/api/v1/jarvis/companion/ws", { websocket: true }, (socket: Socket) => {
+  app.get("/api/v1/jarvis/companion/ws", { websocket: true }, (socket: Socket, req: FastifyRequest) => {
     if (hub.connections() >= MAX_SOCKETS) return socket.close(Close.full, "Too many companion connections.");
     hub.pendingSockets++;
     let pending = true;
@@ -222,9 +223,15 @@ export function registerCompanionSocket(
       } catch (err) {
         return reject(Close.notAllowed, err instanceof AppHttpError ? err.code : "COMPANION_NOT_ALLOWED");
       }
-      if (deps.proveMachine) {
-        const failed = await deps.proveMachine({ deviceId: who.deviceId, send: (m) => socket.readyState === 1 && socket.send(JSON.stringify({ v: COMPANION_PROTOCOL, ...m })), next });
-        if (failed) return reject(Close.unauthenticated, failed);
+      // the ticket proves the credential; the proof proves the machine key, over a nonce only this socket saw
+      const nonce = randomBytes(32).toString("base64url");
+      socket.send(JSON.stringify({ v: COMPANION_PROTOCOL, type: "challenge", nonce }));
+      const proof = await next();
+      if (!ProofMessage.Check(proof)) return reject(Close.unauthenticated, "SIGNATURE_REQUIRED");
+      const keyed = await deps.authRepo.findDeviceById(who.deviceId);
+      if (!keyed?.publicKey || !verifySignature(keyed.publicKey, wsProofMessage(who.deviceId, nonce), proof.signature)) {
+        await deps.authRepo.appendSecurityEvent({ actorType: "device", actorId: who.deviceId, eventType: "companion_signature_rejected", ipAddress: req.ip, metadata: { code: "SIGNATURE_INVALID", transport: "ws" } });
+        return reject(Close.unauthenticated, "SIGNATURE_INVALID");
       }
       if (socket.readyState !== 1) return;
       hub.close(who.deviceId, Close.replaced, "REPLACED"); // one connection per PC; the newest wins
