@@ -1,0 +1,127 @@
+import { AppHttpError } from "../../errors/http-error.js";
+import { PICKUP_MS, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
+import { resolveUncertain, TERMINAL_STATES, type JobRepository } from "./jobs.js";
+import type { ToolRegistry } from "./tools.js";
+
+export type Outcome = { ok: boolean; result?: unknown; error?: string };
+export type JournalState = "none" | "received" | "refused" | "started" | "finished";
+export type CommandView = ReturnType<typeof view>;
+
+const view = (c: CommandRecord) => ({
+  id: c.id, jobId: c.jobId, key: c.key, kind: c.kind, input: c.input, state: c.state, attempt: c.attempts, leaseExpiresAt: c.leaseExpiresAt?.toISOString() ?? null
+});
+const conflict = (cmd: CommandRecord) => new AppHttpError(409, "COMMAND_STATE", `The command is ${cmd.state}.`);
+
+/**
+ * The PC's side of the D2 command state machine, shared by HTTPS polling and the WebSocket: one queue, one set of
+ * conditional transitions, whichever transport carries the call. It only moves the command row and enqueues the Job;
+ * the runner writes the step. Cancel and emergency stop refuse to start; they do not interrupt.
+ */
+export class CompanionCommandService {
+  constructor(private readonly deps: { commands: DeviceCommandStore; jobs: JobRepository; tools: ToolRegistry; enqueue: (jobId: string) => Promise<void> }) {}
+
+  private async own(deviceId: string, id: string): Promise<CommandRecord> {
+    const cmd = await this.deps.commands.get(id, deviceId);
+    if (!cmd) throw new AppHttpError(404, "COMMAND_NOT_FOUND", "No such command for this PC.");
+    return cmd;
+  }
+
+  async poll(deviceId: string) {
+    return (await this.deps.commands.lease(deviceId, new Date(), 5)).map(view);
+  }
+
+  async ack(deviceId: string, id: string) {
+    const cmd = await this.own(deviceId, id);
+    const done = await this.deps.commands.transition(cmd.id, ["leased"], { state: "acknowledged" }, new Date());
+    if (done || cmd.state === "acknowledged") return view(done ?? cmd);
+    throw conflict(cmd);
+  }
+
+  async start(deviceId: string, id: string) {
+    const { commands, jobs, enqueue, tools } = this.deps;
+    const cmd = await this.own(deviceId, id);
+    if (cmd.state === "executing") return view(cmd); // a repeated start: the PC's journal keeps it to one run
+    const job = await jobs.getJob(cmd.jobId);
+    if (!job || job.cancelRequested || TERMINAL_STATES.has(job.state)) {
+      await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "cancelled", error: "Cancelled by the owner before it started." });
+      await enqueue(cmd.jobId);
+      throw new AppHttpError(409, "COMMAND_CANCELLED", "The Job was cancelled; do not start.");
+    }
+    const timeout = tools.get(cmd.kind)?.timeoutMs ?? 15_000;
+    const now = new Date();
+    const done = await commands.transition(cmd.id, ["acknowledged"], { state: "executing", leaseExpiresAt: new Date(now.getTime() + timeout + 30_000) }, now);
+    if (!done) throw conflict((await commands.get(cmd.id, cmd.deviceId))!);
+    return view(done);
+  }
+
+  async result(deviceId: string, id: string, body: Outcome) {
+    return this.settle(await this.own(deviceId, id), body);
+  }
+
+  // the PC will not run it: control switched off, an unknown kind, or an app outside its own allowlist
+  async decline(deviceId: string, id: string, reason: string) {
+    const cmd = await this.own(deviceId, id);
+    const done = await this.deps.commands.transition(cmd.id, ["leased", "acknowledged"], { state: "declined", error: reason });
+    if (!done) {
+      if (cmd.state === "declined") return view(cmd);
+      throw conflict(cmd);
+    }
+    await this.deps.enqueue(cmd.jobId);
+    return view(done);
+  }
+
+  /**
+   * After a PC restart, for every journal entry it has not finished reporting. The journal is the evidence:
+   * finished = that outcome; received or refused = it never started; started without an outcome, or no entry = unknown.
+   */
+  async reconcile(deviceId: string, id: string, body: Outcome & { journal: JournalState }) {
+    const { commands, enqueue } = this.deps;
+    const cmd = await this.own(deviceId, id);
+    if (body.journal === "finished") return this.settle(cmd, body);
+    let done: CommandRecord | null = null;
+    if (cmd.state === "leased" || cmd.state === "acknowledged") {
+      // the server never said start, so nothing ran: deliver it again, with a fresh pickup window
+      done = await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "pending", leaseExpiresAt: null, expiresAt: new Date(Date.now() + PICKUP_MS) });
+    } else if (body.journal === "received" || body.journal === "refused") {
+      // told to start, but the journal shows it never did: it did not happen; never delivered again after this
+      done = await commands.transition(cmd.id, ["executing", "uncertain"], { state: "failed", error: "The PC's journal shows it never started." });
+      if (done && cmd.state === "uncertain") await this.settleUncertainStep(done, { ok: false });
+    } else {
+      done = await commands.transition(cmd.id, ["executing"], { state: "uncertain", error: "The PC restarted during the action; it may or may not have happened." });
+    }
+    if (done) await enqueue(cmd.jobId);
+    return view(done ?? (await commands.get(cmd.id, cmd.deviceId))!);
+  }
+
+  /** A reported outcome: once per key; a repeat of the same outcome is fine, a different one is refused. */
+  private async settle(cmd: CommandRecord, body: Outcome) {
+    const to = body.ok ? "succeeded" : "failed";
+    const done = await this.deps.commands.transition(cmd.id, ["executing", "uncertain"], { state: to, result: body.result ?? null, error: body.ok ? null : (body.error ?? "Failed on the PC.") });
+    if (!done) {
+      const now = (await this.deps.commands.get(cmd.id, cmd.deviceId))!;
+      if (now.state === to) return view(now);
+      throw conflict(now);
+    }
+    if (cmd.state === "uncertain") await this.settleUncertainStep(done, body);
+    await this.deps.enqueue(cmd.jobId);
+    return view(done);
+  }
+
+  // the outcome arrived after the step was marked uncertain: settle it with the PC's evidence, unless the owner already did
+  private async settleUncertainStep(cmd: CommandRecord, body: { ok: boolean; result?: unknown }) {
+    const { jobs, tools } = this.deps;
+    const step = (await jobs.listSteps(cmd.jobId)).find((s) => s.id === cmd.stepId);
+    if (step?.status === "dispatched") return; // the runner has not marked it uncertain yet; it reads the command itself
+    if (step?.status !== "uncertain") {
+      await jobs.audit({ userId: cmd.userId, jobId: cmd.jobId, stepId: cmd.stepId, toolId: cmd.kind, event: "device_result_after_owner", detail: { ok: body.ok, ownerSaid: step?.status ?? null } });
+      return;
+    }
+    const tool = tools.get(cmd.kind);
+    const check = body.ok && tool?.verify ? await tool.verify(cmd.userId, step.input, body.result).catch(() => null) : null;
+    if (body.ok && !check?.ok) return; // no confirmation: the owner still decides
+    await resolveUncertain(jobs, {
+      userId: cmd.userId, jobId: cmd.jobId, stepId: cmd.stepId, happened: body.ok, now: new Date(),
+      note: body.ok ? `The PC reported afterwards. ${check!.evidence}` : "The PC reported afterwards: it failed.", result: body.result
+    });
+  }
+}
