@@ -85,8 +85,8 @@ async function harness(opts: { enroll?: boolean } = {}) {
     const polled = await onPc("/poll");
     expect(polled.body.commands).toHaveLength(1);
     const c = polled.body.commands[0];
-    expect((await onPc(`/${c.id}/ack`)).status).toBe(200);
-    return c as { id: string; key: string; kind: string; input: Record<string, unknown> };
+    expect((await onPc(`/${c.id}/ack`, { attempt: c.attempt })).status).toBe(200);
+    return c as { id: string; key: string; kind: string; input: Record<string, unknown>; attempt: number; jobId: string };
   };
   return { app, runner, commands, gateway, authRepo, owned, onPc, job, view, approve, take, enroll, pc };
 }
@@ -105,8 +105,8 @@ describe("Desktop commands (D2 state machine)", () => {
       const c = await t.take();
       expect(c.input).toEqual({}); // the target PC is the server's business, not the command's
       expect((await t.onPc("/poll")).body.commands).toEqual([]); // leased: not delivered twice
-      expect((await t.onPc(`/${c.id}/start`, {}, other)).status).toBe(404);
-      expect((await t.onPc(`/${c.id}/start`)).body.state).toBe("executing");
+      expect((await t.onPc(`/${c.id}/start`, { attempt: c.attempt }, other)).status).toBe(404);
+      expect((await t.onPc(`/${c.id}/start`, { attempt: c.attempt })).body.state).toBe("executing");
       const result = { drives: [{ name: "C:", freeGb: 100, totalGb: 500 }] };
       expect((await t.onPc(`/${c.id}/result`, { ok: true, result })).status).toBe(200);
       expect((await t.onPc(`/${c.id}/result`, { ok: true, result })).status).toBe(200); // the same report again: fine
@@ -131,7 +131,7 @@ describe("Desktop commands (D2 state machine)", () => {
       expect(step.tool).toMatchObject({ scope: "pc:control", reversible: "Yes: close the app." });
       const c = await t.take();
       expect(c.input).toEqual({ app: "notepad" });
-      await t.onPc(`/${c.id}/start`);
+      await t.onPc(`/${c.id}/start`, { attempt: c.attempt });
       await t.onPc(`/${c.id}/result`, { ok: true, result: { running: true, pid: 4242 } });
       const v = await t.view(id);
       expect(v.job.state).toBe("COMPLETED");
@@ -141,7 +141,7 @@ describe("Desktop commands (D2 state machine)", () => {
       const id2 = await t.job("Open paint", [[call("pc_open_app", { app: "paint" })], "Paint is open."]);
       await t.approve(id2);
       const c2 = await t.take();
-      await t.onPc(`/${c2.id}/start`);
+      await t.onPc(`/${c2.id}/start`, { attempt: c2.attempt });
       await t.onPc(`/${c2.id}/result`, { ok: true, result: {} });
       expect((await t.view(id2)).job).toMatchObject({ state: "FAILED" });
     } finally {
@@ -166,13 +166,13 @@ describe("Desktop commands (D2 state machine)", () => {
       const first = (await t.onPc("/poll")).body.commands[0];
       const row = t.commands.rows[0]!;
       row.leaseExpiresAt = new Date(Date.now() - 1);
-      expect((await t.onPc(`/${first.id}/ack`)).status).toBe(409); // too late
+      expect((await t.onPc(`/${first.id}/ack`, { attempt: first.attempt })).status).toBe(409); // too late
       await t.commands.sweep(new Date());
       const again = await t.take();
       expect(again).toMatchObject({ id: first.id, key: first.key });
       expect(row.attempts).toBe(2);
 
-      await t.onPc(`/${again.id}/start`);
+      await t.onPc(`/${again.id}/start`, { attempt: again.attempt });
       row.leaseExpiresAt = new Date(Date.now() - 1);
       for (const j of await t.commands.sweep(new Date())) await t.runner.advance(j);
       let v = await t.view(id);
@@ -196,14 +196,14 @@ describe("Desktop commands (D2 state machine)", () => {
       await t.approve(a);
       const ca = await t.take();
       expect((await t.owned("POST", `/jobs/${a}/cancel`)).status).toBe(200);
-      expect((await t.onPc(`/${ca.id}/start`)).status).toBe(409);
+      expect((await t.onPc(`/${ca.id}/start`, { attempt: ca.attempt })).status).toBe(409);
       expect((await t.view(a)).job.state).toBe("CANCELLED");
       expect(t.commands.rows[0]!.state).toBe("cancelled");
 
       const b = await t.job("Open paint", [[call("pc_open_app", { app: "paint" })]]);
       await t.approve(b);
       const cb = await t.take();
-      await t.onPc(`/${cb.id}/start`);
+      await t.onPc(`/${cb.id}/start`, { attempt: cb.attempt });
       await t.owned("POST", "/stop"); // emergency stop
       let v = await t.view(b);
       expect(v.job.state).toBe("AWAITING_DEVICE");
@@ -218,7 +218,7 @@ describe("Desktop commands (D2 state machine)", () => {
       const c = await t.job("Open calculator", [[call("pc_open_app", { app: "calculator" })]]);
       await t.approve(c);
       const cc = await t.take();
-      await t.onPc(`/${cc.id}/start`);
+      await t.onPc(`/${cc.id}/start`, { attempt: cc.attempt });
       await t.owned("POST", `/jobs/${c}/cancel`);
       t.commands.rows.find((r) => r.id === cc.id)!.leaseExpiresAt = new Date(Date.now() - 1);
       for (const j of await t.commands.sweep(new Date())) await t.runner.advance(j);
@@ -226,6 +226,28 @@ describe("Desktop commands (D2 state machine)", () => {
       expect(v.job.state).toBe("CANCELLED");
       expect(v.steps[0]!.status).toBe("uncertain");
       expect(v.job.outcome).toContain("may or may not have happened; check it");
+    } finally {
+      await t.app.close();
+    }
+  });
+
+  it("a handler of an expired delivery can not act on the newer one (attempt fencing)", async () => {
+    const t = await harness();
+    try {
+      const id = await t.job("Disk?", [[call("pc_disk_usage")], "ok"]);
+      const first = (await t.onPc("/poll")).body.commands[0];
+      expect(first).toMatchObject({ attempt: 1, jobId: id });
+      t.commands.rows[0]!.leaseExpiresAt = new Date(Date.now() - 1);
+      await t.commands.sweep(new Date());
+      const second = (await t.onPc("/poll")).body.commands[0];
+      expect(second.attempt).toBe(2);
+      const stale = await t.onPc(`/${first.id}/ack`, { attempt: 1 });
+      expect(stale.body).toMatchObject({ error: { code: "COMMAND_STALE_DELIVERY" } });
+      expect((await t.onPc(`/${first.id}/ack`, { attempt: 2 })).status).toBe(200);
+      expect((await t.onPc(`/${first.id}/start`, { attempt: 1 })).body).toMatchObject({ error: { code: "COMMAND_STALE_DELIVERY" } });
+      expect((await t.onPc(`/${first.id}/decline`, { attempt: 1, reason: "x" })).status).toBe(409);
+      expect((await t.onPc(`/${first.id}/start`, { attempt: 2 })).body.state).toBe("executing");
+      expect((await t.onPc(`/${first.id}/start`, { attempt: 2 })).status).toBe(200); // the same delivery asking again
     } finally {
       await t.app.close();
     }
@@ -243,7 +265,7 @@ describe("Desktop commands (D2 state machine)", () => {
       expect(v.job.state).toBe("AWAITING_DEVICE");
       expect(v.steps[0]!.status).toBe("dispatched");
       expect(t.gateway.requests.length).toBe(asked); // no planning with an unanswered tool call
-      await t.onPc(`/${c.id}/start`);
+      await t.onPc(`/${c.id}/start`, { attempt: c.attempt });
       await t.onPc(`/${c.id}/result`, { ok: true, result: { drives: [] } });
       v = await t.view(id);
       expect(v.job.state).toBe("COMPLETED");
@@ -257,7 +279,7 @@ describe("Desktop commands (D2 state machine)", () => {
     try {
       const a = await t.job("Disk?", [[call("pc_disk_usage")], "The PC refused."]);
       const ca = await t.take();
-      expect((await t.onPc(`/${ca.id}/decline`, { reason: "Control is switched off on this PC" })).status).toBe(200);
+      expect((await t.onPc(`/${ca.id}/decline`, { attempt: ca.attempt, reason: "Control is switched off on this PC" })).status).toBe(200);
       const va = await t.view(a);
       expect(va.steps[0]).toMatchObject({ status: "failed", error: "The PC declined: Control is switched off on this PC. It did not run." });
       expect(t.gateway.requests.at(-1)!.messages.at(-1)!.content).toContain("The PC declined");
@@ -265,21 +287,21 @@ describe("Desktop commands (D2 state machine)", () => {
       const b = await t.job("Open notepad", [[call("pc_open_app", { app: "notepad" })]]);
       await t.approve(b);
       const cb = await t.take();
-      await t.onPc(`/${cb.id}/start`);
-      expect((await t.onPc(`/${cb.id}/reconcile`, { journal: "started", ok: false })).body.state).toBe("uncertain");
+      await t.onPc(`/${cb.id}/start`, { attempt: cb.attempt });
+      expect((await t.onPc(`/${cb.id}/reconcile`, { attempt: cb.attempt, journal: "started", ok: false })).body.state).toBe("uncertain");
       expect((await t.view(b)).steps[0]!.status).toBe("uncertain");
 
       const c = await t.job("Open paint", [[call("pc_open_app", { app: "paint" })], "It did not open."]);
       await t.approve(c);
       const cc = await t.take();
-      await t.onPc(`/${cc.id}/start`);
-      expect((await t.onPc(`/${cc.id}/reconcile`, { journal: "received", ok: false })).body.state).toBe("failed");
+      await t.onPc(`/${cc.id}/start`, { attempt: cc.attempt });
+      expect((await t.onPc(`/${cc.id}/reconcile`, { attempt: cc.attempt, journal: "received", ok: false })).body.state).toBe("failed");
       expect((await t.view(c)).steps[0]).toMatchObject({ status: "failed", error: "The PC's journal shows it never started." });
 
       // a journal that never saw it, before any start: delivered again
       const d = await t.job("Disk?", [[call("pc_disk_usage")]]);
       const cd = await t.take();
-      expect((await t.onPc(`/${cd.id}/reconcile`, { journal: "none", ok: false })).body.state).toBe("pending");
+      expect((await t.onPc(`/${cd.id}/reconcile`, { attempt: cd.attempt, journal: "none", ok: false })).body.state).toBe("pending");
       expect((await t.onPc("/poll")).body.commands.map((x: { id: string }) => x.id)).toEqual([cd.id]);
       expect(d).toBeTruthy();
     } finally {

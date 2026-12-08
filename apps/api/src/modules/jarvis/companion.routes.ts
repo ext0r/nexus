@@ -105,6 +105,8 @@ export function registerCompanionRoutes(
 
 const CommandParams = Type.Object({ id: Type.String({ format: "uuid" }) });
 export const OutcomeFields = { ok: Type.Boolean(), result: Type.Optional(Type.Unknown()), error: Type.Optional(Type.String({ maxLength: 1000 })) };
+export const AttemptField = Type.Integer({ minimum: 1, maximum: 1000 });
+const Attempt = Type.Object({ attempt: AttemptField });
 export const JournalField = Type.Union([Type.Literal("none"), Type.Literal("received"), Type.Literal("refused"), Type.Literal("started"), Type.Literal("finished")]);
 
 /** HTTPS transport for the PC's commands (the polling fallback); the WebSocket calls the same service. */
@@ -121,19 +123,19 @@ export function registerCompanionCommandRoutes(
   const ids = (r: FastifyRequest) => [r.auth!.deviceId, (r.params as { id: string }).id] as const;
 
   app.post("/api/v1/jarvis/companion/commands/poll", pre, async (r) => ({ commands: await svc.poll(r.auth!.deviceId) }));
-  app.post("/api/v1/jarvis/companion/commands/:id/ack", { ...pre, schema: { params: CommandParams } }, async (r) => svc.ack(...ids(r)));
-  app.post("/api/v1/jarvis/companion/commands/:id/start", { ...pre, schema: { params: CommandParams } }, async (r) => svc.start(...ids(r)));
+  app.post("/api/v1/jarvis/companion/commands/:id/ack", { ...pre, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.ack(...ids(r), (r.body as { attempt: number }).attempt));
+  app.post("/api/v1/jarvis/companion/commands/:id/start", { ...pre, schema: { params: CommandParams, body: Attempt } }, async (r) => svc.start(...ids(r), (r.body as { attempt: number }).attempt));
   app.post("/api/v1/jarvis/companion/commands/:id/result", { ...pre, schema: { params: CommandParams, body: Type.Object(OutcomeFields) } }, async (r) =>
     svc.result(...ids(r), r.body as Outcome)
   );
   app.post(
     "/api/v1/jarvis/companion/commands/:id/decline",
-    { ...pre, schema: { params: CommandParams, body: Type.Object({ reason: Type.String({ minLength: 1, maxLength: 300 }) }) } },
-    async (r) => svc.decline(...ids(r), (r.body as { reason: string }).reason)
+    { ...pre, schema: { params: CommandParams, body: Type.Object({ attempt: AttemptField, reason: Type.String({ minLength: 1, maxLength: 300 }) }) } },
+    async (r) => svc.decline(...ids(r), (r.body as { attempt: number }).attempt, (r.body as { reason: string }).reason)
   );
   app.post(
     "/api/v1/jarvis/companion/commands/:id/reconcile",
-    { ...pre, schema: { params: CommandParams, body: Type.Object({ journal: JournalField, ...OutcomeFields }) } },
-    async (r) => svc.reconcile(...ids(r), r.body as Outcome & { journal: JournalState })
+    { ...pre, schema: { params: CommandParams, body: Type.Object({ journal: JournalField, attempt: AttemptField, ...OutcomeFields }) } },
+    async (r) => svc.reconcile(...ids(r), r.body as Outcome & { journal: JournalState; attempt: number })
   );
 }

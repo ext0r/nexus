@@ -10,7 +10,10 @@ export type CommandView = ReturnType<typeof view>;
 const view = (c: CommandRecord) => ({
   id: c.id, jobId: c.jobId, key: c.key, kind: c.kind, input: c.input, state: c.state, attempt: c.attempts, leaseExpiresAt: c.leaseExpiresAt?.toISOString() ?? null
 });
-const conflict = (cmd: CommandRecord) => new AppHttpError(409, "COMMAND_STATE", `The command is ${cmd.state}.`);
+const conflict = (cmd: CommandRecord, attempt?: number) =>
+  attempt !== undefined && cmd.attempts !== attempt
+    ? new AppHttpError(409, "COMMAND_STALE_DELIVERY", `This delivery (attempt ${attempt}) was superseded by attempt ${cmd.attempts}.`)
+    : new AppHttpError(409, "COMMAND_STATE", `The command is ${cmd.state}.`);
 
 /**
  * The PC's side of the D2 command state machine, shared by HTTPS polling and the WebSocket: one queue, one set of
@@ -18,7 +21,16 @@ const conflict = (cmd: CommandRecord) => new AppHttpError(409, "COMMAND_STATE", 
  * the runner writes the step. Cancel and emergency stop refuse to start; they do not interrupt.
  */
 export class CompanionCommandService {
-  constructor(private readonly deps: { commands: DeviceCommandStore; jobs: JobRepository; tools: ToolRegistry; enqueue: (jobId: string) => Promise<void> }) {}
+  constructor(
+    private readonly deps: {
+      commands: DeviceCommandStore;
+      jobs: JobRepository;
+      tools: ToolRegistry;
+      enqueue: (jobId: string) => Promise<void>;
+      /** rechecked right before an action may start: throws when the PC may no longer act */
+      gate?: (deviceId: string) => Promise<void>;
+    }
+  ) {}
 
   private async own(deviceId: string, id: string): Promise<CommandRecord> {
     const cmd = await this.deps.commands.get(id, deviceId);
@@ -30,27 +42,29 @@ export class CompanionCommandService {
     return (await this.deps.commands.lease(deviceId, new Date(), 5)).map(view);
   }
 
-  async ack(deviceId: string, id: string) {
+  async ack(deviceId: string, id: string, attempt: number) {
     const cmd = await this.own(deviceId, id);
-    const done = await this.deps.commands.transition(cmd.id, ["leased"], { state: "acknowledged" }, new Date());
-    if (done || cmd.state === "acknowledged") return view(done ?? cmd);
-    throw conflict(cmd);
+    const done = await this.deps.commands.transition(cmd.id, ["leased"], { state: "acknowledged" }, new Date(), attempt);
+    if (done || (cmd.state === "acknowledged" && cmd.attempts === attempt)) return view(done ?? cmd);
+    throw conflict(cmd, attempt);
   }
 
-  async start(deviceId: string, id: string) {
+  async start(deviceId: string, id: string, attempt: number) {
     const { commands, jobs, enqueue, tools } = this.deps;
     const cmd = await this.own(deviceId, id);
-    if (cmd.state === "executing") return view(cmd); // a repeated start: the PC's journal keeps it to one run
+    if (cmd.attempts !== attempt) throw conflict(cmd, attempt);
+    if (cmd.state === "executing") return view(cmd); // a repeated start of this delivery: the PC's journal keeps it to one run
     const job = await jobs.getJob(cmd.jobId);
     if (!job || job.cancelRequested || TERMINAL_STATES.has(job.state)) {
       await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "cancelled", error: "Cancelled by the owner before it started." });
       await enqueue(cmd.jobId);
       throw new AppHttpError(409, "COMMAND_CANCELLED", "The Job was cancelled; do not start.");
     }
+    if (this.deps.gate) await this.deps.gate(deviceId); // revoked, expired or switched off since the request was authenticated
     const timeout = tools.get(cmd.kind)?.timeoutMs ?? 15_000;
     const now = new Date();
-    const done = await commands.transition(cmd.id, ["acknowledged"], { state: "executing", leaseExpiresAt: new Date(now.getTime() + timeout + 30_000) }, now);
-    if (!done) throw conflict((await commands.get(cmd.id, cmd.deviceId))!);
+    const done = await commands.transition(cmd.id, ["acknowledged"], { state: "executing", leaseExpiresAt: new Date(now.getTime() + timeout + 30_000) }, now, attempt);
+    if (!done) throw conflict((await commands.get(cmd.id, cmd.deviceId))!, attempt);
     return view(done);
   }
 
@@ -59,12 +73,12 @@ export class CompanionCommandService {
   }
 
   // the PC will not run it: control switched off, an unknown kind, or an app outside its own allowlist
-  async decline(deviceId: string, id: string, reason: string) {
+  async decline(deviceId: string, id: string, attempt: number, reason: string) {
     const cmd = await this.own(deviceId, id);
-    const done = await this.deps.commands.transition(cmd.id, ["leased", "acknowledged"], { state: "declined", error: reason });
+    const done = await this.deps.commands.transition(cmd.id, ["leased", "acknowledged"], { state: "declined", error: reason }, undefined, attempt);
     if (!done) {
       if (cmd.state === "declined") return view(cmd);
-      throw conflict(cmd);
+      throw conflict(cmd, attempt);
     }
     await this.deps.enqueue(cmd.jobId);
     return view(done);
@@ -74,14 +88,15 @@ export class CompanionCommandService {
    * After a PC restart, for every journal entry it has not finished reporting. The journal is the evidence:
    * finished = that outcome; received or refused = it never started; started without an outcome, or no entry = unknown.
    */
-  async reconcile(deviceId: string, id: string, body: Outcome & { journal: JournalState }) {
+  async reconcile(deviceId: string, id: string, body: Outcome & { journal: JournalState; attempt: number }) {
     const { commands, enqueue } = this.deps;
     const cmd = await this.own(deviceId, id);
     if (body.journal === "finished") return this.settle(cmd, body);
     let done: CommandRecord | null = null;
     if (cmd.state === "leased" || cmd.state === "acknowledged") {
       // the server never said start, so nothing ran: deliver it again, with a fresh pickup window
-      done = await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "pending", leaseExpiresAt: null, expiresAt: new Date(Date.now() + PICKUP_MS) });
+      // only for the delivery the journal saw; a newer delivery of the same command is left alone
+      done = await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "pending", leaseExpiresAt: null, expiresAt: new Date(Date.now() + PICKUP_MS) }, undefined, body.attempt);
     } else if (body.journal === "received" || body.journal === "refused") {
       // told to start, but the journal shows it never did: it did not happen; never delivered again after this
       done = await commands.transition(cmd.id, ["executing", "uncertain"], { state: "failed", error: "The PC's journal shows it never started." });

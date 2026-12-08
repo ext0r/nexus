@@ -24,8 +24,10 @@ export class InMemoryDeviceCommandStore implements DeviceCommandStore {
     for (const r of picked) Object.assign(r, { state: "leased", attempts: r.attempts + 1, leaseExpiresAt: new Date(now.getTime() + LEASE_MS), updatedAt: now });
     return picked.map((r) => ({ ...r }));
   }
-  async transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date) {
-    const r = this.rows.find((x) => x.id === id && from.includes(x.state) && (!leaseAfter || (x.leaseExpiresAt?.getTime() ?? 0) > leaseAfter.getTime()));
+  async transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date, attempt?: number) {
+    const r = this.rows.find(
+      (x) => x.id === id && from.includes(x.state) && (!leaseAfter || (x.leaseExpiresAt?.getTime() ?? 0) > leaseAfter.getTime()) && (attempt === undefined || x.attempts === attempt)
+    );
     if (!r) return null;
     Object.assign(r, patch, { updatedAt: new Date() });
     return { ...r };

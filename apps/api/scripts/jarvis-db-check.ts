@@ -119,6 +119,22 @@ const states = (await db.select().from(jarvisDeviceCommands)).map((c: { id: stri
 const byId = Object.fromEntries(states);
 assert.equal(byId[leased[2]!], "uncertain"); assert.ok(swept.flat().includes(cmdJob.id));
 assert.equal(states.filter(([, st]: string[]) => st === "pending").length, 7); ok("sweep: lost leases back to pending, a silent running one uncertain");
+// attempt fencing: a handler of an expired delivery races the handler of the newer one
+const fenceJob = await jobs.createJob({ userId, objective: "fence", conversationId: null, transcript: [] });
+const [fenceStep] = await jobs.addSteps(fenceJob, [{ seq: 0, toolId: "pc_disk_usage", toolCallId: "f", input: {}, inputDigest: "d", idempotencyKey: `${fenceJob.id}:0`, sideEffect: false }], {});
+await ca.dispatch({ userId, deviceId: pc.id, jobId: fenceJob.id, stepId: fenceStep!.id, key: fenceStep!.idempotencyKey, kind: "pc_disk_usage", input: {} }, new Date());
+const [d1] = await ca.lease(pc.id, new Date(), 1);
+await db.update(jarvisDeviceCommands).set({ leaseExpiresAt: new Date(Date.now() - 1000) }).where(eq(jarvisDeviceCommands.id, d1!.id));
+await cb.sweep(new Date());
+const [d2] = await cb.lease(pc.id, new Date(), 1);
+assert.equal(d2!.id, d1!.id); assert.equal(d2!.attempts, d1!.attempts + 1);
+const acks = await Promise.all([
+  ca.transition(d1!.id, ["leased"], { state: "acknowledged" }, new Date(), d1!.attempts),
+  cb.transition(d2!.id, ["leased"], { state: "acknowledged" }, new Date(), d2!.attempts)
+]);
+assert.equal(acks[0], null); assert.ok(acks[1]); ok("stale delivery (attempt 1) racing the new one (attempt 2): only attempt 2 acknowledges");
+assert.equal(await ca.transition(d1!.id, ["acknowledged"], { state: "executing" }, new Date(), d1!.attempts), null); ok("the stale delivery can not start it either");
+
 // companion credential rotation on real SQL: conditional on the presented token, old token valid only in its grace
 const authA = new DrizzleAuthRepository(db), authB = new DrizzleAuthRepository(second.db);
 const comp = await authA.createDevice({ userId, name: "PC2", platform: "windows_companion", deviceFingerprint: "pc-2", tokenHash: "h-old", scopes: ["companion:desktop"], tokenExpiresAt: new Date(Date.now() + 3 * 86_400_000) });

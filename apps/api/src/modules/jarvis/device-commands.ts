@@ -44,8 +44,11 @@ export interface DeviceCommandStore {
   get(id: string, deviceId: string): Promise<CommandRecord | null>;
   /** pending, unexpired commands of this device become leased; each is leased by exactly one poll */
   lease(deviceId: string, now: Date, max: number): Promise<CommandRecord[]>;
-  /** the update happens only from one of `from` (and, with leaseAfter, while the lease lasts); null when it did not */
-  transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date): Promise<CommandRecord | null>;
+  /**
+   * The update happens only from one of `from` (with leaseAfter: while the lease lasts; with attempt: only for that
+   * delivery, so a handler of an older, expired delivery can not act on a newer one); null when it did not.
+   */
+  transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date, attempt?: number): Promise<CommandRecord | null>;
   /** lease and pickup timeouts; returns the job ids to advance */
   sweep(now: Date): Promise<string[]>;
 }
@@ -84,11 +87,12 @@ export class DrizzleDeviceCommandStore implements DeviceCommandStore {
     return (await this.db.select().from(jarvisDeviceCommands).where(inArray(jarvisDeviceCommands.id, ids))).map(toRecord);
   }
 
-  async transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date) {
+  async transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date, attempt?: number) {
+    const c = jarvisDeviceCommands;
     const [row] = await this.db
-      .update(jarvisDeviceCommands)
+      .update(c)
       .set({ ...patch, updatedAt: new Date() })
-      .where(and(eq(jarvisDeviceCommands.id, id), inArray(jarvisDeviceCommands.state, from), ...(leaseAfter ? [gt(jarvisDeviceCommands.leaseExpiresAt, leaseAfter)] : [])))
+      .where(and(eq(c.id, id), inArray(c.state, from), ...(leaseAfter ? [gt(c.leaseExpiresAt, leaseAfter)] : []), ...(attempt !== undefined ? [eq(c.attempts, attempt)] : [])))
       .returning();
     return row ? toRecord(row) : null;
   }
