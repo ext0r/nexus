@@ -375,6 +375,25 @@ The server's permission engine decides first; the app adds its own checks:
 - A refused image (422) or a cancelled Job (409) is settled by the server. The tray does not report again.
 - A failed upload, a locked or unavailable screen, or an emergency stop during capture is reported by the tray as ok:false, without the image.
 
+**Where the owner asks.**
+- Jobs: any objective.
+- Ask: the "What's on my screen?" chip, which starts a Job.
+- Text typed in Ask goes to Jarvis chat, which has no tools, so it cannot take a screenshot.
+- The approval card is the existing one; it shows for any step waiting for approval. It was not displayed on screen in a test.
+
+**The description is text and follows the Job's routes.**
+- The image goes only to Anthropic.
+- The observation (visible text, dialogs, errors) becomes a tool result. Later turns of the same Job can therefore reach the next text route if Haiku fails; with the default routes that is `google:gemini-4-hydrogen` on the free tier.
+- If the model calls `recall_memory` or `remember` with screen text, the free OpenRouter embedder receives it.
+- Option, not built: pin a Job to Haiku once it has a screenshot result.
+
+**Deploy and rollback.**
+- No migration.
+- Server and tray ship together. An older tray declines `pc_screenshot`, which is a safe failure.
+- Rollback: revert `server` 8bd2e9b and the docs commit, and `main` aeec4f4 and its follow-up.
+- A body of up to about 6 MB through Caddy and TLS is untested; the end-to-end run used the SSH tunnel. The Caddyfile sets no `request_body` limit.
+- The tray test `Captures_the_real_desktop_per_monitor_DPI_and_each_screen` (trait `Desktop`) reads the live desktop. It fails on a locked or headless machine; exclude it there with `--filter Category!=Desktop`.
+
 **Not done.** Vision does not authorize anything: actions after it still need their own approval and the queue (tested). The tool cannot capture a single window, only screens. The Ask page shows the answer as text; it does not show the image. All screens captured together on a wide layout give small text, so the model may say it cannot read it.
 
 ## D4 test record (2026-12-08)
