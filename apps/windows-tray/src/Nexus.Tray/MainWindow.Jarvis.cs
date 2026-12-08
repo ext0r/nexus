@@ -214,9 +214,10 @@ public partial class MainWindow
         stack.Children.Add(new TextBlock { Text = "Jarvis wants to: " + ToolLabel(step.ToolId), FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         void Line(string label, string text) => stack.Children.Add(new TextBlock { Text = label + ": " + text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Foreground = (Brush)FindResource("Text2") });
         var pc = step.Input.ValueKind == JsonValueKind.Object && step.Input.TryGetProperty("deviceName", out var dn) ? dn.GetString() : null;
-        if (pc is not null && !_controlOn)
+        var target = step.Input.ValueKind == JsonValueKind.Object && step.Input.TryGetProperty("device", out var dv) ? dv.GetString() : null;
+        if (target is not null && !_controlOn && target == (_thisDeviceRowId ?? (() => _companionStore.Load()?.DeviceRowId))())
         {
-            // the server would queue it; this PC would decline it: say so before the owner decides
+            // aimed at this PC, whose switch is off: the server would queue it and this PC would decline it
             stack.Children.Add(new TextBlock
             {
                 Text = "Control of this PC is switched off in Settings. If you approve, this PC declines it and nothing runs.",
@@ -408,6 +409,9 @@ public partial class MainWindow
         _ when step.SideEffect => $"it changes something, and {step.Tool?.Scope ?? "this permission"} asks before each action.",
         _ => $"{step.Tool?.Scope ?? "this permission"} asks before each use."
     };
+
+    /// <summary>This PC's enrolled device row id; null reads the stored credential. Tests set it so no real credential is read.</summary>
+    private Func<string?>? _thisDeviceRowId;
 
     private static string DescribeInput(JsonElement input)
     {

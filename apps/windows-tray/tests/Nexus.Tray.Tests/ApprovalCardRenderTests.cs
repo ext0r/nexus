@@ -50,6 +50,9 @@ public class ApprovalCardRenderTests
             Step("pc_open_app", new { app = "paint", device = Device, deviceName = Pc }, "dispatched", Open, true, null), true];
         yield return ["7-pending-control-off", Job("Close Paint, I'm done with the sketch", "AWAITING_APPROVAL"),
             Step("pc_close_app", new { pid = 18244, app = "mspaint", device = Device, deviceName = Pc }, "awaiting_approval", Close, true, "Paint (pid 18244) is the only Paint window open on Desk PC."), false];
+        // aimed at another enrolled PC: this PC's switch says nothing about it
+        yield return ["8-pending-other-pc-control-off", Job("Close Paint on the laptop", "AWAITING_APPROVAL"),
+            Step("pc_close_app", new { pid = 9120, app = "mspaint", device = "1d4e7a90-0000-4000-8000-0000000a2b3c", deviceName = "Laptop" }, "awaiting_approval", Close, true, "Paint is open on the laptop."), false];
     }
 
     [Fact]
@@ -84,6 +87,7 @@ public class ApprovalCardRenderTests
             var window = new MainWindow(); // built, never shown: Loaded (and the saved session) never runs
             var flags = BindingFlags.Instance | BindingFlags.NonPublic;
             typeof(MainWindow).GetField("_controlOn", flags)!.SetValue(window, controlOn);
+            typeof(MainWindow).GetField("_thisDeviceRowId", flags)!.SetValue(window, (Func<string?>)(() => Device)); // never the real credential
             var rows = (StackPanel)window.FindName("Rows");
             typeof(MainWindow).GetMethod("RenderJobDetail", flags)!.Invoke(window, [new JarvisJobDetail(job, [step])]);
             var card = (FrameworkElement)rows.Children[0];
@@ -119,16 +123,17 @@ public class ApprovalCardRenderTests
                 Assert.True(right <= card.ActualWidth + 0.5, $"{name} @ {width}: {e.GetType().Name} '{(e as TextBlock)?.Text ?? (e as Button)?.Content}' ends at {right:0} of {card.ActualWidth:0}");
             }
             var text = string.Join("\n", Descendants(card).OfType<TextBlock>().Select(t => t.Text));
-            Assert.DoesNotContain(Device, text); // the internal device id never shows
+            Assert.DoesNotContain(step.Input.GetProperty("device").GetString()!, text); // the internal device id never shows
             var buttons = Descendants(card).OfType<Button>().Select(b => b.Content?.ToString()).ToList();
             if (step.Status == "awaiting_approval")
             {
                 Assert.Contains("Approve", buttons);
                 Assert.Contains("Reject", buttons);
-                Assert.Contains("On: " + Pc, text);
+                Assert.Contains("On: " + ((JsonElement)step.Input).GetProperty("deviceName").GetString(), text);
                 Assert.Contains("Needs approval because", text);
                 Assert.Contains("Expires", text);
-                Assert.Equal(!controlOn, text.Contains("Control of this PC is switched off"));
+                var mine = step.Input.GetProperty("device").GetString() == Device;
+                Assert.Equal(!controlOn && mine, text.Contains("Control of this PC is switched off"));
             }
             else
             {
