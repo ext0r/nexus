@@ -27,9 +27,9 @@ clients ──HTTPS──> caddy ──> nexus-api ─────────�
 | Orchestrator (Jobs) | `modules/jarvis/jobs.ts`, `jarvis-worker.ts` | `JobRunner`: a Job state machine in Postgres (`QUEUED → PLANNING → AWAITING_APPROVAL → EXECUTING → OBSERVING → VERIFYING → COMPLETED`, plus `FAILED`, `PAUSED`, `CANCELLED`, `AWAITING_INPUT`). Each step is a row, written before and after it runs, so a restarted worker resumes from the last finished step. A Job completes only if every change was read back. Decided against LangGraph.js: it would add a second state store next to the step rows. Runs in `jarvis-worker` (BullMQ queue `jarvis-jobs`, concurrency 1). |
 | Tool registry | `modules/jarvis/tools.ts` | Tool definitions in code: id, schema (taken from the assistant's `ASSISTANT_TOOLS`), scope, side effect, timeout, read-back check. 10 of the 17 assistant tools are in (7 reads, 3 changes); PC control waits for the desktop companion. Refuses free-form command parameters and changes without a check. MCP clients will register through the same interface. |
 | Permission engine | `modules/jarvis/permissions.ts` | Checked in code before every tool call. See the security model. |
-| Memory | M3 | `jarvis_memories` with category, status (`confirmed`, `observed`, `inferred`, `unverified`), confidence, source, entity, versions, and a `vector(1536)` embedding. Hybrid retrieval: pgvector cosine + `pg_trgm` keyword + recency. |
+| Memory | `modules/jarvis/memory.ts` (built) | `jarvis_memories`: category, status (`confirmed` from the owner, `inferred` from Jarvis, `unverified`), confidence, source (owner, conversation or Job and step), entity, versioned corrections, and a `vector(2048)` embedding from the free `nemotron-3.5-embed-1b`. Recall: Postgres full-text and pgvector cosine (exact scan, cut-off 0.88) fused in TypeScript with status, confidence and recency. Falls back to keywords when embedding fails. Tools: `recall_memory`, `remember`, `correct_memory`, `search_history`. API: `/memory`. |
 | Memory dreaming | M4 | BullMQ job in `jarvis-worker`: reviews recent conversations, proposes memories, merges duplicates; uncertain or destructive changes become proposals the owner approves. |
-| Skills and stacks | M5 | Files in `jarvis/skills/<name>/` (SKILL.md, manifest.json, examples, tests) plus a `jarvis_skills` registry with version history. A new version stays a draft until its tests pass and the owner approves it. |
+| Skills and stacks | `modules/jarvis/skills.ts` (built) | Stored in Postgres (`jarvis_skills`, `jarvis_skill_versions`), not files: files in the container would vanish on a rebuild. A version is instructions, an allowlist of tools, inputs, pinned `uses` and tests, and never changes once written. Draft, then dry-run tests (side-effect tools stubbed), then tested, then approved by the owner, then active. Rollback moves the active pointer. A skill Job pins its version, and the worker rebuilds the narrowed tools from it. API: `/skills`, `POST /jobs { skill }`. |
 | Voice | existing + M6 | Reuses `/api/v1/voice/speak` and `/transcribe` through a `VoiceProvider` adapter. |
 | Desktop companion | M2 (server side), M7 (input control) | The existing `Nexus.Tray` WPF app, extended: its Ask page becomes the Jarvis page; `RemoteControlAgent` becomes the executor for desktop tools; enrolled with a `companion:desktop` device token; outbound HTTPS/WSS only. Not a new app. The `Nexus.Agent` service stays telemetry only. Proposal awaiting approval: [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md). |
 
@@ -49,9 +49,7 @@ Planned (proposed, may change when built):
 
 | Table | Milestone | Key columns |
 |---|---|---|
-| `jarvis_memories` | M3 | category, content, status, confidence, source (jsonb), entity, superseded_by, embedding vector(1536) |
 | `jarvis_memory_proposals` | M4 | change kind, before/after, reason, status |
-| `jarvis_skills`, `jarvis_skill_versions`, `jarvis_stacks` | M5 | name, version, manifest, status (draft/tested/approved), test results, dependencies |
 
 All rows carry `user_id` and every query filters on it.
 

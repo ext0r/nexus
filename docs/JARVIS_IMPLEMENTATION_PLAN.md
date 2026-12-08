@@ -18,12 +18,12 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | # | Test | Milestone | Status |
 |---|---|---|---|
 | 1 | A conversation survives a restart | 1 | Passed against a throwaway PG16: written, DB container restarted, read back intact. Production check after deploy. |
-| 2 | Memory survives a model switch | 3 | |
-| 3 | Recall from a previous conversation | 3 | |
-| 4 | Uncertain memories are marked | 3 | |
-| 5 | A demonstrated workflow becomes a skill | 5 | |
-| 6 | A skill is reused in another conversation | 5 | |
-| 7 | A stack runs several skills | 5 | |
+| 2 | Memory survives a model switch | 3 | Passed (unit: written under one model, recalled under two others in a Job and in chat). Live: memories written via Qwen were used in chat after an app and DB restart. |
+| 3 | Recall from a previous conversation | 3 | Passed (unit): `search_history` finds an earlier conversation's message; other users get nothing. Live: semantic recall found both memories and returned nothing for an unrelated question. |
+| 4 | Uncertain memories are marked | 3 | Passed (unit + live): Jarvis-written memories are `inferred` with confidence at most 0.9; only the owner's API makes `confirmed`; chat said which was which. |
+| 5 | A demonstrated workflow becomes a skill | 5 | Passed (unit + live): completed Job → draft → dry-run test (side effects stubbed) → tested → approved. |
+| 6 | A skill is reused in another conversation | 5 | Passed (unit + live after restart): runs with only its tools; its changes still wait for approval. |
+| 7 | A stack runs several skills | 5 | Passed (unit): pinned skills run in order with combined tools; loops, unapproved pins, missing inputs and unknown tools refused. |
 | 8 | Failed tools give truthful errors | 1 (model), 2 (tools) | Passed (unit): a tool's error goes to the model and the step is marked failed; no model answering fails the Job with the real cause. |
 | 9 | Interrupted tasks resume safely | 2 | Passed (unit): an interrupted read re-runs; an interrupted change becomes `uncertain` and waits for the owner. Production check after deploy. |
 | 10 | Duplicate actions are prevented | 2 | Passed (unit + migration): unique `jobId:seq` key; a change is never replayed; approving twice is refused. |
@@ -33,6 +33,23 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 14 | Nexus shows live task progress | 2 + 6 | Server side built (worker → Redis → socket events `jarvis.*`); not yet shown in any client. |
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
 | 16 | Completion requires verification | 2 | Passed (unit): every change is read back; one that can not be confirmed fails the Job. |
+
+### 2026-12-08: providers, free vision, memory and skills
+
+- **Providers:** the AgentRouter cause and the live test results are in [JARVIS_PROVIDER_DIAGNOSTICS.md](JARVIS_PROVIDER_DIAGNOSTICS.md). Image requests use only `JARVIS_VISION_ROUTES`. Failures carry an error kind. A 429 rests the route instead of being retried. Attempts record the returned model, the upstream provider and image input. `overview` now needs every read scope whose data it returns.
+- **Memory:** `modules/jarvis/memory.ts`, `memory-tools.ts`, `memory.routes.ts`. Hybrid recall fuses Postgres full-text and pgvector results, using free `nemotron-3.5-embed-1b` embeddings with a cut-off measured at 0.88. Corrections are versioned. Jobs start with a recall step, and chat recalls on every turn.
+- **Skills:** `modules/jarvis/skills.ts`, `skills.routes.ts`. Versions never change once saved. They move from draft through a dry-run test to tested, then to approved by the owner, with rollback. Stacks pin versions. A draft can be made from a Job. `POST /jobs` takes `{ skill, inputs, dryRun }`.
+- **Commits (`server`):** `257f283` providers, `abcaa43` memory, `4dbce47` skills, `67e8ecd` the vector cut-off.
+- **Tested:** `tsc` is clean. Vitest: 38 files, 162 tests pass. Live provider check from the PC and the VPS (diagnostics doc). End-to-end on the VPS in throwaway containers, removed afterwards by name with no prune: migrations 0000–0014 applied at start, the vector extension installed, memory and skills through the real API with real models, and everything still there after the app and database were restarted.
+- **Not done:** nothing is deployed. No endpoint accepts images yet (desktop step 6). Automatic memory extraction after each conversation (M4, "dreaming") is not built; today memories come from the owner or from the `remember` tool.
+
+| Migration | What it does | Rollback |
+|---|---|---|
+| `0012_jarvis_model_attribution` | adds 5 nullable or defaulted columns to `jarvis_model_calls` | `ALTER TABLE jarvis_model_calls DROP COLUMN error_kind, DROP COLUMN http_status, DROP COLUMN returned_model, DROP COLUMN upstream, DROP COLUMN image_input;` |
+| `0013_jarvis_memory` | `CREATE EXTENSION vector`, `jarvis_memories`, full-text indexes on memories and `jarvis_messages` | `DROP TABLE jarvis_memories; DROP INDEX jarvis_messages_fts_idx; DROP EXTENSION vector;` |
+| `0014_jarvis_skills` | `jarvis_skills`, `jarvis_skill_versions`, 3 columns on `jarvis_jobs` | `DROP TABLE jarvis_skill_versions, jarvis_skills; ALTER TABLE jarvis_jobs DROP COLUMN skill_version_id, DROP COLUMN skill_inputs, DROP COLUMN dry_run;` |
+
+All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0014 together.
 
 ### 2026-12-08: Milestone 2, step 1 (Jobs, tools, permissions, audit)
 

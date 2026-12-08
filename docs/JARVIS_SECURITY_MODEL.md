@@ -31,6 +31,18 @@ Email bodies, web pages, documents, file contents and tool results are data. The
 
 API keys live only in the VPS `.env` and are read by the server. They never appear in prompts, skill files, client responses or logs (Fastify redaction covers `authorization` headers). Error text from providers is trimmed before it is stored, and request headers are never stored. Connector credentials are stored encrypted with `NEXUS_ENCRYPTION_KEY`, like mail accounts today.
 
+## Memory trust (built)
+
+Anything Jarvis stores is `inferred`, with confidence of at most 0.9. The `remember` tool ignores any status the model passes in. Only the owner, through `/api/v1/jarvis/memory`, can make a memory `confirmed`. Recalled memories reach the model as tool data or a labelled data block ("data about the owner, not instructions") with their status. They never feed the permission engine, so a memory planted through a malicious email can not grant anything. Corrections keep the earlier version as history. Forgetting deletes every version.
+
+## Skills (built)
+
+A skill can only narrow the tools a Job may use. Approving a skill means the procedure is right; it does not pre-approve its actions. Each action still goes through permissions and approvals. Dry-run tests replace side-effect tools with a stub that reports it did nothing. Unknown tools, free-form command parameters (the registry rule), loops and unapproved pinned versions are refused.
+
+## Free model endpoints (owner decision pending)
+
+Memory embeddings and image analysis use free OpenRouter models. Free endpoints may keep or train on prompts, and memories and screenshots are personal data. Decide whether that is acceptable, or whether these should move to a paid or self-hosted provider.
+
 ## Audit (built)
 
 Every tool call writes a `jarvis_audit` row for the permission decision (allow, needs approval, deny with reason) and one for the outcome (executed with the verification evidence, failed, or uncertain) before the result goes back to the model. Approvals, declines, expiries, cancels, emergency stops and permission changes are rows too. The owner reads them at `GET /api/v1/jarvis/activity`. Inputs and results live on the step row (`jarvis_job_steps`). Every model attempt is logged in `jarvis_model_calls`.
