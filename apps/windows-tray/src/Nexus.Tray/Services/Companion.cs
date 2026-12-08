@@ -254,7 +254,7 @@ public sealed class LocalExecutor : ICommandExecutor
         "pc_disk_usage" => null,
         "pc_screenshot" => ScreenIndex(input, out _) ? null : "That screen does not exist on this PC",
         "pc_open_app" => input.TryGetProperty("app", out var a) && a.ValueKind == JsonValueKind.String && Apps.ContainsKey(a.GetString()!) ? null : "That app is not on this PC's allowlist",
-        _ => $"This PC does not know the command {kind}"
+        _ => PcCommands.Refusal(kind, input) // D5 commands; unknown kinds are refused there
     };
 
     /// <summary>No screen asked = all screens together; otherwise an index of a screen this PC has.</summary>
@@ -280,6 +280,7 @@ public sealed class LocalExecutor : ICommandExecutor
                 return new CommandOutcome(false, null, "The screen is locked or unavailable; no screenshot was taken.");
             }
         }
+        if (PcCommands.Reads.Contains(kind) || PcCommands.Changes.Contains(kind)) return await PcCommands.RunAsync(kind, input, ct);
         if (kind == "pc_disk_usage")
         {
             var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
@@ -449,7 +450,8 @@ public sealed class CompanionAgent : IDisposable
         if (outcome.Error is { Length: > 900 }) outcome = outcome with { Error = outcome.Error[..900] }; // the server takes at most 1000
         var result = outcome.Result is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(outcome.Result);
         _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "finished", outcome.Ok, result, outcome.Error, cmd.Attempt));
-        if (cmd.Kind is not ("pc_disk_usage" or "pc_screenshot")) _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
+        // reads tell the owner nothing new; every change is announced (the screenshot has its own notice)
+        if (cmd.Kind is not ("pc_disk_usage" or "pc_screenshot") && !PcCommands.Reads.Contains(cmd.Kind)) _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
         await ReportAsync(_journal.Get(cmd.Key)!, ct);
     }
 

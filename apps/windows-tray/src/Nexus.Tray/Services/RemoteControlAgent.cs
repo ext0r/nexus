@@ -15,7 +15,7 @@ namespace Nexus.Tray.Services;
 public sealed class RemoteControlAgent : IDisposable
 {
     // closing these would crash or log out Windows, or stop Nexus itself
-    private static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
     {
         "system", "idle", "csrss", "wininit", "winlogon", "lsass", "services", "smss", "svchost", "dwm",
         "fontdrvhost", "registry", "memcompression", "Nexus.Tray", "Nexus.Agent",
