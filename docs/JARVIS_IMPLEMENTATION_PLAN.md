@@ -138,3 +138,14 @@ All of them only add, so the previous image runs against the new schema. Roll ba
   - No migration. Rollback: revert those commits.
   - Deploy server and tray together: an older tray declines the new kinds.
 - **Remains:** deploy (owner's go-ahead), D6 (separate approval).
+
+### 2026-12-08: D5.1 approval verification
+
+- **Approval card:** it now shows the target PC, why the action needs approval, the minutes left and a control-off warning, and wraps at narrow widths. An offscreen render test covers 7 states. Tray `573c134`.
+- **Server:**
+  - An approved step runs only with the input it was approved with.
+  - 12 approval security checks in `approvals.test.ts`.
+  - Server `966600d`.
+- **Flaky credential test:** two identical signed requests in the same millisecond are, correctly, a replay. Fixed in the test signer, `b3e4014`. No change to server authentication.
+- **No migration.** Rollback: revert those commits.
+- **Remains:** deploy (owner's go-ahead), D6 (separate approval).

@@ -423,6 +423,39 @@ The server's permission engine decides first; the app adds its own checks:
 
 Tests: `privacy.test.ts` (6, mocked providers through the real gateway and runner). End to end: the screenshot Job's model calls were all Haiku, and none of its steps after the screenshot touched memory.
 
+## D5.1 approval verification (2026-12-08)
+
+**Approval card (tray, `MainWindow.Jarvis.cs`).** The card shows:
+
+- the action in plain words, such as "Close an app on your PC";
+- the target PC by name (`deviceName`); the internal device id is hidden from the arguments;
+- what it affects (the arguments; for a screenshot, "what is on your primary screen right now");
+- why Jarvis wants it;
+- why it needs approval, which comes from the tool's scope;
+- the tool and its scope;
+- whether it can be undone;
+- the expiry, with the minutes left.
+
+When this PC's control switch is off, a red line says that approving would do nothing, because the PC would decline it. An approved step that has not run yet reads "approved, about to run". The status line and the card title now wrap; at 420 px they were clipped.
+
+**Server.** Before an approved step runs, its stored input is hashed again and compared with the digest the owner approved. If the input changed, the step fails with "The action's input changed after it was approved; it did not run.", the audit records `approval_invalidated`, and nothing is queued.
+
+**Credential test flake, cause found.** The replay check in `machine-key.ts` keys on what was signed: device, timestamp in milliseconds, method, path and body hash. The token is not part of it. The rotation test sends `GET /status` with the new token and then with the old one. When both were signed in the same millisecond they were the same message, so the second got `401 SIGNATURE_REPLAYED`, which is correct. The test signer now gives each machine strictly increasing timestamps, and a new test pins the replay behaviour. Server authentication is unchanged. Before the fix the test failed about once in 4 to 18 runs; after it, 30 of 30 runs passed.
+
+The real tray also signs with wall-clock milliseconds. Two identical requests in the same millisecond would get one 401 `SIGNATURE_REPLAYED`. That code is not in `MeansEnrollAgain`, so the tray does not drop its credential; the request is retried on the next poll.
+
+### D5.1 test record
+
+| Check | Kind | Result |
+|---|---|---|
+| Approval security 1 to 12 (`approvals.test.ts`, 9 tests): expired, rejected, duplicate submissions, owner, enrolled PC, another step's digest or id, input changed after approval, scope revoked after approval, control switch, emergency stop, action already running, stale approval | server integration (real routes, runner, permission engine, queue; in-memory stores, scripted model, PC played through signed routes) | pass |
+| Approval card: 7 states at 720 and 420 px (`ApprovalCardRenderTests`). Checks that no element passes its parent's edge, that Approve and Reject show only while pending, and that the device id is never shown | real WPF rendering, offscreen; the window is never shown and the session never read. PNGs inspected by eye | pass |
+| Credential rotation test (`companion.test.ts`) | server | 30 of 30 runs |
+| Server suite | unit and route | 260 pass, 9 skipped |
+| Tray suite without Desktop, Integration and Companion | unit and render | 111 pass |
+| `jarvis-db-check` on a fresh Postgres 16 container (since removed) | throwaway Postgres | all live checks passed |
+| Tray Desktop, Integration and Companion against a throwaway stack | real desktop and end to end | not run in D5.1. Last run in D5, when all passed. |
+
 ## D5 named PC commands (2026-12-08)
 
 Every command is a fixed tool id with a strict schema. The server checks the arguments before queueing: the validator now also enforces `pattern`, `minimum` and `maximum`. The tray checks them again in `PcCommands.Refusal`. Commands use the existing queue (lease, ack, start, result, journal, fencing), socket or polling, the master switch and the emergency stop. The PC never runs anything elevated. Results are bounded: the worst case is 8,971 bytes, under the 16 KiB socket message.
