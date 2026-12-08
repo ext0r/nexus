@@ -49,7 +49,8 @@ const seen = new Map<string, number>();
 export function checkRequestSignature(
   publicKey: string | null | undefined,
   request: { method: string; url: string; headers: Record<string, string | string[] | undefined>; rawBody?: Buffer },
-  now = Date.now()
+  now = Date.now(),
+  deviceId = ""
 ): void {
   if (!publicKey) throw new AppHttpError(401, "COMPANION_KEY_MISSING", "This PC has no machine key; enroll again.");
   const ts = request.headers["x-nexus-timestamp"];
@@ -58,10 +59,14 @@ export function checkRequestSignature(
     throw new AppHttpError(401, "SIGNATURE_REQUIRED", "Companion requests must be signed with the machine key.");
   }
   if (Math.abs(now - Number(ts)) > MAX_SKEW_MS) throw new AppHttpError(401, "CLOCK_SKEW", "The PC's clock is more than 5 minutes off.");
-  if (!verifySignature(publicKey, requestMessage(ts, request.method, request.url, request.rawBody ?? Buffer.alloc(0)), sig)) {
+  const message = requestMessage(ts, request.method, request.url, request.rawBody ?? Buffer.alloc(0));
+  if (!verifySignature(publicKey, message, sig)) {
     throw new AppHttpError(401, "SIGNATURE_INVALID", "The machine signature does not match this PC's key.");
   }
+  // keyed on what was signed, not on the signature: ECDSA signatures are malleable ((r, s) and (r, n-s) both verify)
+  const used = createHash("sha256").update(`${deviceId}
+${message}`).digest("hex");
   for (const [k, at] of seen) if (at < now - 2 * MAX_SKEW_MS) seen.delete(k);
-  if (seen.has(sig)) throw new AppHttpError(401, "SIGNATURE_REPLAYED", "This signed request was already used.");
-  seen.set(sig, now);
+  if (seen.has(used)) throw new AppHttpError(401, "SIGNATURE_REPLAYED", "This signed request was already used.");
+  seen.set(used, now);
 }

@@ -56,7 +56,7 @@ export function createAuthVerifier(config: AppConfig, authRepo: AuthRepository) 
       // and every request is signed with the machine key that never left that PC
       if (device.scopes.includes("companion:desktop")) {
         try {
-          checkRequestSignature(device.publicKey, request);
+          checkRequestSignature(device.publicKey, request, Date.now(), device.id);
         } catch (err) {
           await authRepo.appendSecurityEvent({ actorType: "device", actorId: device.id, eventType: "companion_signature_rejected", ipAddress: request.ip, metadata: { code: (err as AppHttpError).code } });
           throw err;

@@ -28,6 +28,13 @@ describe("Machine key, across C# and Node", () => {
     };
     expect(() => checkRequestSignature(vector.publicKey, request, 1765200000000 + 60_000)).not.toThrow();
     expect(() => checkRequestSignature(vector.publicKey, request, 1765200000000 + 60_000)).toThrow(/already used/);
+    // the malleated twin (r, n - s) also verifies, and is still refused as the same request
+    const sig = Buffer.from(vector.requestSignature!, "base64");
+    const n = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+    const s = BigInt("0x" + sig.subarray(32).toString("hex"));
+    const twin = Buffer.concat([sig.subarray(0, 32), Buffer.from((n - s).toString(16).padStart(64, "0"), "hex")]).toString("base64");
+    expect(verifySignature(vector.publicKey!, vector.request!, twin)).toBe(true);
+    expect(() => checkRequestSignature(vector.publicKey, { ...request, headers: { ...request.headers, "x-nexus-signature": twin } }, 1765200000000 + 60_000)).toThrow(/already used/);
     expect(() => checkRequestSignature(vector.publicKey, request, 1765200000000 + 6 * 60_000)).toThrow(/clock/);
     expect(() => checkRequestSignature(null, request)).toThrow(/no machine key/);
   });
