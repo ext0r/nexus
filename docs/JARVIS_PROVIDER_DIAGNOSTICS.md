@@ -117,3 +117,20 @@ AGENTROUTER_API_KEY=… OPENROUTER_API_KEY=… npx tsx scripts/jarvis-provider-c
 ```
 
 It makes about 17 requests per run and needs no credit for the `:free` routes. The report names routes, models, statuses, latencies and verdicts, never keys.
+
+## Google AI Studio key (checked 2026-12-08)
+
+The owner's Google AI Pro subscription is a consumer plan; the API key runs on the Gemini API's own **free tier**. One test call per model:
+
+| Model | Free tier | Notes |
+|---|---|---|
+| `gemini-4-hydrogen` | **works** | Text, tool calls (multi-turn) and `json_schema` pass. Image untested: 3 × HTTP 503 "high demand". Frequent 503s. |
+| `gemini-flash-latest` (→ `gemini-3.8-flash`) | works | One answer took 65 s; 503 at other times. |
+| `gemma-4-31b-it` | works | Slow (30 s); prints its reasoning. |
+| `gemini-3.8-flash`, `3.7-flash`, `3.5-flash` | unknown | 503 "high demand" at test time. |
+| `gemini-4-carbon`, `gemini-4-neon`, `gemini-3.1-pro-preview`, `gemini-pro-latest` | **no** | 429 with free-tier `limit: 0`: needs a billed project. |
+| `gemini-4-argon`, `gemini-2.5-pro` | no | 404 "no longer available to new users". |
+
+Jarvis now uses `google:gemini-4-hydrogen` first, through `https://generativelanguage.googleapis.com/v1beta/openai` with `GOOGLE_AI_API_KEY`.
+
+**Thought signatures.** Gemini returns `extra_content.google.thought_signature` on each tool call. Google rejects the next turn with HTTP 400 if it is missing (tested live). The adapter keeps real signatures. Tool calls Gemini did not make (the Job's `recall_at_start` step, or a fallback model's calls) get Google's documented placeholder `skip_thought_signature_validator`, which was accepted live. Other providers never see the field.

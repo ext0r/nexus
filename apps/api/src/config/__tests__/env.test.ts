@@ -14,14 +14,14 @@ const VALID_ENV = {
 };
 
 describe("loadConfig", () => {
-  it("routes GPT-6.2-sol through AgentRouter and Gemini, Qwen through OpenRouter by default", () => {
+  it("defaults to Gemini 4 Hydrogen on the owner's Google key, then GPT-6.2-sol through AgentRouter, then Qwen through OpenRouter", () => {
     expect(loadConfig(VALID_ENV).JARVIS_MODEL_ROUTES).toEqual([
+      { provider: "google", model: "gemini-4-hydrogen" },
       { provider: "agentrouter", model: "gpt-6.2-sol" },
-      { provider: "openrouter", model: "google/gemini-4-hydrogen" },
       { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }
     ]);
     // an empty value copied from .env.example still gets the default
-    expect(loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "" }).JARVIS_MODEL_ROUTES[0]).toEqual({ provider: "agentrouter", model: "gpt-6.2-sol" });
+    expect(loadConfig({ ...VALID_ENV, JARVIS_MODEL_ROUTES: "" }).JARVIS_MODEL_ROUTES[0]).toEqual({ provider: "google", model: "gemini-4-hydrogen" });
   });
 
   it("refuses GPT models through OpenRouter and unknown providers", () => {

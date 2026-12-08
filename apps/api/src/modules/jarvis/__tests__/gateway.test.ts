@@ -88,6 +88,38 @@ describe("routed model gateway", () => {
     expect((err as Error).message).toContain("bad key");
   });
 
+  it("sends Gemini to Google with the Google key, keeps real thought signatures, fills the placeholder, and keeps them away from OpenRouter", async () => {
+    const quota = [{ error: { code: 429, message: "You exceeded your current quota ... limit: 0", status: "RESOURCE_EXHAUSTED" } }];
+    const { sent, fetchImpl } = recorder([json(429, quota), chatOk("Qwen here.")]);
+    const gw = createJarvisGateway(
+      {
+        JARVIS_MODEL_ROUTES: parseRoutes("google:gemini-4-hydrogen,openrouter:qwen/qwen4-35b-a3b"),
+        JARVIS_VISION_ROUTES: [],
+        JARVIS_LLM_TIMEOUT_MS: 1000,
+        OPENROUTER_BASE_URL: "https://or.test/v1",
+        OPENROUTER_API_KEY: "or-key",
+        AGENTROUTER_BASE_URL: "https://ar.test/v1",
+        AGENTROUTER_API_KEY: "ar-key",
+        GOOGLE_AI_BASE_URL: "https://gg.test/v1beta/openai",
+        GOOGLE_AI_API_KEY: "gg-key"
+      },
+      fetchImpl
+    );
+    const signed = { id: "a", type: "function" as const, function: { name: "x", arguments: "{}" }, extra_content: { google: { thought_signature: "REAL" } } };
+    const unsigned = { id: "b", type: "function" as const, function: { name: "y", arguments: "{}" } };
+    const res = await gw.complete({
+      maxTokens: 50,
+      messages: [{ role: "user", content: "hi" }, { role: "assistant", content: null, tool_calls: [signed, unsigned] }, { role: "tool", tool_call_id: "a", content: "1" }, { role: "tool", tool_call_id: "b", content: "2" }]
+    });
+    expect(sent[0]).toMatchObject({ url: "https://gg.test/v1beta/openai/chat/completions", auth: "Bearer gg-key", body: { model: "gemini-4-hydrogen" } });
+    const googleCalls = (sent[0]!.body.messages as Array<{ tool_calls?: unknown[] }>)[1]!.tool_calls;
+    expect(googleCalls).toEqual([signed, { ...unsigned, extra_content: { google: { thought_signature: "skip_thought_signature_validator" } } }]);
+    expect(res.attempts[0]).toMatchObject({ model: "google:gemini-4-hydrogen", ok: false, errorKind: "rate_limited", httpStatus: 429, error: expect.stringContaining("limit: 0") });
+    expect(sent[1]).toMatchObject({ url: "https://or.test/v1/chat/completions", auth: "Bearer or-key" });
+    expect((sent[1]!.body.messages as Array<{ tool_calls?: unknown[] }>)[1]!.tool_calls).toEqual([{ id: "a", type: "function", function: { name: "x", arguments: "{}" } }, unsigned]);
+    expect(res.model).toBe("openrouter:qwen/qwen4-35b-a3b");
+  });
+
   it("routes GPT to AgentRouter's Responses API with the AgentRouter key, and falls back to OpenRouter on its refusal", async () => {
     const { sent, fetchImpl } = recorder([json(401, AGENTROUTER_REFUSAL), chatOk("Gemini here.")]);
     const gw = createJarvisGateway(
@@ -98,6 +130,8 @@ describe("routed model gateway", () => {
         OPENROUTER_BASE_URL: "https://or.test/v1",
         OPENROUTER_API_KEY: "or-key",
         AGENTROUTER_BASE_URL: "https://ar.test/v1",
+        GOOGLE_AI_BASE_URL: "https://gg.test/v1beta/openai",
+        GOOGLE_AI_API_KEY: "gg-key",
         AGENTROUTER_API_KEY: "ar-key"
       },
       fetchImpl

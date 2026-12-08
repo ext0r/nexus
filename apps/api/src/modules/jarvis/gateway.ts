@@ -11,7 +11,12 @@ export interface ToolCall {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
+  /** Gemini's thought signature; Google rejects the next turn if it is not sent back */
+  extra_content?: { google?: { thought_signature?: string } };
 }
+
+// Google's documented stand-in for a tool call Gemini did not make (Jarvis's recall step, a fallback model's call)
+const PLACEHOLDER_SIGNATURE = "skip_thought_signature_validator";
 
 /** A user turn may carry images (data: or https: URLs); such a request only goes to vision routes. */
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
@@ -174,7 +179,9 @@ async function post(opts: ProviderOptions, path: string, body: unknown): Promise
 }
 
 function failureFrom(posted: Posted): AttemptFailure {
-  const { status, json } = posted;
+  const { status } = posted;
+  // Google's OpenAI-compatible endpoint wraps its error in an array
+  const json = (Array.isArray(posted.json) ? posted.json[0] : posted.json) as Record<string, unknown> | undefined;
   const err = (json?.error ?? {}) as { message?: string; type?: string; code?: string | number; metadata?: { raw?: unknown; provider_name?: string } };
   const category = err.type ?? (typeof err.code === "string" ? err.code : undefined) ?? (typeof json?.type === "string" ? json.type : undefined);
   // OpenRouter puts the upstream's own reason in metadata ("temporarily rate-limited upstream", "Google AI Studio")
@@ -202,7 +209,18 @@ function nonEmpty(answer: ProviderAnswer, finish: string | undefined): ProviderA
 
 /** OpenAI Chat Completions wire format (OpenRouter). */
 export class ChatCompletionsProvider implements ProviderAdapter {
-  constructor(private readonly opts: ProviderOptions) {}
+  constructor(private readonly opts: ProviderOptions & { google?: boolean }) {}
+
+  /** Gemini needs a signature on every earlier tool call; other providers get none of Google's field */
+  private messages(messages: ModelMessage[]): ModelMessage[] {
+    return messages.map((m) => {
+      if (m.role !== "assistant" || !m.tool_calls?.length) return m;
+      const tool_calls = m.tool_calls.map(({ extra_content, ...call }) =>
+        this.opts.google ? { ...call, extra_content: extra_content?.google?.thought_signature ? extra_content : { google: { thought_signature: PLACEHOLDER_SIGNATURE } } } : call
+      );
+      return { ...m, tool_calls };
+    });
+  }
 
   get configured(): boolean {
     return this.opts.apiKey.length > 0;
@@ -211,7 +229,7 @@ export class ChatCompletionsProvider implements ProviderAdapter {
   async once(model: string, req: CompletionRequest): Promise<ProviderAnswer> {
     const posted = await post(this.opts, "/chat/completions", {
       model,
-      messages: req.messages,
+      messages: this.messages(req.messages),
       ...(req.tools?.length ? { tools: req.tools, tool_choice: "auto" } : {}),
       ...(req.jsonSchema ? { response_format: { type: "json_schema", json_schema: { ...req.jsonSchema, strict: true } } } : {}),
       max_tokens: req.maxTokens,
@@ -441,6 +459,8 @@ export function createJarvisGateway(
     OPENROUTER_API_KEY: string;
     AGENTROUTER_BASE_URL: string;
     AGENTROUTER_API_KEY: string;
+    GOOGLE_AI_BASE_URL: string;
+    GOOGLE_AI_API_KEY: string;
   },
   fetchImpl?: typeof fetch
 ): RoutedGateway {
@@ -450,7 +470,9 @@ export function createJarvisGateway(
     visionRoutes: config.JARVIS_VISION_ROUTES,
     providers: {
       openrouter: new ChatCompletionsProvider({ ...common, baseUrl: config.OPENROUTER_BASE_URL, apiKey: config.OPENROUTER_API_KEY }),
-      agentrouter: new ResponsesProvider({ ...common, baseUrl: config.AGENTROUTER_BASE_URL, apiKey: config.AGENTROUTER_API_KEY })
+      agentrouter: new ResponsesProvider({ ...common, baseUrl: config.AGENTROUTER_BASE_URL, apiKey: config.AGENTROUTER_API_KEY }),
+      // the Gemini API's OpenAI-compatible endpoint, with the owner's Google AI Studio key (free tier)
+      google: new ChatCompletionsProvider({ ...common, baseUrl: config.GOOGLE_AI_BASE_URL, apiKey: config.GOOGLE_AI_API_KEY, google: true })
     }
   });
 }
