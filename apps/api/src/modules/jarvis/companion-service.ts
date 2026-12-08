@@ -68,6 +68,15 @@ export class CompanionCommandService {
     return view(done);
   }
 
+  /** The PC is still working on it: extends that delivery's lease, so a long action is not taken for lost. */
+  async progress(deviceId: string, id: string, attempt: number) {
+    const cmd = await this.own(deviceId, id);
+    const now = new Date();
+    const done = await this.deps.commands.transition(cmd.id, ["executing"], { leaseExpiresAt: new Date(now.getTime() + 45_000) }, now, attempt);
+    if (!done) throw conflict(cmd, attempt);
+    return view(done);
+  }
+
   async result(deviceId: string, id: string, body: Outcome) {
     return this.settle(await this.own(deviceId, id), body);
   }

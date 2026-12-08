@@ -43,6 +43,7 @@ import { registerCompanionCommandRoutes, registerCompanionRoutes } from "./modul
 import type { DeviceCommandStore } from "./modules/jarvis/device-commands.js";
 import { CompanionCommandService } from "./modules/jarvis/companion-service.js";
 import { companionGate } from "./modules/jarvis/companion-gate.js";
+import { Close, CompanionSocketHub, MAX_MESSAGE_BYTES, registerCompanionSocket } from "./modules/jarvis/companion-socket.js";
 import { deviceTools } from "./modules/jarvis/device-tools.js";
 import { registerDeviceRoutes } from "./routes/devices.routes.js";
 import { registerHealthRoutes, type HealthChecker } from "./routes/health.routes.js";
@@ -96,6 +97,10 @@ export interface AppDependencies {
   /** shared request count for capped routes (Gemini free tier) */
   jarvisQuota?: QuotaStore;
   jarvisCommands?: DeviceCommandStore;
+  /** live companion sockets; server.ts relays worker events into it */
+  companionHub?: CompanionSocketHub;
+  /** tests: capture the log at debug level (to prove no ticket or credential is ever logged) */
+  logStream?: { write(line: string): void };
   /** tests pass a service with a fake embedder; production builds one from config */
   jarvisMemory?: MemoryService;
   /** tests pass their own tools; production wraps the assistant's */
@@ -113,10 +118,11 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     // Only Caddy on the private Docker network is a trusted proxy; trusting any address would let clients spoof their IP via X-Forwarded-For.
     trustProxy: ["loopback", "linklocal", "uniquelocal"],
     logger:
-      config.NODE_ENV === "test"
+      config.NODE_ENV === "test" && !deps.logStream
         ? false
         : {
-            level: config.LOG_LEVEL,
+            ...(deps.logStream ? { stream: deps.logStream } : {}),
+            level: deps.logStream ? "debug" : config.LOG_LEVEL,
             redact: {
               paths: [
                 "req.headers.authorization",
@@ -146,7 +152,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     timeWindow: "1 minute"
   });
 
-  await app.register(websocket);
+  // every socket message is small; the companion's limit is also checked per message
+  await app.register(websocket, { options: { maxPayload: MAX_MESSAGE_BYTES } });
 
   await app.register(swagger, {
     openapi: {
@@ -213,9 +220,14 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerWebRoutes(app);
   const totpReplayGuard = new TotpReplayGuard(); // one per process: a code used to sign in can not also enroll a machine
   registerAuthRoutes(app, config, authRepo, totpReplayGuard);
-  registerCompanionRoutes(app, { config, authRepo, totpReplayGuard });
+  const companionHub = deps.companionHub ?? new CompanionSocketHub();
+  registerCompanionRoutes(app, {
+    config, authRepo, totpReplayGuard,
+    onSwitch: (userId, disabled) => disabled && companionHub.closeUser(userId, Close.notAllowed, "COMPANION_PAUSED"),
+    onRevoke: (deviceId) => companionHub.close(deviceId, Close.notAllowed, "COMPANION_REVOKED")
+  });
   registerDeviceRoutes(app, config, authRepo);
-  registerSecurityRoutes(app, config, authRepo);
+  registerSecurityRoutes(app, config, authRepo, (deviceId) => companionHub.close(deviceId, Close.notAllowed, "COMPANION_REVOKED"));
   registerProfileRoutes(app, config, authRepo);
   if (deps.reminderRepo) {
     registerReminderRoutes(app, { config, authRepo, reminderRepo: deps.reminderRepo, ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}) });
@@ -326,6 +338,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         const gate = companionGate(config, authRepo);
         const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id), gate });
         registerCompanionCommandRoutes(app, { config, authRepo, service, gate });
+        registerCompanionSocket(app, { config, authRepo, hub: companionHub, service, commands: deps.jarvisCommands, jobs: deps.jarvisJobs, gate, enqueue: async (id) => enqueue(id) });
       }
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;

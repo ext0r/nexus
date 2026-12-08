@@ -7,6 +7,7 @@ import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
 import { DrizzleJobRepository, DrizzlePermissionStore } from "./modules/jarvis/jobs.js";
 import { DrizzleMemoryStore } from "./modules/jarvis/memory.js";
 import { DrizzleDeviceCommandStore } from "./modules/jarvis/device-commands.js";
+import { CompanionSocketHub } from "./modules/jarvis/companion-socket.js";
 import { DrizzleQuotaStore } from "./modules/jarvis/quota.js";
 import { DrizzleSkillRepository } from "./modules/jarvis/skills.js";
 import { loadConfig } from "./config/env.js";
@@ -158,6 +159,7 @@ async function main(): Promise<void> {
 
   await statusService.recordHealthSnapshot().catch(() => {});
 
+  const companionHub = new CompanionSocketHub();
   const app = await buildApp({
     config,
     authRepo,
@@ -180,6 +182,7 @@ async function main(): Promise<void> {
     jarvisPermissions: new DrizzlePermissionStore(dbClient.db),
     jarvisMemoryStore: new DrizzleMemoryStore(dbClient.db),
     jarvisQuota: new DrizzleQuotaStore(dbClient.db),
+    companionHub,
     jarvisCommands: new DrizzleDeviceCommandStore(dbClient.db),
     jarvisSkills: new DrizzleSkillRepository(dbClient.db),
     async enqueueJarvisJob(jobId) {
@@ -197,7 +200,10 @@ async function main(): Promise<void> {
   jarvisEvents.on("message", (_channel, raw) => {
     try {
       const { userId, type, payload } = JSON.parse(raw) as { userId: string; type: string; payload: Record<string, unknown> };
-      if (typeof userId === "string" && typeof type === "string" && type.startsWith("jarvis.")) realtimeHub.publishToUser(userId, type, payload ?? {});
+      if (typeof userId === "string" && typeof type === "string" && type.startsWith("jarvis.")) {
+        realtimeHub.publishToUser(userId, type, payload ?? {});
+        companionHub.onJarvisEvent(userId, type, payload ?? {});
+      }
     } catch {
       // a malformed event is dropped; Job state is always readable from the API
     }

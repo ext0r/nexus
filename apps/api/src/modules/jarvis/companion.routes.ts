@@ -22,7 +22,14 @@ const DAY = 86_400_000;
  */
 export function registerCompanionRoutes(
   app: FastifyInstance,
-  deps: { config: AppConfig; authRepo: AuthRepository; totpReplayGuard: TotpReplayGuard; now?: () => Date; onSwitch?: (userId: string, disabled: boolean) => void }
+  deps: {
+    config: AppConfig;
+    authRepo: AuthRepository;
+    totpReplayGuard: TotpReplayGuard;
+    now?: () => Date;
+    onSwitch?: (userId: string, disabled: boolean) => void;
+    onRevoke?: (deviceId: string) => void;
+  }
 ): void {
   const now = deps.now ?? (() => new Date());
   const requireClient = requireScopes(deps.config, deps.authRepo, ["client:full"]);
@@ -67,7 +74,10 @@ export function registerCompanionRoutes(
       guard.reset(key);
       // one companion credential per machine: enrolling again replaces the old one
       for (const d of await deps.authRepo.listDevicesByUser(userId)) {
-        if (d.platform === "windows_companion" && d.deviceFingerprint === body.deviceId && d.revokedAt === null) await deps.authRepo.revokeDevice(d.id, userId, now());
+        if (d.platform === "windows_companion" && d.deviceFingerprint === body.deviceId && d.revokedAt === null) {
+          await deps.authRepo.revokeDevice(d.id, userId, now());
+          deps.onRevoke?.(d.id);
+        }
       }
       const t = issue();
       const device = await deps.authRepo.createDevice({

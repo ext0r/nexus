@@ -25,6 +25,8 @@ export function registerSecurityRoutes(
   app: FastifyInstance,
   config: AppConfig,
   authRepo: AuthRepository
+,
+  onRevoke?: (deviceId: string) => void
 ): void {
   const requireClient = requireScopes(config, authRepo, ["client:full"]);
 
@@ -51,6 +53,7 @@ export function registerSecurityRoutes(
       if (!revoked) {
         throw new AppHttpError(404, "DEVICE_NOT_FOUND", "Active device not found.");
       }
+      onRevoke?.(params.id); // a live companion socket is closed now, not at its next check
 
       await authRepo.revokeSessionsByDevice(params.id, now);
       await authRepo.appendSecurityEvent({

@@ -32,6 +32,9 @@ export class InMemoryDeviceCommandStore implements DeviceCommandStore {
     Object.assign(r, patch, { updatedAt: new Date() });
     return { ...r };
   }
+  async hasPending(deviceId: string) {
+    return this.rows.some((r) => r.deviceId === deviceId && r.state === "pending" && r.expiresAt > new Date());
+  }
   async sweep(now: Date) {
     const jobs = new Set<string>();
     for (const r of this.rows) {

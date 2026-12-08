@@ -51,6 +51,8 @@ export interface DeviceCommandStore {
   transition(id: string, from: CommandState[], patch: CommandPatch, leaseAfter?: Date, attempt?: number): Promise<CommandRecord | null>;
   /** lease and pickup timeouts; returns the job ids to advance */
   sweep(now: Date): Promise<string[]>;
+  /** is anything waiting to be picked up by this PC? (the WebSocket announces it; the PC pulls) */
+  hasPending(deviceId: string): Promise<boolean>;
 }
 
 type Row = typeof jarvisDeviceCommands.$inferSelect;
@@ -95,6 +97,12 @@ export class DrizzleDeviceCommandStore implements DeviceCommandStore {
       .where(and(eq(c.id, id), inArray(c.state, from), ...(leaseAfter ? [gt(c.leaseExpiresAt, leaseAfter)] : []), ...(attempt !== undefined ? [eq(c.attempts, attempt)] : [])))
       .returning();
     return row ? toRecord(row) : null;
+  }
+
+  async hasPending(deviceId: string) {
+    const c = jarvisDeviceCommands;
+    const rows = await this.db.select({ id: c.id }).from(c).where(and(eq(c.deviceId, deviceId), eq(c.state, "pending"), gt(c.expiresAt, new Date()))).limit(1);
+    return rows.length > 0;
   }
 
   async sweep(now: Date) {
