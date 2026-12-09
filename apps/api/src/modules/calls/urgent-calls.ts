@@ -23,7 +23,11 @@ export interface UrgentItem {
   kind: "delivery" | "payment";
   line: string;
   at: Date;
+  /** worth a phone call: a delivery exception, or a payment that failed or is late. The rest is texted only. */
+  superUrgent: boolean;
 }
+
+const SUPER_PAYMENT = /\b(declined|failed|failure|overdue|past due|final notice|suspend(ed|ion)?|collections?|disconnect(ed|ion)?|returned payment|insufficient funds|late fee)\b/i;
 
 const PAYMENT = /\b(payment|paid|pay|invoice|bill|billing|charge[ds]?|declined|overdue|past due|due (today|tomorrow)|refund|transaction|direct debit|card ending|bank)\b/i;
 const SECURITY = /\b(sign[- ]?in|log[- ]?in|login|security|verification code|verify|2-step|two[- ]factor|2fa|new device|password|suspicious|google account|one-time code|otp)\b/i;
@@ -34,9 +38,9 @@ export function pickUrgent(items: NotificationRecord[], since: Date): UrgentItem
     if (n.createdAt <= since) continue;
     const text = `${n.title}\n${n.body}`;
     if (n.category === "package_delivered" || (n.category === "package_status" && /^(Out for Delivery|Delivery Exception):/.test(n.title))) {
-      out.push({ kind: "delivery", line: deliveryLine(n.title), at: n.createdAt });
+      out.push({ kind: "delivery", line: deliveryLine(n.title), at: n.createdAt, superUrgent: n.title.startsWith("Delivery Exception:") });
     } else if (n.category === "email_important" && n.title.startsWith("Urgent: ") && PAYMENT.test(text) && !SECURITY.test(text)) {
-      out.push({ kind: "payment", line: paymentLine(n), at: n.createdAt });
+      out.push({ kind: "payment", line: paymentLine(n), at: n.createdAt, superUrgent: SUPER_PAYMENT.test(text) });
     }
   }
   return out.sort((a, b) => a.at.getTime() - b.at.getTime());

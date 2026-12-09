@@ -49,15 +49,52 @@ interface Connected {
 
 const digits = (v: unknown) => (typeof v === "string" ? v.replace(/\D/g, "") : "");
 
+/** Calls Nexus placed, shared between the worker that dials and the API that answers: what Jarvis says first. */
+export interface PlacedCalls {
+  put(callId: string, greeting: string): Promise<void>;
+  /** the greeting, once: a call id can be answered only one time */
+  take(callId: string): Promise<string | null>;
+}
+
+export const PLACED_TTL_S = 10 * 60;
+
+/** One process only (tests, development): the worker and the API share nothing here. */
+export class MemoryPlacedCalls implements PlacedCalls {
+  private readonly map = new Map<string, { greeting: string; at: number }>();
+  async put(callId: string, greeting: string) {
+    for (const [id, p] of this.map) if (Date.now() - p.at > PLACED_TTL_S * 1000) this.map.delete(id);
+    this.map.set(callId, { greeting, at: Date.now() });
+  }
+  async take(callId: string) {
+    const p = this.map.get(callId);
+    this.map.delete(callId);
+    return p && Date.now() - p.at <= PLACED_TTL_S * 1000 ? p.greeting : null;
+  }
+}
+
+/** Redis, so a call the worker placed is known to the API when Dial connects. */
+export class RedisPlacedCalls implements PlacedCalls {
+  constructor(private readonly redis: { set(k: string, v: string, mode: "EX", s: number): Promise<unknown>; getdel(k: string): Promise<string | null> }) {}
+  async put(callId: string, greeting: string) {
+    await this.redis.set(`nexus:phone:placed:${callId}`, greeting, "EX", PLACED_TTL_S);
+  }
+  take(callId: string) {
+    return this.redis.getdel(`nexus:phone:placed:${callId}`);
+  }
+}
+
 /** Every call this server knows about; at most one is live. Survives a Dial reconnect, which reuses the call id. */
 export class PhoneLine {
   readonly calls = new Map<string, PhoneCall>();
-  /** calls Nexus placed, by Dial call id: what Jarvis says first */
-  readonly placed = new Map<string, { greeting: string; at: number }>();
+  /** call ids between call_connected and the placed-call lookup: they count as live */
+  private readonly opening = new Set<string>();
   /** when wrong PINs were keyed: a faked caller id can redial, so guesses are limited across calls */
   readonly wrongPins: number[] = [];
 
-  constructor(readonly deps: CallDeps) {}
+  constructor(
+    readonly deps: CallDeps,
+    readonly placed: PlacedCalls = new MemoryPlacedCalls()
+  ) {}
 
   /** A newly opened socket for a call id; the frames it receives go to the returned handler. */
   attach(callId: string, send: (m: Outbound) => void): (frame: unknown) => void {
@@ -67,11 +104,11 @@ export class PhoneLine {
       const call = this.calls.get(callId);
       if (call) return call.receive(frame);
       if (isType(frame, "ping_pong")) return send({ type: "ping_pong", timestamp: (frame as { timestamp?: unknown }).timestamp });
-      if (isType(frame, "call_connected")) this.open(callId, frame as Connected, send);
+      if (isType(frame, "call_connected") && !this.opening.has(callId)) void this.open(callId, frame as Connected, send);
     };
   }
 
-  private open(callId: string, c: Connected, send: (m: Outbound) => void) {
+  private async open(callId: string, c: Connected, send: (m: Outbound) => void) {
     const refuse = (why: string) => {
       this.deps.log("phone_refused", { callId, why });
       send({ type: "end_call" });
@@ -79,18 +116,26 @@ export class PhoneLine {
     if (c.call_id !== callId) return refuse("call id differs from the URL");
     if (c.formats?.inbound !== "mulaw_8000" || c.formats?.outbound !== "mulaw_8000") return refuse("audio format is not mulaw_8000");
     const owner = digits(this.deps.ownerNumber);
-    const placed = this.placed.get(callId);
     const outbound = c.direction === "outbound";
-    if (!owner || (outbound ? digits(c.to) !== owner || !placed : c.direction !== "inbound" || digits(c.from) !== owner)) return refuse("not the owner's number");
+    if (!owner || (outbound ? digits(c.to) !== owner : c.direction !== "inbound" || digits(c.from) !== owner)) return refuse("not the owner's number");
     if (!outbound && this.deps.pin.length < MIN_PIN_DIGITS) return refuse("no PIN of 6 or more digits is set, so calls in are off");
     while (this.wrongPins.length && Date.now() - this.wrongPins[0]! > WRONG_PIN_WINDOW_MS) this.wrongPins.shift();
     if (!outbound && this.wrongPins.length >= MAX_WRONG_PINS) return refuse("too many wrong PINs this hour");
-    if ([...this.calls.values()].some((x) => !x.ended)) return refuse("another call is live");
-    this.placed.delete(callId);
+    if (this.opening.size > 0 || [...this.calls.values()].some((x) => !x.ended)) return refuse("another call is live");
+    this.opening.add(callId);
+    let greeting: string | null = null;
+    try {
+      greeting = outbound ? await this.placed.take(callId) : null;
+    } catch {
+      greeting = null;
+    } finally {
+      this.opening.delete(callId);
+    }
+    if (outbound && greeting === null) return refuse("Nexus did not place this call");
     const call = new PhoneCall(this, callId, send, outbound);
     this.calls.set(callId, call);
     this.deps.log("phone_connected", { callId, direction: outbound ? "outbound" : "inbound" });
-    call.start(placed?.greeting);
+    call.start(greeting ?? undefined);
   }
 }
 

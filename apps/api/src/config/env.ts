@@ -70,6 +70,9 @@ const EnvSchema = Type.Object({
   DIAL_API_KEY: Type.String(),
   DIAL_FROM_NUMBER: Type.String(),
   PHONE_PIN: Type.String(),
+  PHONE_AUTO_CALL: Type.Boolean(),
+  PHONE_CALL_TIME: Type.String(),
+  PHONE_CALL_TZ: Type.String(),
   CALL_TIMES: Type.Array(Type.String()),
   CALL_TZ: Type.String(),
   BRIEFING_HOUR: Type.Number({ minimum: -1, maximum: 23 }),
@@ -203,6 +206,11 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     DIAL_FROM_NUMBER: envSource.DIAL_FROM_NUMBER ?? "",
     // the digits the owner keys in (then #) when phoning Jarvis; empty = Jarvis refuses calls in
     PHONE_PIN: (envSource.PHONE_PIN ?? "").replace(/\D/g, ""),
+    // Jarvis phones the owner once a day, only when something SUPER urgent came in (see urgent-phone-call.ts)
+    PHONE_AUTO_CALL: parseBoolean(envSource.PHONE_AUTO_CALL, true),
+    PHONE_CALL_TIME: /^([01]\d|2[0-3]):[0-5]\d$/.test(envSource.PHONE_CALL_TIME ?? "") ? envSource.PHONE_CALL_TIME! : "12:00",
+    // GMT-4 all year (IANA names it Etc/GMT+4: the sign is inverted)
+    PHONE_CALL_TZ: envSource.PHONE_CALL_TZ || "Etc/GMT+4",
     CALL_TIMES: (envSource.CALL_TIMES ?? "12:30,17:00").split(",").map((t) => t.trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)),
     CALL_TZ: envSource.CALL_TZ ?? envSource.BRIEFING_TZ ?? "UTC",
     // daily assistant summary pushed to the owner; -1 turns it off

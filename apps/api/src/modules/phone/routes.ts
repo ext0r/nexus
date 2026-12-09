@@ -8,10 +8,10 @@ import type { JarvisChat } from "../jarvis/conversations.js";
 import { synthesizeJarvis, transcribeQuestion } from "../voice/routes.js";
 import { roboticMulaw, verifyDialSignature } from "./audio.js";
 import { type CallDeps, type Outbound, PhoneLine } from "./call.js";
+import { PhoneCallError, phoneCallsConfigured, placeOwnerCall } from "./dialer.js";
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const RELINK_MS = 20_000; // Dial re-dials a dropped link for about 15 s
-const PLACED_TTL_MS = 10 * 60_000;
 
 interface Socket {
   send(data: string): void;
@@ -99,22 +99,16 @@ export function registerPhoneRoutes(app: FastifyInstance, deps: { config: AppCon
       schema: { body: Type.Object({ message: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })) }, { additionalProperties: false }) }
     },
     async (request) => {
-      if (!config.DIAL_API_KEY || !config.DIAL_FROM_NUMBER || !config.DIAL_AUDIO_SECRET || !config.OWNER_PHONE_NUMBER) {
-        throw new AppHttpError(503, "PHONE_NOT_SET_UP", "Phone calls are not set up on this server.");
-      }
+      if (!phoneCallsConfigured(config)) throw new AppHttpError(503, "PHONE_NOT_SET_UP", "Phone calls are not set up on this server.");
       const body = (request.body ?? {}) as { message?: string };
-      const res = await fetchImpl("https://api.getdial.ai/api/v1/calls", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${config.DIAL_API_KEY}`, "Content-Type": "application/json" },
-        // the destination is never taken from the request: Nexus can phone the owner and no one else
-        body: JSON.stringify({ to: config.OWNER_PHONE_NUMBER, fromNumber: config.DIAL_FROM_NUMBER, outboundInstruction: "Jarvis calling its owner.", maxCallDurationSeconds: 900 }),
-        signal: AbortSignal.timeout(15_000)
-      });
-      const answer = (await res.json().catch(() => ({}))) as { call?: { id?: string }; error?: { code?: string } };
-      if (!res.ok || !answer.call?.id) throw new AppHttpError(502, "PHONE_CALL_FAILED", `Dial refused the call (${res.status}${answer.error?.code ? `, ${answer.error.code}` : ""}).`);
-      for (const [id, p] of line.placed) if (now() - p.at > PLACED_TTL_MS) line.placed.delete(id);
-      line.placed.set(answer.call.id, { greeting: body.message ? `Hello, it's Jarvis. ${body.message}` : "Hello, it's Jarvis. You asked me to call.", at: now() });
-      return { callId: answer.call.id };
+      // the destination is never taken from the request: Nexus can phone the owner and no one else
+      const greeting = body.message ? `Hello, it's Jarvis. ${body.message}` : "Hello, it's Jarvis. You asked me to call.";
+      try {
+        return { callId: await placeOwnerCall(config, line.placed, greeting, fetchImpl) };
+      } catch (err) {
+        if (err instanceof PhoneCallError) throw new AppHttpError(502, "PHONE_CALL_FAILED", err.message);
+        throw err;
+      }
     }
   );
 }

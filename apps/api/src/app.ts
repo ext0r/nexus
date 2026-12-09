@@ -33,7 +33,7 @@ import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
 import { registerVoiceRoutes } from "./modules/voice/routes.js";
 import { registerSmsRoutes } from "./modules/sms/routes.js";
-import { PhoneLine } from "./modules/phone/call.js";
+import { PhoneLine, type PlacedCalls } from "./modules/phone/call.js";
 import { phoneDepsFromConfig, registerPhoneRoutes } from "./modules/phone/routes.js";
 import { registerXccRoutes } from "./modules/xcc/routes.js";
 import type { XccRepository } from "./modules/xcc/xcc.repository.js";
@@ -73,6 +73,8 @@ import { registerJarvisSkillRoutes } from "./modules/jarvis/skills.routes.js";
 export interface AppDependencies {
   /** tests: stands in for Dial, ElevenLabs speech-to-text and text-to-speech on the phone line */
   phoneFetch?: typeof fetch;
+  /** calls the worker placed, shared through Redis in production; in memory when absent */
+  phonePlaced?: PlacedCalls;
   config: AppConfig;
   authRepo: AuthRepository;
   notificationRepo: NotificationRepository;
@@ -352,7 +354,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     const chat = new JarvisChat(deps.jarvisRepo, gateway, undefined, memory);
     registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat });
     // phoning Jarvis (Dial audio pipe): chat only, never Jobs or PC tools
-    const phoneLine = new PhoneLine(phoneDepsFromConfig(config, authRepo, chat, (event, fields) => app.log.info({ event, ...fields }, "phone"), deps.phoneFetch));
+    const phoneLine = new PhoneLine(phoneDepsFromConfig(config, authRepo, chat, (event, fields) => app.log.info({ event, ...fields }, "phone"), deps.phoneFetch), deps.phonePlaced);
     registerPhoneRoutes(app, { config, authRepo, line: phoneLine, ...(deps.phoneFetch ? { fetchImpl: deps.phoneFetch } : {}) });
     if (deps.jarvisJobs && deps.jarvisPermissions && deps.enqueueJarvisJob) {
       const tools =

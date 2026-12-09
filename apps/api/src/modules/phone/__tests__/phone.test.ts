@@ -102,6 +102,7 @@ describe("a phone call", () => {
     for (const frame of [connected({ from: "+15552223333" }), connected({ formats: { inbound: "l16_8000", outbound: "mulaw_8000" } }), connected({ call_id: "call_9" }), connected({ direction: "outbound", from: "+15559990000", to: OWNER })]) {
       const t = setup();
       t.handle(frame);
+      await flush();
       expect(t.sent).toEqual([{ type: "end_call" }]);
       expect(t.line.calls.size).toBe(0);
     }
@@ -111,9 +112,19 @@ describe("a phone call", () => {
 
     const first = setup();
     first.handle(connected());
+    await flush();
     const second: Outbound[] = [];
     first.line.attach("call_2", (m) => second.push(m))(connected({ call_id: "call_2" }));
+    await flush();
     expect(second).toEqual([{ type: "end_call" }]);
+
+    // a placed call id answers once: Dial connecting twice to it gets nothing the second time
+    const placed = setup({}, "call_p");
+    await placed.line.placed.put("call_p", "Hello.");
+    placed.handle(connected({ call_id: "call_p", direction: "outbound", from: "+15559990000", to: OWNER }));
+    await flush();
+    expect(await placed.line.placed.take("call_p")).toBeNull();
+    placed.handle({ type: "call_ended", reason: "caller_hangup" });
     first.handle({ type: "call_ended", reason: "caller_hangup" });
   });
 
@@ -216,7 +227,7 @@ describe("a phone call", () => {
 
   it("a call Nexus placed to the owner starts with its message and needs no PIN", async () => {
     const t = setup();
-    t.line.placed.set("call_1", { greeting: "Hello, it's Jarvis. Your parcel is out for delivery.", at: Date.now() });
+    await t.line.placed.put("call_1", "Hello, it's Jarvis. Your parcel is out for delivery.");
     t.handle(connected({ direction: "outbound", from: "+15559990000", to: OWNER }));
     await flush();
     expect(t.spoken).toEqual(["Hello, it's Jarvis. Your parcel is out for delivery."]);

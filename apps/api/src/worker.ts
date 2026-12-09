@@ -30,6 +30,8 @@ import { Assistant } from "./modules/assistant/assistant.js";
 import { DrizzleReminderRepository, fireDueReminders } from "./modules/reminders/reminders.js";
 import { sendMorningBriefings } from "./modules/assistant/briefing.js";
 import { runUrgentAlerts } from "./modules/calls/urgent-calls.js";
+import { phoneCallSchedule, runUrgentPhoneCall } from "./modules/calls/urgent-phone-call.js";
+import { RedisPlacedCalls } from "./modules/phone/call.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
@@ -234,6 +236,17 @@ async function main(): Promise<void> {
         console.log("Jarvis alert window:", JSON.stringify(results.map((r) => ({ outcome: r.outcome, texted: r.texted, textError: r.textError }))));
         return;
       }
+      if (job.name === "urgent-phone-call") {
+        const result = await runUrgentPhoneCall({
+          config,
+          notificationRepo,
+          store: workerConnection,
+          placed: new RedisPlacedCalls(workerConnection),
+          ownerUserId: (await authRepo.listUserIds())[0] // a single-owner server, as texting Jarvis assumes
+        });
+        console.log("Jarvis phone window:", JSON.stringify(result));
+        return;
+      }
       if (job.name === "morning-briefing") {
         await sendMorningBriefings({ assistant, mailRepo, dispatcher, consoleUrl: config.API_PUBLIC_URL });
         return;
@@ -273,6 +286,13 @@ async function main(): Promise<void> {
       { pattern: `${minute} ${hour} * * *`, tz: config.CALL_TZ },
       { name: "urgent-call", data: {} }
     );
+  }
+
+  // Jarvis phones the owner: once a day, only for SUPER urgent items; never late if the worker was down
+  if (config.PHONE_AUTO_CALL) {
+    await registry.maintenanceQueue.upsertJobScheduler("urgent-phone-call", phoneCallSchedule(config), { name: "urgent-phone-call", data: {} });
+  } else {
+    await registry.maintenanceQueue.removeJobScheduler("urgent-phone-call");
   }
 
   await registry.mailSyncQueue.upsertJobScheduler(

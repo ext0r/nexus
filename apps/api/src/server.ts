@@ -2,6 +2,7 @@ import { DrizzleScheduledSendRepository } from "./modules/mail/scheduled.js";
 import { DrizzleInputSessionStore } from "./modules/jarvis/input-sessions.js";
 import "dotenv/config";
 import { Redis } from "ioredis";
+import { RedisPlacedCalls } from "./modules/phone/call.js";
 import { buildApp } from "./app.js";
 import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
@@ -165,6 +166,7 @@ async function main(): Promise<void> {
   const app = await buildApp({
     config,
     authRepo,
+    phonePlaced: new RedisPlacedCalls(redis),
     notificationRepo,
     realtimeHub,
     mailRepo,
