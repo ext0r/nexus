@@ -189,6 +189,7 @@ export class Dreaming {
               })
             }
           ],
+          effort: "low",
           jsonSchema: { name: "memory_dream", schema: SCHEMA as unknown as Record<string, unknown> },
           maxTokens: 1500,
           temperature: 0,

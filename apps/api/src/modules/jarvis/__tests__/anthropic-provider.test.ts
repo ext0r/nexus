@@ -111,6 +111,13 @@ describe("Claude Haiku 5.5 adapter (mocked HTTP)", () => {
     expect((body.messages as Array<{ content: unknown[] }>)[0]!.content[1]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } });
   });
 
+  it("sends the effort a request asks for, and medium when it asks for none", async () => {
+    const t = harness([message([{ type: "text", text: "hi" }]), message([{ type: "text", text: "hi" }])]);
+    await t.gw.complete({ messages: [{ role: "user", content: "hello" }], maxTokens: 100, effort: "low" });
+    await t.gw.complete({ messages: [{ role: "user", content: "plan" }], maxTokens: 100 });
+    expect(t.toAnthropic().map((c) => (c.body.output_config as { effort: string }).effort)).toEqual(["low", "medium"]);
+  });
+
   it("drops a history that starts mid-exchange and refuses a request ending on an assistant turn (no prefill) without sending it", async () => {
     const t = harness([message([{ type: "text", text: "Yes." }])]);
     await t.gw.complete({ messages: [{ role: "assistant", content: "Earlier answer." }, { role: "user", content: "And now?" }], maxTokens: 100 });

@@ -115,6 +115,7 @@ export async function analyseScreenshot(
         }
       ],
       maxTokens: 1500,
+      effort: "low",
       jsonSchema: { name: "screen_observation", schema: OBSERVATION_SCHEMA as unknown as Record<string, unknown> },
       priority: "interactive"
     });

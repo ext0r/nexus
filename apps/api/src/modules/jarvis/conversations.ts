@@ -152,7 +152,7 @@ export class JarvisChat {
     ];
 
     try {
-      const result = await this.gateway.complete({ messages, maxTokens: 1200 });
+      const result = await this.gateway.complete({ messages, maxTokens: 1200, effort: "low" });
       await this.repo.recordModelCalls(userId, conversation.id, "chat", result.attempts);
       const message = await this.repo.addMessage({
         conversationId: conversation.id,

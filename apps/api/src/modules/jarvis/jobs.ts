@@ -521,6 +521,7 @@ export class JobRunner {
         tools: specs,
         maxTokens: 1500,
         priority: job.dryRun ? "background" : "interactive",
+        effort: job.dryRun ? "low" : "medium", // a real Job plans actions on the owner's things; a dry run only rehearses
         ...(privateJob ? { onlyRoutes: [PRIVATE_ROUTE] } : {})
       });
       await this.deps.modelLog.recordModelCalls(job.userId, job.conversationId, "job", res.attempts);

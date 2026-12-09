@@ -84,7 +84,7 @@ export function toMessagesRequest(model: string, req: CompletionRequest, effort:
     ...(req.tools?.length ? { tools: req.tools.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters as Anthropic.Beta.BetaTool.InputSchema })) } : {}),
     // no temperature: Haiku 5.5 rejects sampling parameters
     thinking: { type: "adaptive", display: "omitted", block_binding: { prefix_mismatch_behavior: "drop_block" } },
-    output_config: { effort, ...(req.jsonSchema ? { format: { type: "json_schema", schema: req.jsonSchema.schema } } : {}) },
+    output_config: { effort: req.effort ?? effort, ...(req.jsonSchema ? { format: { type: "json_schema", schema: req.jsonSchema.schema } } : {}) },
     betas: [BINDING_BETA]
   } as Anthropic.Beta.MessageCreateParamsNonStreaming;
 }

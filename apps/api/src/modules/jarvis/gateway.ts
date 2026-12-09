@@ -41,6 +41,8 @@ export interface CompletionRequest {
   /** JSON-schema structured output; models that reject it are skipped like any other refusal. */
   jsonSchema?: { name: string; schema: Record<string, unknown> };
   temperature?: number;
+  /** how hard Claude thinks; low for talk and reading, medium where it plans actions. Other providers ignore it. */
+  effort?: "low" | "medium";
   /** background work (skill tests, upkeep) may not use the share of a capped route kept for the owner's own requests */
   priority?: QuotaPriority;
   /** private context ("provider:model" names): only these routes may see the request; none left fails without sending */
