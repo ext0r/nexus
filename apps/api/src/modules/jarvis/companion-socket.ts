@@ -6,6 +6,7 @@ import { generateOpaqueToken, hashToken } from "../../crypto/tokens.js";
 import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
+import type { InputSessions } from "./input-sessions.js";
 import type { CompanionCommandService } from "./companion-service.js";
 import type { DeviceCommandStore } from "./device-commands.js";
 import { JournalField, OutcomeFields, AttemptField } from "./companion.routes.js";
@@ -121,6 +122,9 @@ export class CompanionSocketHub {
   /** Relay of a Job event (from the worker): a new PC step means "commands available"; Job states as ids only. */
   onJarvisEvent(userId: string, type: string, payload: Record<string, unknown>): void {
     if (type === "jarvis.step" && payload.status === "dispatched") this.notifyUser(userId, { type: "commands_available" });
+    if (type === "jarvis.input_session" && payload.state === "ended" && typeof payload.sessionId === "string") {
+      this.notifyUser(userId, { type: "input_session_end", sessionId: payload.sessionId, reason: payload.reason });
+    }
     if (type === "jarvis.job" && typeof payload.jobId === "string" && typeof payload.state === "string") {
       this.notifyUser(userId, { type: "job", jobId: payload.jobId, state: payload.state });
     }
@@ -145,6 +149,8 @@ export function registerCompanionSocket(
     service: CompanionCommandService;
     commands: DeviceCommandStore;
     gate: (deviceId: string) => Promise<void>;
+    /** D6: a dropped link ends the PC's control session */
+    sessions?: InputSessions;
   }
 ): void {
   const { hub } = deps;
@@ -205,7 +211,10 @@ export function registerCompanionSocket(
       unpend();
       if (conn) {
         clearInterval(conn.timer);
-        if (hub.byDevice.get(conn.deviceId) === conn) hub.byDevice.delete(conn.deviceId);
+        if (hub.byDevice.get(conn.deviceId) === conn) {
+          hub.byDevice.delete(conn.deviceId);
+          void deps.sessions?.endAll(conn.userId, "companion_disconnected", { deviceId: conn.deviceId }).catch(() => {});
+        }
       }
       waiter?.(null);
     });

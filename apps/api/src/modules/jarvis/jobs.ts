@@ -6,6 +6,7 @@ import type { JarvisRepository } from "./conversations.js";
 import { ModelGatewayError, type ModelGateway, type ModelMessage, type ToolCall } from "./gateway.js";
 import type { PermissionEngine, PermissionLevel, PermissionStore } from "./permissions.js";
 import { validateArgs, type JarvisScope, type JarvisTool, type ToolRegistry } from "./tools.js";
+import { capabilityFor, INPUT_PICKUP_MS, type InputSessions } from "./input-sessions.js";
 import { COMMAND_FINAL, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
 import { ANTHROPIC_MODEL } from "./anthropic-provider.js";
 import { deviceTools } from "./device-tools.js";
@@ -196,6 +197,8 @@ export interface JobRunnerDeps {
   commands?: DeviceCommandStore;
   /** the owner's PC that device steps go to: the most recently seen enrolled companion */
   companionDevice?: (userId: string) => Promise<{ id: string; name: string } | null>;
+  /** D6 keyboard and mouse sessions; without it the input tools fail */
+  inputSessions?: InputSessions;
 }
 
 /**
@@ -312,8 +315,20 @@ export class JobRunner {
     const decision = await this.deps.permissions.decide(job.userId, tool);
     await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: `decision_${decision.kind}`, detail: decision.kind === "deny" ? { reason: decision.reason } : {} });
     if (decision.kind === "deny") {
+      // keyboard and mouse switched off: any open session ends now, not at its next action
+      if (tool.scope === "pc:input") await this.deps.inputSessions?.endAll(job.userId, "permission_revoked");
       await this.complete(job, step, { status: "denied", error: decision.reason }, { error: `Not permitted: ${decision.reason}` });
       return false;
+    }
+    if (tool.inputSession) {
+      const refused = await this.inputRefusal(job, step, tool);
+      if (refused) {
+        await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: "input_refused", detail: { reason: refused } });
+        await this.complete(job, step, { status: "failed", error: refused }, { error: refused });
+        return false;
+      }
+      // an action inside a session the owner approved: no approval of its own (the session was the approval)
+      if (tool.inputSession === "action") return this.dispatch(job, step, tool);
     }
     if (decision.kind === "needs_approval" && step.status !== "approved") {
       const approvalExpiresAt = new Date(this.now().getTime() + APPROVAL_TTL_MS);
@@ -384,17 +399,52 @@ export class JobRunner {
       return false;
     }
     const { device: _device, deviceName: _name, ...input } = step.input;
-    const invalid = validateArgs(tool.parameters, input); // again at dispatch: nothing unchecked enters the queue
+    const invalid = validateArgs(tool.parameters, input) ?? tool.check?.(input) ?? null; // again at dispatch: nothing unchecked enters the queue
     if (invalid) {
       await this.complete(job, step, { status: "failed", error: `Invalid arguments: ${invalid}.` }, { error: `Invalid arguments: ${invalid}.` });
       return false;
     }
-    const cmd = await commands.dispatch({ userId: job.userId, deviceId, jobId: job.id, stepId: step.id, key: step.idempotencyKey, kind: tool.id, input }, this.now());
+    let extra: Record<string, unknown> = {};
+    if (tool.inputSession) {
+      const sessions = this.deps.inputSessions!;
+      if (tool.inputSession === "start") {
+        const s = await sessions.store.create({
+          userId: job.userId, deviceId, jobId: job.id, stepId: step.id, purpose: String(input.purpose), minutes: Number(input.minutes),
+          capabilities: [...(input.keyboard === true ? ["keyboard" as const] : []), ...(input.mouse === true ? ["mouse" as const] : [])],
+          window: { pid: Number(input.window_pid), title: String(input.window_title) }
+        }, this.now());
+        await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: "input_session_approved", detail: { sessionId: s.id, deviceId, capabilities: s.capabilities, minutes: s.minutes, window: s.window } });
+        extra = { session: s.id };
+      } else {
+        const [s] = await sessions.store.open(job.userId, { jobId: job.id, deviceId });
+        extra = { session: s!.id };
+        await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: "input_action", detail: { sessionId: s!.id, ...describeInput(input) } });
+      }
+    }
+    const cmd = await commands.dispatch(
+      { userId: job.userId, deviceId, jobId: job.id, stepId: step.id, key: step.idempotencyKey, kind: tool.id, input: { ...input, ...extra } },
+      this.now(),
+      tool.inputSession ? INPUT_PICKUP_MS : undefined
+    );
     await repo.updateStep(step.id, { status: "dispatched", startedAt: this.now() });
     await repo.updateJob(job.id, { state: "AWAITING_DEVICE" });
     await repo.audit({ userId: job.userId, jobId: job.id, stepId: step.id, toolId: tool.id, event: "dispatched", detail: { commandId: cmd.id, deviceId } });
     this.publish(job, "jarvis.step", { stepId: step.id, toolId: tool.id, status: "dispatched" });
     return true;
+  }
+
+  /** Why a D6 step may not go ahead, or null. */
+  private async inputRefusal(job: JobRecord, step: StepRecord, tool: JarvisTool): Promise<string | null> {
+    const sessions = this.deps.inputSessions;
+    const deviceId = typeof step.input.device === "string" ? step.input.device : null;
+    if (!sessions || !deviceId) return "Keyboard and mouse control is not available on this server.";
+    if (tool.inputSession === "start") {
+      if (step.status === "approved") return null; // checked before it was shown; a session that opened meanwhile is caught on the PC
+      return (await sessions.store.open(job.userId, { deviceId })).length > 0 ? "A control session is already open on this PC; it has to end before another is asked for." : null;
+    }
+    const [s] = await sessions.store.open(job.userId, { jobId: job.id, deviceId });
+    if (!s) return "No active control session for this Job on this PC. Ask for one with pc_control_session; the owner approves it.";
+    return sessions.refusal(s.id, deviceId, capabilityFor(String(step.input.action)));
   }
 
   /** The runner is the one writer of step results: the PC's report only moves the command row. Returns true to wait. */
@@ -512,7 +562,7 @@ export class JobRunner {
         bad = "Tool arguments were not valid JSON.";
       }
       // the model's own arguments, checked before the server adds the target PC
-      const invalid = tool?.device && !bad ? validateArgs(tool.parameters, input) : null;
+      const invalid = tool?.device && !bad ? (validateArgs(tool.parameters, input) ?? tool.check?.(input) ?? null) : null;
       if (invalid) bad = `Invalid arguments for ${call.function.name}: ${invalid}.`;
       if (tool?.device && !bad) {
         if (pc) input = { ...input, device: pc.id, deviceName: pc.name };
@@ -552,6 +602,7 @@ export class JobRunner {
   }
 
   private async finish(job: JobRecord, state: "COMPLETED" | "FAILED", outcome: string): Promise<void> {
+    await this.deps.inputSessions?.endAll(job.userId, "job_finished", { jobId: job.id });
     await this.deps.repo.updateJob(job.id, { state, outcome, finishedAt: this.now() });
     await this.deps.repo.audit({ userId: job.userId, jobId: job.id, event: state === "COMPLETED" ? "job_completed" : "job_failed", detail: { outcome: outcome.slice(0, 500) } });
     this.publish(job, "jarvis.job", { state, outcome });
@@ -588,15 +639,22 @@ export class JobRunner {
     }
     const outcome = notes.length ? `Cancelled by the owner. ${notes.join(" ")}` : job.outcome?.startsWith("Cancelling:") ? "Cancelled by the owner." : (job.outcome ?? "Cancelled by the owner.");
     await this.deps.repo.updateJob(job.id, { state: "CANCELLED", outcome, finishedAt: this.now() });
+    await this.deps.inputSessions?.endAll(job.userId, "owner_cancelled", { jobId: job.id });
     await this.deps.repo.audit({ userId: job.userId, jobId: job.id, event: "job_cancelled" });
     this.publish(job, "jarvis.job", { state: "CANCELLED" });
   }
 }
 
+/** What the audit keeps of an input action: never the typed text, only its length and a digest. */
+function describeInput(input: Record<string, unknown>): Record<string, unknown> {
+  const { text, ...rest } = input;
+  return typeof text === "string" ? { ...rest, textLength: [...text].length, textDigest: createHash("sha256").update(text).digest("hex").slice(0, 16) } : rest;
+}
+
 function deviceError(cmd: CommandRecord): string {
   if (cmd.state === "expired") return "The PC did not pick the action up in time (offline, companion off, or control switched off); it did not run.";
   if (cmd.state === "declined") return `The PC declined: ${cmd.error ?? "no reason given"}. It did not run.`;
-  if (cmd.state === "cancelled") return "Cancelled before the PC started it; it did not run.";
+  if (cmd.state === "cancelled") return cmd.error?.startsWith("The control session") ? `${cmd.error} It did not run.` : "Cancelled before the PC started it; it did not run.";
   return cmd.error ?? "The action failed on the PC.";
 }
 

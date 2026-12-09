@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../../config/env.js";
+import type { InputSessions } from "./input-sessions.js";
 import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
@@ -45,6 +46,8 @@ const stepDto = (s: StepRecord) => ({
 });
 
 export interface JobRouteDeps {
+  /** D6: emergency stop and switching pc:input off end open keyboard/mouse sessions at once */
+  inputSessions?: InputSessions;
   config: AppConfig;
   authRepo: AuthRepository;
   jobs: JobRepository;
@@ -209,6 +212,7 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
   // emergency stop: every unfinished Job of the owner
   app.post("/api/v1/jarvis/stop", { preHandler: requireClient }, async (request) => {
     const userId = request.auth!.userId;
+    await deps.inputSessions?.endAll(userId, "emergency_stop");
     const ids = await deps.jobs.requestCancel(userId);
     await deps.jobs.audit({ userId, event: "emergency_stop", detail: { jobs: ids.length } });
     for (const id of ids) await deps.enqueueJob(id);
@@ -255,6 +259,7 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
       if (!scopes.includes(scope)) throw new AppHttpError(404, "JARVIS_SCOPE_NOT_FOUND", "Unknown scope.");
       const level = (request.body as { level: number }).level as PermissionLevel;
       await deps.permissions.setLevel(request.auth!.userId, scope, level);
+      if (scope === "pc:input" && level < 3) await deps.inputSessions?.endAll(request.auth!.userId, "permission_revoked");
       await deps.jobs.audit({ userId: request.auth!.userId, event: "permission_set", detail: { scope, level } });
       return { scope, level };
     }

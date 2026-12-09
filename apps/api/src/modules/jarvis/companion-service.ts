@@ -1,5 +1,6 @@
 import { AppHttpError } from "../../errors/http-error.js";
-import { PICKUP_MS, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
+import { isInputKind, PICKUP_MS, type CommandRecord, type DeviceCommandStore } from "./device-commands.js";
+import { capabilityFor, PC_END_REASONS, type EndReason, type InputSessions } from "./input-sessions.js";
 import { resolveUncertain, TERMINAL_STATES, type JobRepository } from "./jobs.js";
 import type { ToolRegistry } from "./tools.js";
 
@@ -29,6 +30,8 @@ export class CompanionCommandService {
       enqueue: (jobId: string) => Promise<void>;
       /** rechecked right before an action may start: throws when the PC may no longer act */
       gate?: (deviceId: string) => Promise<void>;
+      /** D6 keyboard and mouse sessions */
+      sessions?: InputSessions;
     }
   ) {}
 
@@ -68,6 +71,12 @@ export class CompanionCommandService {
       throw new AppHttpError(409, "COMMAND_CANCELLED", "The Job was cancelled; do not start.");
     }
     if (this.deps.gate) await this.deps.gate(deviceId); // revoked, expired or switched off since the request was authenticated
+    const ended = await this.inputRefusal(cmd);
+    if (ended) {
+      await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "cancelled", error: ended });
+      await enqueue(cmd.jobId);
+      throw new AppHttpError(409, "COMMAND_CANCELLED", ended);
+    }
     const timeout = tools.get(cmd.kind)?.timeoutMs ?? 15_000;
     const now = new Date();
     const done = await commands.transition(cmd.id, ["acknowledged"], { state: "executing", leaseExpiresAt: new Date(now.getTime() + timeout + 30_000) }, now, attempt);
@@ -75,8 +84,34 @@ export class CompanionCommandService {
     return view(done);
   }
 
+  /** D6: may this input command start now? The session has to be the one it was queued for, active and in time. */
+  private async inputRefusal(cmd: CommandRecord): Promise<string | null> {
+    if (!isInputKind(cmd.kind)) return null;
+    const sessions = this.deps.sessions;
+    const id = typeof cmd.input.session === "string" ? cmd.input.session : null;
+    if (!sessions || !id) return "No control session.";
+    if (cmd.kind === "pc_control_session") {
+      const s = await sessions.store.get(id);
+      return s?.state === "approved" && s.deviceId === cmd.deviceId ? null : "The control session was ended before it started.";
+    }
+    return sessions.refusal(id, cmd.deviceId, capabilityFor(String(cmd.input.action)));
+  }
+
+  /** The PC ended a session (owner input, Ctrl+Alt+End, lock, secure desktop, window change, ...). */
+  async endSession(deviceId: string, sessionId: string, reason: string, detail: { error?: string } = {}) {
+    const sessions = this.deps.sessions;
+    const s = sessions ? await sessions.store.get(sessionId) : null;
+    if (!sessions || !s || s.deviceId !== deviceId) throw new AppHttpError(404, "SESSION_NOT_FOUND", "No such control session for this PC.");
+    if (!PC_END_REASONS.has(reason as EndReason)) throw new AppHttpError(400, "SESSION_END_REASON", "Unknown end reason.");
+    const done = await sessions.end(s, reason as EndReason, { by: "pc", ...(detail.error ? { error: detail.error.slice(0, 300) } : {}) });
+    if (done) await this.deps.enqueue(s.jobId);
+    const now = done ?? (await sessions.store.get(sessionId))!;
+    return { sessionId, state: now.state, endReason: now.endReason };
+  }
+
   /** Cancels the owner's Jobs: nothing new starts. A running action is not interrupted; its outcome is still recorded. */
   async emergencyStop(userId: string): Promise<number> {
+    await this.deps.sessions?.endAll(userId, "emergency_stop");
     const ids = await this.deps.jobs.requestCancel(userId);
     await this.deps.jobs.audit({ userId, event: "emergency_stop", detail: { jobs: ids.length, from: "companion" } });
     for (const id of ids) await this.deps.enqueue(id);
@@ -126,7 +161,10 @@ export class CompanionCommandService {
     const cmd = await this.own(deviceId, id);
     if (body.journal === "finished") return this.settle(cmd, body);
     let done: CommandRecord | null = null;
-    if (cmd.state === "leased" || cmd.state === "acknowledged") {
+    if ((cmd.state === "leased" || cmd.state === "acknowledged") && isInputKind(cmd.kind)) {
+      // input is never delivered again after a reconnect: it would be old input
+      done = await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "expired", error: "The PC reconnected before starting this input; it is never sent again." }, undefined, body.attempt);
+    } else if (cmd.state === "leased" || cmd.state === "acknowledged") {
       // the server never said start, so nothing ran: deliver it again, with a fresh pickup window
       // only for the delivery the journal saw; a newer delivery of the same command is left alone
       done = await commands.transition(cmd.id, ["leased", "acknowledged"], { state: "pending", leaseExpiresAt: null, expiresAt: new Date(Date.now() + PICKUP_MS) }, undefined, body.attempt);
@@ -151,8 +189,28 @@ export class CompanionCommandService {
       throw conflict(now);
     }
     if (cmd.state === "uncertain") await this.settleUncertainStep(done, body);
+    await this.settleInput(done, body);
     await this.deps.enqueue(cmd.jobId);
     return view(done);
+  }
+
+  /** D6: a started session becomes active from now; a refused start ends it; every action is counted. */
+  private async settleInput(cmd: CommandRecord, body: Outcome) {
+    const sessions = this.deps.sessions;
+    const id = typeof cmd.input.session === "string" ? cmd.input.session : null;
+    if (!sessions || !id || !isInputKind(cmd.kind)) return;
+    if (cmd.kind === "pc_input") return sessions.store.countAction(id, body.ok);
+    const s = await sessions.store.get(id);
+    if (!s) return;
+    const started = body.ok && (body.result as { started?: unknown } | null)?.started === true;
+    if (!started) {
+      await sessions.end(s, "start_refused", { error: (body.error ?? "The PC did not start it.").slice(0, 300) });
+      return;
+    }
+    const now = new Date();
+    const active = await sessions.store.activate(id, now, new Date(now.getTime() + s.minutes * 60_000));
+    if (active) await this.deps.jobs.audit({ userId: s.userId, jobId: s.jobId, stepId: s.stepId, toolId: "pc_control_session", event: "input_session_started", detail: { sessionId: id, deviceId: s.deviceId, expiresAt: active.expiresAt!.toISOString() } });
+    else await this.deps.jobs.audit({ userId: s.userId, jobId: s.jobId, stepId: s.stepId, toolId: "pc_control_session", event: "input_session_start_after_end", detail: { sessionId: id } });
   }
 
   // the outcome arrived after the step was marked uncertain: settle it with the PC's evidence, unless the owner already did

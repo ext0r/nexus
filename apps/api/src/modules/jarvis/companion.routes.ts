@@ -166,6 +166,16 @@ export function registerCompanionCommandRoutes(
   const svc = deps.service;
   const ids = (r: FastifyRequest) => [r.auth!.deviceId, (r.params as { id: string }).id] as const;
 
+  // D6: the PC ended a control session for a reason only it can see; reported even after the link came back
+  app.post(
+    "/api/v1/jarvis/companion/input-sessions/:id/end",
+    { ...pre, schema: { params: CommandParams, body: Type.Object({ reason: Type.String({ minLength: 1, maxLength: 40 }), error: Type.Optional(Type.String({ maxLength: 300 })) }, { additionalProperties: false }) } },
+    async (r) => {
+      const b = r.body as { reason: string; error?: string };
+      return svc.endSession(r.auth!.deviceId, (r.params as { id: string }).id, b.reason, b.error ? { error: b.error } : {});
+    }
+  );
+
   // emergency stop from the PC (tray item, Ctrl+Alt+End) while it is on polling; the socket has the same message
   app.post("/api/v1/jarvis/companion/stop", pre, async (r) => ({ cancelled: await svc.emergencyStop(r.auth!.userId) }));
   app.post("/api/v1/jarvis/companion/commands/poll", gated, async (r) => ({ commands: await svc.poll(r.auth!.deviceId) }));

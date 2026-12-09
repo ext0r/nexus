@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { DrizzleInputSessionStore, InputSessions } from "./modules/jarvis/input-sessions.js";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config/env.js";
@@ -72,7 +73,13 @@ async function main(): Promise<void> {
     ...(config.JARVIS_COMPANION_ENABLED ? deviceTools() : [])
   ]);
   const commands = new DrizzleDeviceCommandStore(dbClient.db);
+  const publish = (userId: string, type: string, payload: Record<string, unknown>) => {
+    void publisher.publish(JARVIS_EVENTS_CHANNEL, JSON.stringify({ userId, type, payload })).catch(() => {});
+  };
+  // D6: session ends here reach the PC through the API's companion socket (jarvis.input_session)
+  const inputSessions = new InputSessions(new DrizzleInputSessionStore(dbClient.db), { audit: (e) => jobs.audit(e), publish });
   const runner = new JobRunner({
+    inputSessions,
     repo: jobs,
     gateway: createJarvisGateway(config, undefined, quotaFromConfig(config, new DrizzleQuotaStore(dbClient.db))),
     tools: toolRegistry,
@@ -82,9 +89,7 @@ async function main(): Promise<void> {
     modelLog,
     commands,
     companionDevice: companionDeviceResolver(new DrizzleAuthRepository(dbClient.db)),
-    publish(userId, type, payload) {
-      void publisher.publish(JARVIS_EVENTS_CHANNEL, JSON.stringify({ userId, type, payload })).catch(() => {});
-    }
+    publish
   });
 
   const enqueue = (jobId: string) => registry.jarvisJobsQueue.add("advance", { jobId });
@@ -107,6 +112,11 @@ async function main(): Promise<void> {
       .sweep(new Date())
       .then((ids) => Promise.all(ids.map(enqueue)))
       .catch((err: unknown) => console.error("Jarvis device command sweep failed:", err));
+    // control sessions past their 5 minutes, or approved and never started
+    void inputSessions
+      .sweep()
+      .then((ids) => Promise.all(ids.map(enqueue)))
+      .catch((err: unknown) => console.error("Jarvis input session sweep failed:", err));
   }, 15_000);
   expiry.unref();
 

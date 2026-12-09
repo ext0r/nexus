@@ -40,6 +40,7 @@ import type { AuthRepository } from "./repositories/auth.repository.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { TotpReplayGuard } from "./crypto/login-guard.js";
 import { registerCompanionCommandRoutes, registerCompanionRoutes } from "./modules/jarvis/companion.routes.js";
+import { InputSessions, type InputSessionStore } from "./modules/jarvis/input-sessions.js";
 import type { DeviceCommandStore } from "./modules/jarvis/device-commands.js";
 import { CompanionCommandService } from "./modules/jarvis/companion-service.js";
 import { companionGate } from "./modules/jarvis/companion-gate.js";
@@ -101,6 +102,8 @@ export interface AppDependencies {
   /** shared request count for capped routes (Gemini free tier) */
   jarvisQuota?: QuotaStore;
   jarvisCommands?: DeviceCommandStore;
+  /** D6 keyboard and mouse sessions */
+  jarvisInputSessions?: InputSessionStore;
   /** live companion sockets; server.ts relays worker events into it */
   companionHub?: CompanionSocketHub;
   /** tests: capture the log at debug level (to prove no ticket or credential is ever logged) */
@@ -233,13 +236,34 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const totpReplayGuard = new TotpReplayGuard(); // one per process: a code used to sign in can not also enroll a machine
   registerAuthRoutes(app, config, authRepo, totpReplayGuard);
   const companionHub = deps.companionHub ?? new CompanionSocketHub();
+  // D6: ends are audited and pushed straight to the PC (input_session_end); the worker's ends arrive through Redis
+  const jobsForAudit = deps.jarvisJobs;
+  const inputSessions =
+    deps.jarvisInputSessions && jobsForAudit
+      ? new InputSessions(deps.jarvisInputSessions, { audit: (e) => jobsForAudit.audit(e), publish: (u, t, p) => companionHub.onJarvisEvent(u, t, p) })
+      : undefined;
+  const endDeviceSessions = (deviceId: string) =>
+    void (async () => {
+      const d = inputSessions ? await authRepo.findDeviceById(deviceId) : null;
+      if (d) await inputSessions!.endAll(d.userId, "companion_revoked", { deviceId });
+    })().catch(() => {});
   registerCompanionRoutes(app, {
     config, authRepo, totpReplayGuard,
-    onSwitch: (userId, disabled) => disabled && companionHub.closeUser(userId, Close.notAllowed, "COMPANION_PAUSED"),
-    onRevoke: (deviceId) => companionHub.close(deviceId, Close.notAllowed, "COMPANION_REVOKED")
+    onSwitch: (userId, disabled) => {
+      if (!disabled) return;
+      void inputSessions?.endAll(userId, "control_disabled").catch(() => {});
+      companionHub.closeUser(userId, Close.notAllowed, "COMPANION_PAUSED");
+    },
+    onRevoke: (deviceId) => {
+      endDeviceSessions(deviceId);
+      companionHub.close(deviceId, Close.notAllowed, "COMPANION_REVOKED");
+    }
   });
   registerDeviceRoutes(app, config, authRepo);
-  registerSecurityRoutes(app, config, authRepo, (deviceId) => companionHub.close(deviceId, Close.notAllowed, "COMPANION_REVOKED"));
+  registerSecurityRoutes(app, config, authRepo, (deviceId) => {
+    endDeviceSessions(deviceId);
+    companionHub.close(deviceId, Close.notAllowed, "COMPANION_REVOKED");
+  });
   registerProfileRoutes(app, config, authRepo);
   if (deps.reminderRepo) {
     registerReminderRoutes(app, { config, authRepo, reminderRepo: deps.reminderRepo, ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}) });
@@ -340,7 +364,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         permissions: deps.jarvisPermissions,
         tools,
         enqueueJob: deps.enqueueJarvisJob,
-        ...(deps.jarvisSkills ? { skills: deps.jarvisSkills } : {})
+        ...(deps.jarvisSkills ? { skills: deps.jarvisSkills } : {}),
+        ...(inputSessions ? { inputSessions } : {})
       });
       if (deps.jarvisSkills) {
         registerJarvisSkillRoutes(app, { config, authRepo, skills: deps.jarvisSkills, jobs: deps.jarvisJobs, tools, enqueueJob: deps.enqueueJarvisJob });
@@ -348,7 +373,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       if (deps.jarvisCommands) {
         const enqueue = deps.enqueueJarvisJob;
         const gate = companionGate(config, authRepo);
-        const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id), gate });
+        const service = new CompanionCommandService({ commands: deps.jarvisCommands, jobs: deps.jarvisJobs, tools, enqueue: async (id) => enqueue(id), gate, ...(inputSessions ? { sessions: inputSessions } : {}) });
         // screenshots go to Claude Haiku 5.5 only: a gateway whose one vision route is Anthropic's, sharing the Haiku cap
         const vision =
           deps.jarvisScreenshotVision ??
@@ -361,7 +386,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
           gate,
           screenshot: { vision, modelLog: jarvisRepo, ...(deps.trackScreenshotAnalysis ? { track: deps.trackScreenshotAnalysis } : {}) }
         });
-        registerCompanionSocket(app, { config, authRepo, hub: companionHub, service, commands: deps.jarvisCommands, gate });
+        registerCompanionSocket(app, { config, authRepo, hub: companionHub, service, commands: deps.jarvisCommands, gate, ...(inputSessions ? { sessions: inputSessions } : {}) });
       }
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;

@@ -16,7 +16,8 @@ export type Decision = { kind: "allow" } | { kind: "needs_approval" } | { kind: 
 const DEFAULT_READ: PermissionLevel = 1;
 const DEFAULT_WRITE: PermissionLevel = 3;
 // D5: what the PC reports about itself and its apps, and its media, is off until the owner switches it on
-const OFF_BY_DEFAULT: ReadonlySet<JarvisScope> = new Set(["pc:read", "pc:apps:manage", "pc:media:control"]);
+// D6: keyboard and mouse too, and even switched on, every session is approved by the owner
+const OFF_BY_DEFAULT: ReadonlySet<JarvisScope> = new Set(["pc:read", "pc:apps:manage", "pc:media:control", "pc:input"]);
 
 /** The level a scope has while the owner never set it; asks = it holds a tool that changes something or reads privately. */
 export const defaultLevel = (scope: JarvisScope, asks: boolean): PermissionLevel => (OFF_BY_DEFAULT.has(scope) ? 0 : asks ? DEFAULT_WRITE : DEFAULT_READ);

@@ -896,3 +896,29 @@ export const jarvisDeviceCommands = pgTable(
   },
   (table) => [index("jarvis_device_commands_device_idx").on(table.deviceId, table.state), index("jarvis_device_commands_state_idx").on(table.state)]
 );
+
+/** D6: one approved keyboard/mouse control session on one enrolled PC, bound to one Job and one window. */
+export const jarvisInputSessions = pgTable(
+  "jarvis_input_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    deviceId: uuid("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id").notNull().references(() => jarvisJobs.id, { onDelete: "cascade" }),
+    // the approved pc_control_session step: one session per approval, never reused
+    stepId: uuid("step_id").notNull().unique().references(() => jarvisJobSteps.id, { onDelete: "cascade" }),
+    purpose: text("purpose").notNull(),
+    capabilities: jsonb("capabilities").$type<string[]>().notNull(),
+    window: jsonb("window").$type<{ pid: number; title: string }>().notNull(),
+    minutes: integer("minutes").notNull(),
+    state: text("state").notNull().default("approved"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endReason: text("end_reason"),
+    actions: integer("actions").notNull().default(0),
+    failedActions: integer("failed_actions").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("jarvis_input_sessions_open_idx").on(table.userId, table.state)]
+);

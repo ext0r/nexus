@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, not, sql } from "drizzle-orm";
 import type { NexusDb } from "../../db/client.js";
 import { jarvisDeviceCommands } from "../../db/schema.js";
 
@@ -14,6 +14,8 @@ export type CommandState =
 export const COMMAND_FINAL: ReadonlySet<CommandState> = new Set(["succeeded", "failed", "declined", "cancelled", "expired"]);
 export const LEASE_MS = 30_000;
 export const PICKUP_MS = 2 * 60_000;
+/** D6 input: a delivery whose lease lapses is expired, never offered again, so old input is never replayed. */
+export const isInputKind = (kind: string) => kind === "pc_input" || kind === "pc_control_session";
 
 export interface CommandRecord {
   id: string;
@@ -39,7 +41,7 @@ export type CommandPatch = Partial<Pick<CommandRecord, "state" | "leaseExpiresAt
 
 export interface DeviceCommandStore {
   /** idempotent on key: a second dispatch of the same step returns the first command */
-  dispatch(c: NewCommand, now: Date): Promise<CommandRecord>;
+  dispatch(c: NewCommand, now: Date, pickupMs?: number): Promise<CommandRecord>;
   forStep(stepId: string): Promise<CommandRecord | null>;
   get(id: string, deviceId: string): Promise<CommandRecord | null>;
   /** pending, unexpired commands of this device become leased; each is leased by exactly one poll */
@@ -61,8 +63,8 @@ const toRecord = (r: Row): CommandRecord => ({ ...r, state: r.state as CommandSt
 export class DrizzleDeviceCommandStore implements DeviceCommandStore {
   constructor(private readonly db: NexusDb) {}
 
-  async dispatch(c: NewCommand, now: Date) {
-    await this.db.insert(jarvisDeviceCommands).values({ ...c, expiresAt: new Date(now.getTime() + PICKUP_MS) }).onConflictDoNothing(); // key and step_id are both unique and name the same step: either conflict means "already dispatched"
+  async dispatch(c: NewCommand, now: Date, pickupMs = PICKUP_MS) {
+    await this.db.insert(jarvisDeviceCommands).values({ ...c, expiresAt: new Date(now.getTime() + pickupMs) }).onConflictDoNothing(); // key and step_id are both unique and name the same step: either conflict means "already dispatched"
     const [row] = await this.db.select().from(jarvisDeviceCommands).where(eq(jarvisDeviceCommands.key, c.key));
     return toRecord(row!);
   }
@@ -109,10 +111,13 @@ export class DrizzleDeviceCommandStore implements DeviceCommandStore {
     const c = jarvisDeviceCommands;
     const at = { updatedAt: now };
     // never acknowledged, or acknowledged but never told to start: nothing ran, so it can be leased again
-    await this.db.update(c).set({ state: "pending", leaseExpiresAt: null, ...at }).where(and(inArray(c.state, ["leased", "acknowledged"]), lte(c.leaseExpiresAt, now)));
+    const input = inArray(c.kind, ["pc_input", "pc_control_session"]);
+    await this.db.update(c).set({ state: "pending", leaseExpiresAt: null, ...at }).where(and(inArray(c.state, ["leased", "acknowledged"]), lte(c.leaseExpiresAt, now), not(input)));
+    const lapsed = await this.db.update(c).set({ state: "expired", error: "The PC took the input but did not start it in time; it is never sent again.", ...at })
+      .where(and(inArray(c.state, ["leased", "acknowledged"]), lte(c.leaseExpiresAt, now), input)).returning({ jobId: c.jobId });
     const expired = await this.db.update(c).set({ state: "expired", error: "The PC did not pick it up in time.", ...at }).where(and(eq(c.state, "pending"), lte(c.expiresAt, now))).returning({ jobId: c.jobId });
     // told to start and never reported back: it may or may not have happened; never leased again
     const lost = await this.db.update(c).set({ state: "uncertain", error: "The PC stopped reporting while the action was running.", ...at }).where(and(eq(c.state, "executing"), lte(c.leaseExpiresAt, now))).returning({ jobId: c.jobId });
-    return [...new Set([...expired, ...lost].map((r) => r.jobId))];
+    return [...new Set([...expired, ...lost, ...lapsed].map((r) => r.jobId))];
   }
 }

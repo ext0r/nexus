@@ -19,6 +19,7 @@ export type JarvisScope =
   | "pc:screen"
   | "pc:apps:manage"
   | "pc:media:control"
+  | "pc:input"
   | "servers:read"
   | "reminders:read"
   | "reminders:write"
@@ -55,6 +56,10 @@ export interface JarvisTool {
   alwaysAsk?: true;
   /** runs on the owner's PC: the runner dispatches a device command instead of calling run */
   device?: true;
+  /** D6: "start" opens a keyboard/mouse session (approved every time); "action" only runs inside an active one */
+  inputSession?: "start" | "action";
+  /** rules across fields the flat schema can not state; null when the arguments are fine */
+  check?(args: Record<string, unknown>): string | null;
   run(userId: string, args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;
   /** reads the change back; required for every side-effect tool */
   verify?(userId: string, args: Record<string, unknown>, result: unknown): Promise<Verification>;

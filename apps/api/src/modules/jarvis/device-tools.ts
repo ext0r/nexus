@@ -142,6 +142,107 @@ export function deviceTools(): JarvisTool[] {
     },
     media("pc_media_play_pause", "Play or pause"),
     media("pc_media_next", "Skip to the next track"),
-    media("pc_media_previous", "Go back to the previous track")
+    media("pc_media_previous", "Go back to the previous track"),
+    ...inputTools()
+  ];
+}
+
+/** Keys pc_input may press. No Windows key, no Alt (no Alt+F4, Alt+Tab or menus), no function keys. */
+export const INPUT_KEYS = [
+  "enter", "tab", "escape", "backspace", "delete", "space", "up", "down", "left", "right", "home", "end", "page_up", "page_down",
+  ..."abcdefghijklmnopqrstuvwxyz".split(""), ..."0123456789".split("")
+] as const;
+const INPUT_ACTIONS = ["move", "click", "double_click", "right_click", "scroll", "type", "key"] as const;
+const POINTER = new Set(["move", "click", "double_click", "right_click", "scroll"]);
+
+/** The cross-field rules of one pc_input action. Exported for tests. */
+export function checkInputAction(a: Record<string, unknown>): string | null {
+  const action = a.action as string;
+  const has = (k: string) => a[k] !== undefined;
+  if (POINTER.has(action)) {
+    if (!has("x") || !has("y")) return `${action} needs x and y (pixels inside the session window)`;
+    if (has("text") || has("key") || has("ctrl") || has("shift")) return `${action} takes only x, y${action === "scroll" ? " and amount" : ""}`;
+    if (action === "scroll" ? !has("amount") || a.amount === 0 : has("amount")) return action === "scroll" ? "scroll needs a non-zero amount" : `${action} does not take amount`;
+    return null;
+  }
+  if (has("x") || has("y") || has("amount")) return `${action} does not take x, y or amount`;
+  if (action === "type") return !has("text") ? "type needs text" : has("key") || has("ctrl") || has("shift") ? "type takes only text" : null;
+  if (!has("key")) return "key needs key";
+  if (has("text")) return "key does not take text";
+  const single = typeof a.key === "string" && a.key.length === 1;
+  if (single && a.ctrl !== true) return "letters and digits go through type; key presses them only with ctrl";
+  if (a.key === "escape" && a.ctrl === true) return "ctrl+escape is not allowed";
+  return null;
+}
+
+function inputTools(): JarvisTool[] {
+  return [
+    {
+      id: "pc_control_session",
+      description:
+        "Ask the owner for a short keyboard and/or mouse control session on one window of their PC (find it with pc_list_windows). " +
+        "The owner approves every session; it lasts at most 5 minutes and ends at once if the owner touches the mouse or keyboard, " +
+        "presses Ctrl+Alt+End, locks the PC, a security prompt appears or the window loses focus. Then use pc_input, one action per call.",
+      parameters: {
+        type: "object",
+        properties: {
+          purpose: { type: "string", minLength: 3, maxLength: 200, description: "What the session is for, shown to the owner" },
+          minutes: { type: "integer", minimum: 1, maximum: 5, description: "How long; 5 at most" },
+          keyboard: { type: "boolean", description: "Needs typing and key presses" },
+          mouse: { type: "boolean", description: "Needs pointer moves, clicks and scrolling" },
+          window_pid: { type: "integer", minimum: 1, maximum: 2147483647, description: "Process id of the window, from pc_list_windows" },
+          window_title: { type: "string", minLength: 1, maxLength: 120, description: "Its title, from pc_list_windows" }
+        },
+        required: ["purpose", "minutes", "keyboard", "mouse", "window_pid", "window_title"],
+        additionalProperties: false
+      },
+      scope: "pc:input",
+      sideEffect: true,
+      alwaysAsk: true,
+      device: true,
+      inputSession: "start",
+      reversible: "The session itself changes nothing; what is typed or clicked in it may not be undoable.",
+      timeoutMs: 15_000,
+      run: onPc,
+      check: (a) => (a.keyboard === true || a.mouse === true ? null : "ask for keyboard, mouse or both"),
+      async verify(_u, _a, result) {
+        const r = result as { started?: boolean; sessionId?: string } | null;
+        return r?.started === true ? { ok: true, evidence: "The PC started the session and shows the control indicator." } : { ok: false, evidence: "The PC did not confirm the session started." };
+      }
+    },
+    {
+      id: "pc_input",
+      description:
+        "One keyboard or mouse action inside the active control session's window. x and y are pixels from the top-left of that window's " +
+        "client area. type writes text (no control characters); key presses one allowlisted key, optionally with ctrl and/or shift. " +
+        "Runs only while the owner's approved session is active; it fails truthfully when the session ended.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: [...INPUT_ACTIONS] },
+          x: { type: "integer", minimum: 0, maximum: 10000 },
+          y: { type: "integer", minimum: 0, maximum: 10000 },
+          amount: { type: "integer", minimum: -10, maximum: 10, description: "scroll: notches, positive is up" },
+          text: { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\p{Cc}]+$" },
+          key: { type: "string", enum: [...INPUT_KEYS] },
+          ctrl: { type: "boolean" },
+          shift: { type: "boolean" }
+        },
+        required: ["action"],
+        additionalProperties: false
+      },
+      scope: "pc:input",
+      sideEffect: true,
+      device: true,
+      inputSession: "action",
+      reversible: "Not known to be reversible: it depends on what the window does with the input.",
+      timeoutMs: 10_000,
+      run: onPc,
+      check: checkInputAction,
+      async verify(_u, _a, result) {
+        const r = result as { done?: boolean } | null;
+        return r?.done === true ? { ok: true, evidence: "The PC sent the input to the session window." } : { ok: false, evidence: "The PC did not confirm the input was sent." };
+      }
+    }
   ];
 }
