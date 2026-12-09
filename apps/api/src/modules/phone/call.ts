@@ -16,7 +16,8 @@ const MIN_VOICED_FRAMES = 12; // under 240 ms of speech is a cough or a click
 const MAX_UTTERANCE_FRAMES = 750; // 15 s
 const PREROLL_FRAMES = 10;
 export const MAX_TURNS = 30;
-export const MAX_CALL_MS = 15 * 60_000;
+// shortcut: Dial free accounts cap calls at 5 minutes; raise both with a paid Dial plan
+export const MAX_CALL_MS = 5 * 60_000;
 export const PIN_TIMEOUT_MS = 20_000;
 export const MAX_SPOKEN_CHARS = 700;
 export const MIN_PIN_DIGITS = 6;
@@ -173,7 +174,7 @@ export class PhoneCall {
   }
 
   start(greeting?: string) {
-    this.timers.push(setTimeout(() => this.goodbye("That's our time for this call. Goodbye."), MAX_CALL_MS));
+    this.timers.push(setTimeout(() => this.goodbye("That's our time for this call. Goodbye."), MAX_CALL_MS - 20_000)); // before Dial cuts the line
     if (this.authenticated) this.say(greeting ?? "Hello, it's Jarvis.");
     else {
       this.say("Jarvis here. Please key in your PIN, then the hash key.");
