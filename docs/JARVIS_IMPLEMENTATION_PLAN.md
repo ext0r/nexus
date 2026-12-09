@@ -213,3 +213,39 @@ All of them only add, so the previous image runs against the new schema. Roll ba
   - The check found and fixed a gap: with the socket down, the Jobs view never refreshed.
 - **Not done:** voice, an integrations page, and iPhone (see the iOS note).
 
+
+### 2026-12-08: tray parity, effort, the phone line, and the 0.6.0 test build
+
+- **Tray M6 parity** (nexus-main `d7d2e63`). Ask in Jarvis mode has Chat, Jobs, Memory (with dreaming and proposals), Skills and Activity.
+  - On a server without Jarvis (404), Ask says so once and uses the classic assistant.
+  - Tested by offscreen renders at 720 and 420 px, and by the 404 fallback with faked HTTP.
+- **D6 is off in builds** (nexus-main `649d6f3`). Without `NEXUS_ENABLE_INPUT_CONTROL=1`, the tray has no input session manager and refuses every keyboard and mouse command. It stays off until the real-desktop safety run passes.
+- **Dreaming schema fix** (`5e6a454`). Structured outputs reject `maxItems`, `maxLength`, `minimum` and similar keywords, so every dream run would have been refused by Haiku and fallen back. The parser already enforces those limits.
+- **Effort per task** (`cd52640`).
+  - Low: chat, dreaming, screenshot reading and skill dry runs.
+  - Medium: a real Job's planning.
+- **Phone line** (`d0052d6`, `modules/phone`). Jarvis on a Dial phone number in self-hosted audio mode.
+  - **Connection:** signed WebSocket, μ-law 8 kHz.
+  - **Pipeline:** voice detection with barge-in → ElevenLabs Scribe → Haiku at low effort with a spoken-answer prompt → ElevenLabs μ-law back.
+  - **Who:** owner number only. Calls in need `PHONE_PIN`, then `#`. Calls out go to the owner only.
+  - **What:** chat only; nothing is logged but ids and counts.
+  - **Tests:** 14, with Dial, ElevenLabs and the model faked, including a real loopback socket.
+  - **Not live:** it needs a deploy and Dial credentials. It has never run against real Dial, ElevenLabs μ-law or Haiku.
+- **iOS: blocked here.** There is no Swift toolchain on this machine. The iOS app (branch `ios`) uses the classic `/ai/chat` and none of `/jarvis/*`, so nothing on iOS changes until it can be built on a Mac.
+- **Test build.** `E:\Nexus\releases\0.6.0\` holds a self-contained win-x64 single file, `0.6.0+649d6f3`. It runs isolated through `Run-Isolated.cmd`. It was built and its release tests passed (126), but it has not been launched.
+
+### What a deploy of `server` would contain (not done: needs the owner's approval)
+
+- **Images:** the api and worker built from `server` HEAD, and the `jarvis-worker` (Jobs, hourly dreaming tick).
+- **Migrations:** 0010–0022, all additive. Rollback SQL is above.
+- **Caddy:** `/api/v1/phone/dial/*` joins the unbuffered realtime group.
+- **Environment.** Names missing from production's `.env` (compared 2026-12-08, names only):
+  - **Needed for Haiku:** `ANTHROPIC_API_KEY`.
+  - **For the phone:** `DIAL_AUDIO_SECRET`, `DIAL_API_KEY`, `DIAL_FROM_NUMBER`, `PHONE_PIN`.
+  - **Optional, with defaults:**
+    - `AGENTROUTER_API_KEY`, `AGENTROUTER_BASE_URL`;
+    - `JARVIS_ANTHROPIC_RPD`, `JARVIS_ANTHROPIC_RPM`, `JARVIS_ANTHROPIC_TPM`;
+    - `JARVIS_COMPANION_ENABLED` (default false);
+    - `JARVIS_EMBEDDING_MODEL`, `JARVIS_GOOGLE_FREE_TIER`, `JARVIS_LLM_TIMEOUT_MS`;
+    - `JARVIS_MODELS`, `JARVIS_MODEL_ROUTES`, `JARVIS_VISION_ROUTES`;
+    - `JARVIS_QUOTA_ROUTE`, `JARVIS_QUOTA_RPD`, `JARVIS_QUOTA_RPM`, `JARVIS_QUOTA_TPM`, `JARVIS_QUOTA_INTERACTIVE_RESERVE`.
