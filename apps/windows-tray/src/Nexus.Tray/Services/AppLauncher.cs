@@ -125,6 +125,8 @@ internal static class AppLauncher
 
     public static (bool Ok, string Message) PressMedia(string action)
     {
+        if (action.StartsWith("discord_", StringComparison.Ordinal))
+            return DiscordHotkey(action, () => Process.GetProcessesByName("Discord").Length > 0, (vk, up) => keybd_event(vk, 0, up ? 0x0002u : 0u, UIntPtr.Zero));
         if (!MediaKeys.TryGetValue(action, out var key)) return (false, "Unknown media action.");
         const uint KeyUp = 0x0002;
         for (var i = 0; i < key.Presses; i++)
@@ -133,6 +135,23 @@ internal static class AppLauncher
             keybd_event(key.Key, 0, KeyUp, UIntPtr.Zero);
         }
         return (true, key.Done);
+    }
+
+    /// <summary>
+    /// Discord's default global hotkeys: Ctrl+Shift+D toggles deafen, Ctrl+Shift+M toggles mute. Sent only while Discord
+    /// runs, since the window in front also sees the keys. They toggle; Discord does not tell anyone the new state.
+    /// </summary>
+    internal static (bool Ok, string Message) DiscordHotkey(string action, Func<bool> discordRunning, Action<byte, bool> key)
+    {
+        byte letter = action switch { "discord_deafen" => 0x44, "discord_mute" => 0x4D, _ => 0 };
+        if (letter == 0) return (false, "Unknown media action.");
+        if (!discordRunning()) return (false, "Discord isn't running on this PC.");
+        const byte Ctrl = 0x11, Shift = 0x10;
+        key(Ctrl, false); key(Shift, false); key(letter, false);
+        key(letter, true); key(Shift, true); key(Ctrl, true);
+        return (true, letter == 0x44
+            ? "Pressed Discord's deafen hotkey (Ctrl+Shift+D)."
+            : "Pressed Discord's mute hotkey (Ctrl+Shift+M).");
     }
 
     // ---------- links ----------

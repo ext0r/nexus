@@ -48,4 +48,24 @@ public class AppLauncherTests
 
     [Fact]
     public void Refuses_unknown_media_keys() => Assert.False(AppLauncher.PressMedia("format_disk").Ok);
+
+    [Fact]
+    public void Discord_hotkeys_press_ctrl_shift_letter_and_release_in_reverse_only_while_discord_runs()
+    {
+        var keys = new List<string>();
+        void Rec(byte vk, bool up) => keys.Add((up ? "-" : "+") + vk.ToString("X2"));
+
+        Assert.True(AppLauncher.DiscordHotkey("discord_deafen", () => true, Rec).Ok);
+        Assert.Equal(new[] { "+11", "+10", "+44", "-44", "-10", "-11" }, keys);
+        keys.Clear();
+        Assert.True(AppLauncher.DiscordHotkey("discord_mute", () => true, Rec).Ok);
+        Assert.Equal("+4D", keys[2]);
+        keys.Clear();
+
+        var off = AppLauncher.DiscordHotkey("discord_deafen", () => false, Rec);
+        Assert.False(off.Ok);
+        Assert.Contains("isn't running", off.Message);
+        Assert.False(AppLauncher.DiscordHotkey("discord_quit", () => true, Rec).Ok);
+        Assert.Empty(keys);
+    }
 }
