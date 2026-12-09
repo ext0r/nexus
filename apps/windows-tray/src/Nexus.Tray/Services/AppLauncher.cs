@@ -138,20 +138,18 @@ internal static class AppLauncher
     }
 
     /// <summary>
-    /// Discord's default global hotkeys: Ctrl+Shift+D toggles deafen, Ctrl+Shift+M toggles mute. Sent only while Discord
-    /// runs, since the window in front also sees the keys. They toggle; Discord does not tell anyone the new state.
+    /// The owner's Discord keybinds: Alt+; toggles deafen, Alt+' toggles mute (US layout keys VK_OEM_1 and VK_OEM_7). Sent
+    /// only while Discord runs, since the window in front also sees the keys. They toggle; Discord does not report the state.
     /// </summary>
     internal static (bool Ok, string Message) DiscordHotkey(string action, Func<bool> discordRunning, Action<byte, bool> key)
     {
-        byte letter = action switch { "discord_deafen" => 0x44, "discord_mute" => 0x4D, _ => 0 };
-        if (letter == 0) return (false, "Unknown media action.");
+        const byte Semicolon = 0xBA, Quote = 0xDE, Alt = 0x12;
+        byte k = action switch { "discord_deafen" => Semicolon, "discord_mute" => Quote, _ => 0 };
+        if (k == 0) return (false, "Unknown media action.");
         if (!discordRunning()) return (false, "Discord isn't running on this PC.");
-        const byte Ctrl = 0x11, Shift = 0x10;
-        key(Ctrl, false); key(Shift, false); key(letter, false);
-        key(letter, true); key(Shift, true); key(Ctrl, true);
-        return (true, letter == 0x44
-            ? "Pressed Discord's deafen hotkey (Ctrl+Shift+D)."
-            : "Pressed Discord's mute hotkey (Ctrl+Shift+M).");
+        key(Alt, false); key(k, false);
+        key(k, true); key(Alt, true);
+        return (true, k == Semicolon ? "Pressed your Discord deafen keybind (Alt+;)." : "Pressed your Discord mute keybind (Alt+').");
     }
 
     // ---------- links ----------
