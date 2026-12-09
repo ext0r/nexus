@@ -152,8 +152,8 @@ export const ASSISTANT_TOOLS = [
   ),
   tool(
     "media",
-    "Press a media key on a machine: controls Spotify or whatever is playing, and the system volume.",
-    { machine: { type: "string" }, action: { type: "string", enum: ["play_pause", "next", "previous", "volume_up", "volume_down", "mute"] } },
+    "Press a media key on a machine: controls Spotify or whatever is playing, and the system volume. discord_deafen and discord_mute toggle deafen or mute in Discord (they toggle: say so if the owner asked for a specific state).",
+    { machine: { type: "string" }, action: { type: "string", enum: [...MEDIA_ACTIONS] } },
     ["action"]
   ),
   tool(

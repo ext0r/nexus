@@ -13,7 +13,8 @@ export type ControlKind =
   | "open_url";
 
 /** Media keys the desktop app can press (they reach Spotify or whatever is playing). */
-export const MEDIA_ACTIONS = ["play_pause", "next", "previous", "volume_up", "volume_down", "mute"] as const;
+// discord_*: Discord's default global hotkeys (Ctrl+Shift+D deafen, Ctrl+Shift+M mute); needs a tray from 0.6.0b
+export const MEDIA_ACTIONS = ["play_pause", "next", "previous", "volume_up", "volume_down", "mute", "discord_deafen", "discord_mute"] as const;
 export const BROWSERS = ["default", "chrome", "brave", "edge", "firefox"] as const;
 export type ControlStatus = "awaiting_confirm" | "queued" | "sent" | "done" | "failed" | "cancelled" | "expired";
 
