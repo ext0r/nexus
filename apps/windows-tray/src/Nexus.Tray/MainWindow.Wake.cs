@@ -190,9 +190,9 @@ public partial class MainWindow
         if (_api is null) return null;
         try
         {
-            var mp3 = await _api.SpeakAsync(TrimForSpeech(text));
-            var path = Path.Combine(Path.GetTempPath(), $"nexus-jarvis-{Guid.NewGuid():N}.mp3");
-            await File.WriteAllBytesAsync(path, mp3);
+            var audio = await _api.SpeakAsync(TrimForSpeech(text));
+            var path = Path.Combine(Path.GetTempPath(), $"nexus-jarvis-{Guid.NewGuid():N}{(NexusApiClient.IsWav(audio) ? ".wav" : ".mp3")}");
+            await File.WriteAllBytesAsync(path, audio);
             return path;
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or IOException)
@@ -214,10 +214,11 @@ public partial class MainWindow
     /// <summary>"Yes, sir?" rendered once in the ElevenLabs voice and kept, so waking up has no delay; Piper if offline.</summary>
     private async Task<string?> AckClipAsync()
     {
-        var cached = Path.Combine(VoiceDir, "cache", "ack-elevenlabs.mp3");
+        // v2: the faster, synthetic-coloured voice; an older plain clip is not reused
+        var cached = Path.Combine(VoiceDir, "cache", "ack-elevenlabs-v2.wav");
         if (File.Exists(cached)) return cached;
         var fresh = await ElevenLabsClipAsync("Yes, sir?");
-        if (fresh is not null)
+        if (fresh is not null && fresh.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
         {
             try
             {
@@ -227,6 +228,7 @@ public partial class MainWindow
             }
             catch (IOException) { return fresh; }
         }
+        if (fresh is not null) return fresh; // a plain MP3 from an older server: played, not kept
         return await JarvisClipAsync("Yes, sir?", "ack");
     }
 

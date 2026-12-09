@@ -325,13 +325,16 @@ public sealed class NexusApiClient : IDisposable
         }
     }
 
-    /// <summary>Jarvis' ElevenLabs voice as MP3, rendered by the server so the voice key never reaches this PC.</summary>
+    /// <summary>
+    /// Jarvis' ElevenLabs voice, rendered by the server so the voice key never reaches this PC: a WAV with Jarvis's synthetic
+    /// colour, or an MP3 from a server that predates it. Tell them apart with <see cref="IsWav"/>.
+    /// </summary>
     public async Task<byte[]> SpeakAsync(string text, CancellationToken ct = default)
     {
         if (_accessToken is null) await RefreshAsync(ct);
         for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/voice/speak") { Content = JsonContent.Create(new { text }, options: Json) };
+            using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/voice/speak?format=wav") { Content = JsonContent.Create(new { text }, options: Json) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -341,6 +344,8 @@ public sealed class NexusApiClient : IDisposable
             return await response.Content.ReadAsByteArrayAsync(ct);
         }
     }
+
+    public static bool IsWav(byte[] audio) => audio.Length > 12 && audio[0] == (byte)'R' && audio[1] == (byte)'I' && audio[2] == (byte)'F' && audio[3] == (byte)'F';
 
     // ---------- remote control ----------
 
