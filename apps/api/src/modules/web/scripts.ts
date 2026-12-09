@@ -2203,7 +2203,7 @@ async function refreshActiveView() {
     } else if (activeView === "xcc") {
       await loadXccData();
     } else if (activeView === "security") {
-      await loadSecurityData();
+      await Promise.all([loadSecurityData(), loadTwoFactor()]);
     } else if (activeView === "jarvis") {
       await loadJarvisData();
     } else if (activeView === "calendar") {

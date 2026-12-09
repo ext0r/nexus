@@ -306,6 +306,12 @@ export function registerAuthRoutes(
     }
   );
 
+  app.get("/api/v1/auth/2fa", { preHandler: requireClient }, async (request) => {
+    const user = await authRepo.findUserById(request.auth!.userId);
+    if (!user) throw new AppHttpError(404, "USER_NOT_FOUND", "User not found.");
+    return { enabled: user.totpEnabled };
+  });
+
   app.post(
     "/api/v1/auth/2fa/setup",
     { preHandler: requireClient },
@@ -314,6 +320,10 @@ export function registerAuthRoutes(
       const user = await authRepo.findUserById(auth.userId);
       if (!user) {
         throw new AppHttpError(404, "USER_NOT_FOUND", "User not found.");
+      }
+      // a new secret would switch 2FA off: a stolen session must not be able to do that
+      if (user.totpEnabled) {
+        throw new AppHttpError(409, "TOTP_ALREADY_ENABLED", "2FA is already on.");
       }
 
       const totp = generateTotpSecret(user.username);

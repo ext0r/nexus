@@ -1,3 +1,4 @@
+import { ModelGatewayError } from "../../jarvis/gateway.js";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../../config/env.js";
 import { Assistant } from "../../assistant/assistant.js";
@@ -29,6 +30,35 @@ describe("Jarvis model routing", () => {
 
     expect(sent[0]!.models).toEqual(["openai/gpt-6.2-sol", "qwen/test", "free/fallback"]);
     expect(sent[1]!.models).toEqual(["qwen/test", "free/fallback"]);
+  });
+
+  it("sends voice questions to Claude Haiku at medium effort, typed ones never; OpenRouter answers when Haiku fails", async () => {
+    const config = loadConfig(base);
+    const toHaiku: Array<{ effort: string | undefined; tools: number }> = [];
+    let haikuUp = true;
+    const voiceGateway = {
+      configured: true,
+      complete: async (req: { effort?: "low" | "medium"; tools?: unknown[] }) => {
+        toHaiku.push({ effort: req.effort, tools: req.tools?.length ?? 0 });
+        if (!haikuUp) throw new ModelGatewayError("No model answered (anthropic: 529).", []);
+        return { model: "anthropic:claude-haiku-5-5", message: { content: "Done, sir." }, attempts: [] };
+      }
+    };
+    const toOpenRouter: string[][] = [];
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      toOpenRouter.push((JSON.parse(String(init.body)) as { models: string[] }).models);
+      return new Response(JSON.stringify({ model: "qwen/test", choices: [{ message: { content: "Done." } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const assistant = new Assistant({ config, fetchImpl, voiceGateway });
+
+    expect((await assistant.run("u1", [{ role: "user", content: "hi" }], { channel: "voice" })).model).toBe("anthropic:claude-haiku-5-5");
+    expect(toHaiku).toEqual([{ effort: "medium", tools: expect.any(Number) }]);
+    expect(toHaiku[0]!.tools).toBeGreaterThan(0);
+    await assistant.run("u1", [{ role: "user", content: "hi" }]); // typed: Qwen only
+    expect(toHaiku).toHaveLength(1);
+    expect(toOpenRouter).toEqual([["qwen/test", "free/fallback"]]);
+    haikuUp = false;
+    expect((await assistant.run("u1", [{ role: "user", content: "hi" }], { channel: "voice" })).model).toBe("qwen/test");
   });
 
   it("keeps at most three models and no duplicates", () => {

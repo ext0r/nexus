@@ -1,3 +1,4 @@
+import { ModelGatewayError, type ModelGateway, type ModelMessage, type ToolSpec } from "../jarvis/gateway.js";
 import type { AppConfig } from "../../config/env.js";
 import type { MailRepository } from "../mail/mail.repository.js";
 import type { PackageRepository } from "../packages/package.repository.js";
@@ -41,6 +42,8 @@ export interface AssistantDeps {
   xccRepo?: XccRepository;
   control?: RemoteControl;
   reminderRepo?: ReminderRepository;
+  /** voice questions (the PC's "Hey Jarvis" and the phone): Claude Haiku 5.5 at medium effort; OpenRouter if it fails */
+  voiceGateway?: ModelGateway;
   fetchImpl?: typeof fetch;
   now?: () => Date;
 }
@@ -233,7 +236,7 @@ export class Assistant {
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
       // last round: no tools, so the model has to answer with what it has
-      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null, models, voice ? 400 : 1200);
+      const res = await this.complete(messages, round < MAX_ROUNDS - 1 ? tools : null, models, voice ? 400 : 1200, voice);
       model = res.model ?? model;
       const msg = res.message;
       const calls = msg.tool_calls ?? [];
@@ -270,9 +273,19 @@ export class Assistant {
     messages: WireMessage[],
     tools: typeof ASSISTANT_TOOLS | null,
     models: string[],
-    maxTokens: number
+    maxTokens: number,
+    voice = false
   ): Promise<{ model?: string; message: { content?: string | null; tool_calls?: ToolCall[] } }> {
-    const { config } = this.deps;
+    const { config, voiceGateway } = this.deps;
+    if (voice && voiceGateway?.configured) {
+      try {
+        const r = await voiceGateway.complete({ messages: messages as ModelMessage[], ...(tools ? { tools: tools as ToolSpec[] } : {}), maxTokens, temperature: 0.3, effort: "medium" });
+        return { model: r.model, message: r.message };
+      } catch (err) {
+        if (!(err instanceof ModelGatewayError)) throw err; // Haiku unavailable or over its cap: OpenRouter answers instead
+      }
+    }
+    if (models.length === 0) throw new Error("No model is set up for the assistant.");
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     const res = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",

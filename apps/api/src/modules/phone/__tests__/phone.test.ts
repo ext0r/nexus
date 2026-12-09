@@ -279,7 +279,7 @@ describe("phone routes", () => {
     const gateway = new Echo();
     const authRepo = new InMemoryAuthRepository();
     const a = await buildApp({
-      config, authRepo, notificationRepo: new InMemoryNotificationRepository(), jarvisRepo: new InMemoryJarvisRepository(), jarvisGateway: gateway, phoneFetch,
+      config, authRepo, notificationRepo: new InMemoryNotificationRepository(), jarvisRepo: new InMemoryJarvisRepository(), voiceGateway: gateway, phoneFetch,
       healthChecker: { async checkDatabase() { return "ok"; }, async checkRedis() { return "ok"; } }
     });
     return { a, calls, gateway };
@@ -295,7 +295,7 @@ describe("phone routes", () => {
     await a.close();
   });
 
-  it("a signed call from the owner gets through the real socket: PIN, a question, a spoken answer from Haiku at low effort", async () => {
+  it("a signed call from the owner gets through the real socket: PIN, a question, a spoken answer from the voice assistant (Haiku, medium effort, look-only tools)", async () => {
     const { a, calls, gateway } = await app();
     await a.inject({ method: "POST", url: "/api/v1/auth/bootstrap", payload: { username: "owner", displayName: "Owner", password: "StrongNexusPassword!2026" } });
     const address = await a.listen({ port: 0, host: "127.0.0.1" });
@@ -319,9 +319,11 @@ describe("phone routes", () => {
     for (let i = 0; i < 40; i++) send({ type: "media", payload: quiet.toString("base64"), seq: 30 + i });
     await until(() => got.filter((m) => m.type === "mark").length === 3);
     expect(gateway.requests).toHaveLength(1);
-    expect(gateway.requests[0]).toMatchObject({ effort: "low", maxTokens: 300 });
-    expect(gateway.requests[0]!.tools).toBeUndefined(); // the phone is chat only
-    expect(String(gateway.requests[0]!.messages[0]!.content)).toContain("phone call");
+    expect(gateway.requests[0]).toMatchObject({ effort: "medium", maxTokens: 400 });
+    const tools = gateway.requests[0]!.tools!.map((t) => t.function.name);
+    expect(tools).toContain("overview"); // it can check status
+    for (const act of ["media", "power", "open_app", "close_app", "screenshot", "open_url"]) expect(tools).not.toContain(act); // a call can look, never act
+    expect(String(gateway.requests[0]!.messages[0]!.content)).toContain("read aloud");
     const tts = calls.filter((c) => c.url.includes("text-to-speech"));
     expect(tts.every((c) => c.url.includes("output_format=ulaw_8000"))).toBe(true);
     expect(JSON.parse(tts.at(-1)!.body).text).toBe("It is sunny.");

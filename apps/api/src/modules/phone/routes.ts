@@ -4,7 +4,8 @@ import type { AppConfig } from "../../config/env.js";
 import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
-import type { JarvisChat } from "../jarvis/conversations.js";
+import { randomUUID } from "node:crypto";
+import type { Assistant, ChatTurn } from "../assistant/assistant.js";
 import { synthesizeJarvis, transcribeQuestion } from "../voice/routes.js";
 import { roboticMulaw, verifyDialSignature } from "./audio.js";
 import { type CallDeps, type Outbound, PhoneLine } from "./call.js";
@@ -25,15 +26,36 @@ export async function synthesizePhone(config: AppConfig, text: string, fetchImpl
   return roboticMulaw(await synthesizeJarvis(config, text, fetchImpl, "ulaw_8000"));
 }
 
-export function phoneDepsFromConfig(config: AppConfig, authRepo: AuthRepository, chat: JarvisChat, log: CallDeps["log"], fetchImpl: typeof fetch = fetch): CallDeps {
+const MAX_CALL_TURNS_KEPT = 20; // a phone call's own history; calls are short (5 minutes)
+const MAX_CALLS_KEPT = 10;
+
+/**
+ * The phone talks to the same assistant as "Hey Jarvis" on the PC (Claude Haiku 5.5 at medium effort), so it can check
+ * mail, packages, the PC and servers. Read-only: a call can look, never act.
+ */
+export function phoneDepsFromConfig(
+  config: AppConfig,
+  authRepo: AuthRepository,
+  assistant: Pick<Assistant, "run">,
+  log: CallDeps["log"],
+  fetchImpl: typeof fetch = fetch
+): CallDeps {
+  const calls = new Map<string, ChatTurn[]>();
   return {
     ownerNumbers: ownerPhones(config),
     pin: config.PHONE_PIN,
     // a single-owner server, as texting Jarvis assumes too
     ownerUserId: async () => (await authRepo.listUserIds())[0] ?? null,
     chat: async (userId, conversationId, message) => {
-      const r = await chat.send(userId, { ...(conversationId ? { conversationId } : {}), message, channel: "phone" });
-      return r ? { conversationId: r.conversation.id, reply: r.message.content } : null;
+      const id = conversationId && calls.has(conversationId) ? conversationId : randomUUID();
+      const turns = calls.get(id) ?? [];
+      turns.push({ role: "user", content: message });
+      const r = await assistant.run(userId, turns.slice(-MAX_CALL_TURNS_KEPT), { channel: "voice", readOnly: true, timeZone: config.PHONE_CALL_TZ });
+      turns.push({ role: "assistant", content: r.reply });
+      calls.delete(id);
+      calls.set(id, turns);
+      if (calls.size > MAX_CALLS_KEPT) calls.delete(calls.keys().next().value!);
+      return { conversationId: id, reply: r.reply };
     },
     stt: (wav) => transcribeQuestion(config, wav, "audio/wav", fetchImpl),
     tts: (text) => synthesizePhone(config, text, fetchImpl),

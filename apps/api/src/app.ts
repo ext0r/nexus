@@ -106,6 +106,8 @@ export interface AppDependencies {
   jarvisRepo?: JarvisRepository;
   /** tests pass a fake; production builds one from the JARVIS_LLM_* settings */
   jarvisGateway?: ModelGateway;
+  /** voice questions (PC voice and the phone); default: Claude Haiku 5.5 only, when its key is set */
+  voiceGateway?: ModelGateway;
   jarvisJobs?: JobRepository;
   jarvisPermissions?: PermissionStore;
   jarvisMemoryStore?: MemoryStore;
@@ -339,10 +341,15 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   registerVoiceRoutes(app, { config, authRepo });
 
+  // Claude Haiku 5.5 is for voice only (owner, 2026-12-09): a gateway whose one route is Anthropic's, sharing the Haiku cap
+  const voiceGateway = deps.voiceGateway ?? (config.ANTHROPIC_API_KEY
+    ? createJarvisGateway({ ...config, JARVIS_MODEL_ROUTES: [{ provider: "anthropic", model: ANTHROPIC_MODEL }], JARVIS_VISION_ROUTES: [] }, undefined, quotaFromConfig(config, deps.jarvisQuota))
+    : undefined);
   const assistant =
       deps.assistant ??
       new Assistant({
         config,
+        ...(voiceGateway ? { voiceGateway } : {}),
         ...(deps.mailRepo ? { mailRepo: deps.mailRepo } : {}),
         ...(deps.packageRepo ? { packageRepo: deps.packageRepo } : {}),
         ...(deps.packageTrackingService ? { trackingService: deps.packageTrackingService } : {}),
@@ -362,8 +369,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     const memory = deps.jarvisMemory ?? (deps.jarvisMemoryStore ? createMemoryService(config, deps.jarvisMemoryStore, deps.jarvisRepo) : undefined);
     const chat = new JarvisChat(deps.jarvisRepo, gateway, undefined, memory);
     registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat });
-    // phoning Jarvis (Dial audio pipe): chat only, never Jobs or PC tools
-    const phoneLine = new PhoneLine(phoneDepsFromConfig(config, authRepo, chat, (event, fields) => app.log.info({ event, ...fields }, "phone"), deps.phoneFetch), deps.phonePlaced);
+    // phoning Jarvis (Dial audio pipe): the voice assistant, read-only; never Jobs or actions
+    const phoneLine = new PhoneLine(phoneDepsFromConfig(config, authRepo, assistant, (event, fields) => app.log.info({ event, ...fields }, "phone"), deps.phoneFetch), deps.phonePlaced);
     registerPhoneRoutes(app, { config, authRepo, line: phoneLine, ...(deps.phoneFetch ? { fetchImpl: deps.phoneFetch } : {}) });
     if (deps.jarvisJobs && deps.jarvisPermissions && deps.enqueueJarvisJob) {
       const tools =

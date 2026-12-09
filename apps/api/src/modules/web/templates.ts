@@ -1,5 +1,6 @@
 import { JARVIS_RAIL_BUTTON, JARVIS_VIEW_HTML } from "./jarvis.js";
 import { CALENDAR_RAIL_BUTTON, CALENDAR_VIEW_HTML } from "./calendar.js";
+import { TWOFACTOR_VIEW_HTML } from "./twofactor.js";
 export function renderLandingPage(): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -881,6 +882,7 @@ ${CALENDAR_VIEW_HTML}
 
           <!-- 7. SECURITY & DEVICES -->
           <div id="view-security" class="console-view hidden">
+${TWOFACTOR_VIEW_HTML}
             <section class="inline-form-card">
               <h2 class="flow-table-title">Pair New Device or Agent</h2>
               <form id="form-pair-device" class="inline-form-grid" novalidate>

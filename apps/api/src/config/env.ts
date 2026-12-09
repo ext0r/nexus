@@ -151,12 +151,12 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
       .split(",")
       .map((m) => m.trim())
       .filter(Boolean),
-    // questions asked by voice ("Jarvis"); OpenRouter falls back to OPENROUTER_MODELS after these
-    JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "openai/gpt-6.2-sol").split(",").map((m) => m.trim()).filter(Boolean),
-    // Jarvis agent platform: provider:model routes, tried in order. Owner's routing (2026-12-08): Claude Haiku 5.5
-    // (Anthropic's API) first, then Gemini (free tier), then Qwen (OpenRouter); GPT only ever through AgentRouter.
+    // voice questions go to Claude Haiku 5.5 first; if it fails, these OpenRouter models, then OPENROUTER_MODELS
+    JARVIS_MODELS: (envSource.JARVIS_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean),
+    // Jarvis agent platform (typed chat, Jobs, dreaming): provider:model routes, tried in order. Owner's routing
+    // (2026-12-09): Claude Haiku 5.5 is for voice only, so Qwen first, then Gemini (free tier); GPT only via AgentRouter.
     JARVIS_MODEL_ROUTES: parseRoutes(
-      envSource.JARVIS_MODEL_ROUTES || "anthropic:claude-haiku-5-5,google:gemini-4-hydrogen,openrouter:qwen/qwen4-35b-a3b,agentrouter:gpt-6.2-sol"
+      envSource.JARVIS_MODEL_ROUTES || "openrouter:qwen/qwen4-35b-a3b,google:gemini-4-hydrogen,agentrouter:gpt-6.2-sol"
     ),
     OPENROUTER_BASE_URL: (envSource.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
     AGENTROUTER_BASE_URL: (envSource.AGENTROUTER_BASE_URL || "https://agentrouter.org/v1").replace(/\/+$/, ""),

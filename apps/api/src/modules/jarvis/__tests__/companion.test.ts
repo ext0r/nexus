@@ -49,6 +49,25 @@ async function setup(cfg = config) {
 
 const PUB = newMachineKey().publicKey;
 
+describe("turning 2FA on (needed to enroll a PC)", () => {
+  it("reports it off, sets it up, turns it on with a code, and refuses a new secret once it is on", async () => {
+    const t = await setup();
+    try {
+      expect((await t.call("GET", "/api/v1/auth/2fa", t.owner)).json()).toEqual({ enabled: false });
+      const uri = (await t.call("POST", "/api/v1/auth/2fa/setup", t.owner, {})).json<{ otpauthUri: string }>().otpauthUri;
+      expect(uri).toMatch(/^otpauth:\/\/totp\//);
+      const code = OTPAuth.URI.parse(uri).generate();
+      expect((await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code })).statusCode).toBe(200);
+      expect((await t.call("GET", "/api/v1/auth/2fa", t.owner)).json()).toEqual({ enabled: true });
+      const again = await t.call("POST", "/api/v1/auth/2fa/setup", t.owner, {});
+      expect(again.statusCode).toBe(409); // a stolen session can not switch 2FA off by asking for a new secret
+      expect((await t.call("GET", "/api/v1/auth/2fa", t.owner)).json()).toEqual({ enabled: true });
+    } finally {
+      await t.app.close();
+    }
+  });
+});
+
 async function enrolled() {
   const t = await setup();
   expect((await t.call("POST", "/api/v1/auth/2fa/enable", t.owner, { code: t.code(-1) })).statusCode).toBe(200);
