@@ -19,6 +19,9 @@ export const MAX_TURNS = 30;
 export const MAX_CALL_MS = 15 * 60_000;
 export const PIN_TIMEOUT_MS = 20_000;
 export const MAX_SPOKEN_CHARS = 700;
+export const MIN_PIN_DIGITS = 6;
+export const MAX_WRONG_PINS = 5; // in an hour, then calls in are refused until the hour has passed
+const WRONG_PIN_WINDOW_MS = 60 * 60_000;
 const CHUNK_BYTES = 3200; // 400 ms of μ-law per media frame
 
 export type Outbound = { type: "media"; payload: string } | { type: "mark"; name: string } | { type: "clear" } | { type: "end_call" } | { type: "ping_pong"; timestamp: unknown };
@@ -51,6 +54,8 @@ export class PhoneLine {
   readonly calls = new Map<string, PhoneCall>();
   /** calls Nexus placed, by Dial call id: what Jarvis says first */
   readonly placed = new Map<string, { greeting: string; at: number }>();
+  /** when wrong PINs were keyed: a faked caller id can redial, so guesses are limited across calls */
+  readonly wrongPins: number[] = [];
 
   constructor(readonly deps: CallDeps) {}
 
@@ -77,7 +82,9 @@ export class PhoneLine {
     const placed = this.placed.get(callId);
     const outbound = c.direction === "outbound";
     if (!owner || (outbound ? digits(c.to) !== owner || !placed : c.direction !== "inbound" || digits(c.from) !== owner)) return refuse("not the owner's number");
-    if (!outbound && !this.deps.pin) return refuse("no PIN is set, so calls in are off");
+    if (!outbound && this.deps.pin.length < MIN_PIN_DIGITS) return refuse("no PIN of 6 or more digits is set, so calls in are off");
+    while (this.wrongPins.length && Date.now() - this.wrongPins[0]! > WRONG_PIN_WINDOW_MS) this.wrongPins.shift();
+    if (!outbound && this.wrongPins.length >= MAX_WRONG_PINS) return refuse("too many wrong PINs this hour");
     if ([...this.calls.values()].some((x) => !x.ended)) return refuse("another call is live");
     this.placed.delete(callId);
     const call = new PhoneCall(this, callId, send, outbound);
@@ -166,6 +173,7 @@ export class PhoneCall {
       this.deps.log("phone_pin_ok", { callId: this.id });
       this.say("Thank you. Go ahead.");
     } else {
+      this.line.wrongPins.push(Date.now());
       this.deps.log("phone_pin_wrong", { callId: this.id });
       this.goodbye("That PIN isn't right. Goodbye.");
     }

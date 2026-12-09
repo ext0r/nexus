@@ -29,7 +29,7 @@ function setup(over: Partial<CallDeps> = {}, callId = "call_1") {
   const spoken: string[] = [];
   const line = new PhoneLine({
     ownerNumber: OWNER,
-    pin: "4321",
+    pin: "432100",
     ownerUserId: async () => "u1",
     chat: async (_u, conversationId, message) => {
       chats.push({ conversationId, message });
@@ -115,10 +115,29 @@ describe("a phone call", () => {
     expect(t.line.calls.size).toBe(0);
   });
 
+  it("needs a PIN of 6 or more digits, and refuses calls in for an hour after 5 wrong ones", async () => {
+    const short = setup({ pin: "4321" });
+    short.handle(connected());
+    expect(short.sent).toEqual([{ type: "end_call" }]);
+
+    const t = setup();
+    for (let i = 0; i < 5; i++) {
+      const sent: Outbound[] = [];
+      const handle = t.line.attach(`call_w${i}`, (m) => sent.push(m));
+      handle(connected({ call_id: `call_w${i}` }));
+      for (const d of "999999#") handle({ type: "dtmf", digit: d });
+      await flush();
+      handle({ type: "call_ended", reason: "caller_hangup" });
+    }
+    t.handle(connected());
+    expect(t.sent).toEqual([{ type: "end_call" }]);
+    expect(t.logs.at(-1)).toMatchObject({ event: "phone_refused", why: "too many wrong PINs this hour" });
+  });
+
   it("after the right PIN, one spoken question becomes one low-cost chat turn read back as μ-law, without logging the words", async () => {
     const t = setup();
     t.handle(connected());
-    await t.pin("4321#");
+    await t.pin("432100#");
     expect(t.spoken.at(-1)).toBe("Thank you. Go ahead.");
     t.handle({ type: "mark", name: t.lastMark() });
 
@@ -141,7 +160,7 @@ describe("a phone call", () => {
 
     t.handle({ type: "call_ended", reason: "caller_hangup" });
     expect(t.line.calls.size).toBe(0);
-    expect(JSON.stringify(t.logs)).not.toMatch(/weather|sunny|4321/);
+    expect(JSON.stringify(t.logs)).not.toMatch(/weather|sunny|432100/);
     expect(t.logs.at(-1)).toMatchObject({ event: "phone_ended", reason: "caller_hangup", turns: 2 });
   });
 
@@ -149,7 +168,7 @@ describe("a phone call", () => {
     let release: () => void = () => undefined;
     const t = setup({ chat: () => new Promise((r) => (release = () => r({ conversationId: "c", reply: "Done." }))) });
     t.handle(connected());
-    await t.pin("4321#");
+    await t.pin("432100#");
     t.handle({ type: "mark", name: t.lastMark() });
     t.talk(30);
     t.talk(40, quiet);
@@ -165,7 +184,7 @@ describe("a phone call", () => {
   it("stops talking when the caller talks over it (barge-in), but not for a short blip", async () => {
     const t = setup();
     t.handle(connected());
-    await t.pin("4321#"); // "Go ahead" is playing: no mark echoed yet
+    await t.pin("432100#"); // "Go ahead" is playing: no mark echoed yet
     t.talk(5);
     t.talk(3, quiet);
     expect(t.sent.some((m) => m.type === "clear")).toBe(false);
@@ -186,7 +205,7 @@ describe("a phone call", () => {
   it("a speech or model failure is said, and the call goes on", async () => {
     const t = setup({ stt: async () => { throw new Error("ElevenLabs answered 500."); } });
     t.handle(connected());
-    await t.pin("4321#");
+    await t.pin("432100#");
     t.talk(30);
     t.talk(40, quiet);
     await flush();
@@ -211,7 +230,7 @@ describe("phone routes", () => {
       NODE_ENV: "test", LOG_LEVEL: "silent", DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x",
       JWT_ACCESS_SECRET: "test-access-secret-minimum-32-characters-long", JWT_REFRESH_SECRET: "test-refresh-secret-minimum-32-characters-long",
       NEXUS_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", API_PUBLIC_URL: "https://nexus.example.com",
-      DIAL_AUDIO_SECRET: SECRET, OWNER_PHONE_NUMBER: OWNER, PHONE_PIN: "4321", DIAL_API_KEY: "sk_test_dial", DIAL_FROM_NUMBER: "+15559990000",
+      DIAL_AUDIO_SECRET: SECRET, OWNER_PHONE_NUMBER: OWNER, PHONE_PIN: "432100", DIAL_API_KEY: "sk_test_dial", DIAL_FROM_NUMBER: "+15559990000",
       ELEVENLABS_API_KEY: "el-test", ELEVENLABS_VOICE_ID: "voice", ...env
     });
     const calls: Array<{ url: string; body: string }> = [];
@@ -257,7 +276,7 @@ describe("phone routes", () => {
     await until(() => got.some((m) => m.type === "mark"));
     send({ type: "ping_pong", timestamp: 7 });
     await until(() => got.some((m) => m.type === "ping_pong" && m.timestamp === 7));
-    for (const d of "4321#") send({ type: "dtmf", digit: d });
+    for (const d of "432100#") send({ type: "dtmf", digit: d });
     await until(() => got.filter((m) => m.type === "mark").length === 2);
     send({ type: "mark", name: got.filter((m) => m.type === "mark").at(-1)!.name });
     for (let i = 0; i < 30; i++) send({ type: "media", payload: loud.toString("base64"), seq: i });
