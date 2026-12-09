@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../../config/env.js";
 import { Assistant } from "../../assistant/assistant.js";
-import { synthesizeJarvis } from "../routes.js";
+import { resetVoiceSettingsCache, synthesizeJarvis } from "../routes.js";
 
 const base = {
   NODE_ENV: "test",
@@ -43,18 +43,27 @@ describe("Jarvis voice (ElevenLabs)", () => {
     let url = "";
     let headers: Record<string, string> = {};
     let body: { text?: string; model_id?: string } = {};
+    let settingsReads = 0;
     const fetchImpl = (async (u: string, init: RequestInit) => {
+      if (u.endsWith("/v1/voices/voice123/settings")) {
+        settingsReads++;
+        return new Response(JSON.stringify({ stability: 0.4, similarity_boost: 0.8, style: 0.1, use_speaker_boost: true, speed: 1 }), { status: 200 });
+      }
       url = u;
       headers = init.headers as Record<string, string>;
       body = JSON.parse(String(init.body));
       return new Response(new Uint8Array([0x49, 0x44, 0x33, 1, 2]), { status: 200 });
     }) as unknown as typeof fetch;
 
+    resetVoiceSettingsCache();
     const audio = await synthesizeJarvis(config, "Good evening, sir.", fetchImpl);
+    await synthesizeJarvis(config, "Again.", fetchImpl);
 
     expect(url).toContain("/v1/text-to-speech/voice123");
     expect(headers["xi-api-key"]).toBe("el-key");
-    expect(body).toEqual({ text: "Good evening, sir.", model_id: "eleven_turbo_v2_5" });
+    // the voice keeps its own saved settings; only the speaking rate is Jarvis's
+    expect(body).toEqual({ text: "Again.", model_id: "eleven_turbo_v2_5", voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.1, use_speaker_boost: true, speed: 1.15 } });
+    expect(settingsReads).toBe(1);
     expect(audio.subarray(0, 3).toString("latin1")).toBe("ID3");
   });
 

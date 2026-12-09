@@ -6,7 +6,7 @@ import { InMemoryAuthRepository } from "../../../test/in-memory-auth-repository.
 import { InMemoryJarvisRepository } from "../../../test/in-memory-jarvis-repository.js";
 import { InMemoryNotificationRepository } from "../../../test/in-memory-notification-repository.js";
 import type { CompletionRequest, CompletionResult, ModelGateway } from "../../jarvis/gateway.js";
-import { linearToMulaw, mulawToLinear, speakable, verifyDialSignature } from "../audio.js";
+import { linearToMulaw, mulawToLinear, roboticMulaw, roboticWav, speakable, verifyDialSignature } from "../audio.js";
 import { type CallDeps, type Outbound, PhoneLine } from "../call.js";
 
 const OWNER = "+15550001111";
@@ -69,6 +69,27 @@ describe("μ-law, signatures and speakable text", () => {
     expect(verifyDialSignature("", sign("call_1", t, ""), "call_1", t)).toBe(false); // no secret: nothing is accepted
     expect(verifyDialSignature(SECRET, undefined, "call_1", t)).toBe(false);
     expect(verifyDialSignature(SECRET, "t=abc,v1=zz", "call_1", t)).toBe(false);
+  });
+
+  it("the robotic colour keeps the voice's length and level, changes the sound, and leaves silence silent", () => {
+    const tone = Buffer.from(Array.from({ length: 800 }, (_, i) => linearToMulaw(Math.round(8000 * Math.sin((2 * Math.PI * 220 * i) / 8000)))));
+    const out = roboticMulaw(tone);
+    expect(out.length).toBe(tone.length);
+    expect(out.equals(tone)).toBe(false);
+    const peak = (b: Buffer) => Math.max(...[...b].map((u) => Math.abs(mulawToLinear(u))));
+    expect(peak(out)).toBeLessThanOrEqual(32767);
+    expect(peak(out)).toBeGreaterThan(peak(tone) * 0.5);
+    expect(roboticMulaw(Buffer.alloc(160, linearToMulaw(0))).every((u) => Math.abs(mulawToLinear(u)) <= 8)).toBe(true);
+  });
+
+  it("the app's voice comes back as a WAV at ElevenLabs' rate, with the colour applied", () => {
+    const pcm = Buffer.alloc(4410 * 2);
+    for (let i = 0; i < 4410; i++) pcm.writeInt16LE(Math.round(9000 * Math.sin((2 * Math.PI * 200 * i) / 22050)), i * 2);
+    const wav = roboticWav(pcm, 22050);
+    expect(wav.subarray(0, 4).toString("latin1")).toBe("RIFF");
+    expect(wav.readUInt32LE(24)).toBe(22050);
+    expect(wav.readUInt32LE(40)).toBe(pcm.length);
+    expect(wav.subarray(44).equals(pcm)).toBe(false);
   });
 
   it("reads markdown as plain speech", () => {

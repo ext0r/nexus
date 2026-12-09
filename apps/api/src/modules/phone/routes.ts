@@ -5,8 +5,8 @@ import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 import type { JarvisChat } from "../jarvis/conversations.js";
-import { transcribeQuestion } from "../voice/routes.js";
-import { verifyDialSignature } from "./audio.js";
+import { synthesizeJarvis, transcribeQuestion } from "../voice/routes.js";
+import { roboticMulaw, verifyDialSignature } from "./audio.js";
 import { type CallDeps, type Outbound, PhoneLine } from "./call.js";
 
 const MAX_FRAME_BYTES = 64 * 1024;
@@ -22,14 +22,7 @@ interface Socket {
 
 /** Jarvis's voice for the phone: ElevenLabs straight to μ-law 8 kHz, the format Dial plays. */
 export async function synthesizePhone(config: AppConfig, text: string, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
-  const res = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.ELEVENLABS_VOICE_ID)}?output_format=ulaw_8000`, {
-    method: "POST",
-    headers: { "xi-api-key": config.ELEVENLABS_API_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ text, model_id: config.ELEVENLABS_MODEL }),
-    signal: AbortSignal.timeout(20_000)
-  });
-  if (!res.ok) throw new Error(`ElevenLabs answered ${res.status}.`);
-  return Buffer.from(await res.arrayBuffer());
+  return roboticMulaw(await synthesizeJarvis(config, text, fetchImpl, "ulaw_8000"));
 }
 
 export function phoneDepsFromConfig(config: AppConfig, authRepo: AuthRepository, chat: JarvisChat, log: CallDeps["log"], fetchImpl: typeof fetch = fetch): CallDeps {

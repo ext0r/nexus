@@ -3,6 +3,7 @@ import { Type } from "@sinclair/typebox";
 import type { AppConfig } from "../../config/env.js";
 import { AppHttpError } from "../../errors/http-error.js";
 import { requireScopes } from "../../plugins/auth.js";
+import { roboticWav } from "../phone/audio.js";
 import type { AuthRepository } from "../../repositories/auth.repository.js";
 
 /** ElevenLabs bills per character: one spoken answer is capped, and clients trim long text before sending. */
@@ -14,17 +15,45 @@ const SpeakBodySchema = Type.Object({
   text: Type.String({ minLength: 1, maxLength: MAX_SPOKEN_CHARS })
 });
 
+let savedSettings: { voiceId: string; settings: Record<string, unknown> } | null = null;
+
+/**
+ * The voice's own saved settings with Jarvis's speaking rate. ElevenLabs does not say whether a request that sets only
+ * speed keeps the rest, so the saved ones are read once and sent along. Unreadable: speed alone.
+ */
+export async function jarvisVoiceSettings(config: AppConfig, fetchImpl: typeof fetch = fetch): Promise<Record<string, unknown>> {
+  if (savedSettings?.voiceId !== config.ELEVENLABS_VOICE_ID) {
+    try {
+      const res = await fetchImpl(`https://api.elevenlabs.io/v1/voices/${encodeURIComponent(config.ELEVENLABS_VOICE_ID)}/settings`, {
+        headers: { "xi-api-key": config.ELEVENLABS_API_KEY },
+        signal: AbortSignal.timeout(10_000)
+      });
+      if (res.ok) savedSettings = { voiceId: config.ELEVENLABS_VOICE_ID, settings: (await res.json()) as Record<string, unknown> };
+    } catch {
+      // speed alone this time; the next call tries again
+    }
+  }
+  return { ...(savedSettings?.voiceId === config.ELEVENLABS_VOICE_ID ? savedSettings.settings : {}), speed: config.JARVIS_VOICE_SPEED };
+}
+
+/** tests: forget the cached voice settings */
+export function resetVoiceSettingsCache(): void {
+  savedSettings = null;
+}
+
 export async function synthesizeJarvis(
   config: AppConfig,
   text: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  outputFormat = "mp3_44100_128"
 ): Promise<Buffer> {
+  const voice_settings = await jarvisVoiceSettings(config, fetchImpl);
   const res = await fetchImpl(
-    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.ELEVENLABS_VOICE_ID)}?output_format=mp3_44100_128`,
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.ELEVENLABS_VOICE_ID)}?output_format=${outputFormat}`,
     {
       method: "POST",
-      headers: { "xi-api-key": config.ELEVENLABS_API_KEY, "Content-Type": "application/json", Accept: "audio/mpeg" },
-      body: JSON.stringify({ text, model_id: config.ELEVENLABS_MODEL }),
+      headers: { "xi-api-key": config.ELEVENLABS_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ text, model_id: config.ELEVENLABS_MODEL, voice_settings }),
       signal: AbortSignal.timeout(30_000)
     }
   );
@@ -105,7 +134,8 @@ export function registerVoiceRoutes(
     "/api/v1/voice/speak",
     {
       preHandler: requireClient,
-      schema: { body: SpeakBodySchema },
+      // format=wav: the Windows app's voice, with Jarvis's synthetic colour; the default mp3 is the plain voice (iOS)
+      schema: { body: SpeakBodySchema, querystring: Type.Object({ format: Type.Optional(Type.Union([Type.Literal("mp3"), Type.Literal("wav")])) }) },
       config: { rateLimit: { max: 30, timeWindow: "1 minute" } }
     },
     async (request, reply) => {
@@ -114,6 +144,10 @@ export function registerVoiceRoutes(
       }
       const { text } = request.body as { text: string };
       try {
+        if ((request.query as { format?: string }).format === "wav") {
+          const pcm = await synthesizeJarvis(deps.config, text, deps.fetchImpl, "pcm_22050");
+          return reply.header("Cache-Control", "no-store").type("audio/wav").send(roboticWav(pcm, 22050));
+        }
         const audio = await synthesizeJarvis(deps.config, text, deps.fetchImpl);
         return reply.header("Cache-Control", "no-store").type("audio/mpeg").send(audio);
       } catch (err) {
