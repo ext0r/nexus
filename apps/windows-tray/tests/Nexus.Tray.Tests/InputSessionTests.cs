@@ -198,6 +198,18 @@ public class InputSessionTests
     }
 
     [Fact]
+    public void OffInThisBuildUnlessExplicitlyEnabled()
+    {
+        // the release build ships D6 switched off until its real-desktop safety run has passed
+        Assert.Null(Environment.GetEnvironmentVariable("NEXUS_ENABLE_INPUT_CONTROL"));
+        Assert.False(InputSessionManager.EnabledOnThisPc);
+        var executor = new LocalExecutor(); // what StartCompanion builds when it is off
+        var start = Json(new { session = "s1", minutes = 5, keyboard = true, window_pid = 1, window_title = "x" });
+        Assert.Contains("not available", executor.Refusal("pc_control_session", start));
+        Assert.Contains("not available", executor.Refusal("pc_input", Json(new { session = "s1", action = "type", text = "hi" })));
+    }
+
+    [Fact]
     public void OnlyPhysicalInputCountsAsTheOwner()
     {
         Assert.True(LowLevelOwnerInputWatch.IsOwner(0x00, 0x10));

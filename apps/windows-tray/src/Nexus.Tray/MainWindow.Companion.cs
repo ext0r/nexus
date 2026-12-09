@@ -55,15 +55,18 @@ public partial class MainWindow
         var link = new CompanionConnection(_companionClient, cred.DeviceRowId, _companionKey, () => _controlOn, line => System.Diagnostics.Debug.WriteLine(line));
         link.StateChanged += s => Dispatcher.BeginInvoke(() => { if (_linkStatus is not null) _linkStatus.Text = LinkText(s); });
         _companionLink = link;
-        var sessions = new InputSessionManager(new Win32InputSink(), _desktopState, new ControlIndicator(Dispatcher), new LowLevelOwnerInputWatch(),
+        var sessions = !InputSessionManager.EnabledOnThisPc ? null : new InputSessionManager(new Win32InputSink(), _desktopState, new ControlIndicator(Dispatcher), new LowLevelOwnerInputWatch(),
             () => _controlOn, () => _stopHotkey, () => link.Live);
-        sessions.Ended += (id, reason, serverKnows) =>
+        if (sessions is not null)
         {
-            Dispatcher.BeginInvoke(() => Notify?.Invoke("Jarvis stopped controlling this PC", SessionEndText(reason)));
-            if (!serverKnows) _ = ReportSessionEndAsync(link, id, reason);
-        };
-        link.InputSessionEnded += (id, reason) => sessions.End(id, reason, serverKnows: true);
-        link.StateChanged += s => { if (s != CompanionLinkState.Connected) sessions.EndActive("companion_disconnected"); };
+            sessions.Ended += (id, reason, serverKnows) =>
+            {
+                Dispatcher.BeginInvoke(() => Notify?.Invoke("Jarvis stopped controlling this PC", SessionEndText(reason)));
+                if (!serverKnows) _ = ReportSessionEndAsync(link, id, reason);
+            };
+            link.InputSessionEnded += (id, reason) => sessions.End(id, reason, serverKnows: true);
+            link.StateChanged += s => { if (s != CompanionLinkState.Connected) sessions.EndActive("companion_disconnected"); };
+        }
         _inputSessions = sessions;
         var agent = new CompanionAgent(link, new CommandJournal(CommandJournal.DefaultPath), new LocalExecutor(sessions), () => _controlOn,
             (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)), link.WaitForWorkAsync);

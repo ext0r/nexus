@@ -106,6 +106,12 @@ public sealed class InputSessionManager : IDisposable
 
     public string? ActiveSessionId { get { lock (_gate) return _session is { Ended: false } s ? s.Id : null; } }
 
+    /// <summary>
+    /// Off in builds until D6's real-desktop safety run has passed: without NEXUS_ENABLE_INPUT_CONTROL=1 this app has no
+    /// session manager at all, and refuses every keyboard and mouse command whatever the server allows.
+    /// </summary>
+    public static bool EnabledOnThisPc => Environment.GetEnvironmentVariable("NEXUS_ENABLE_INPUT_CONTROL") == "1";
+
     /// <summary>The kinds this manager runs, checked again on this PC: the server's word is not enough.</summary>
     public static string? Refusal(string kind, JsonElement input)
     {
