@@ -33,6 +33,8 @@ import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
 import { registerVoiceRoutes } from "./modules/voice/routes.js";
 import { registerSmsRoutes } from "./modules/sms/routes.js";
+import { PhoneLine } from "./modules/phone/call.js";
+import { phoneDepsFromConfig, registerPhoneRoutes } from "./modules/phone/routes.js";
 import { registerXccRoutes } from "./modules/xcc/routes.js";
 import type { XccRepository } from "./modules/xcc/xcc.repository.js";
 import type { XccMonitoringService } from "./modules/xcc/xcc.service.js";
@@ -69,6 +71,8 @@ import type { SkillRepository } from "./modules/jarvis/skills.js";
 import { registerJarvisSkillRoutes } from "./modules/jarvis/skills.routes.js";
 
 export interface AppDependencies {
+  /** tests: stands in for Dial, ElevenLabs speech-to-text and text-to-speech on the phone line */
+  phoneFetch?: typeof fetch;
   config: AppConfig;
   authRepo: AuthRepository;
   notificationRepo: NotificationRepository;
@@ -345,7 +349,11 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   if (deps.jarvisRepo) {
     const gateway = deps.jarvisGateway ?? createJarvisGateway(config, undefined, quotaFromConfig(config, deps.jarvisQuota));
     const memory = deps.jarvisMemory ?? (deps.jarvisMemoryStore ? createMemoryService(config, deps.jarvisMemoryStore, deps.jarvisRepo) : undefined);
-    registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat: new JarvisChat(deps.jarvisRepo, gateway, undefined, memory) });
+    const chat = new JarvisChat(deps.jarvisRepo, gateway, undefined, memory);
+    registerJarvisRoutes(app, { config, authRepo, repo: deps.jarvisRepo, chat });
+    // phoning Jarvis (Dial audio pipe): chat only, never Jobs or PC tools
+    const phoneLine = new PhoneLine(phoneDepsFromConfig(config, authRepo, chat, (event, fields) => app.log.info({ event, ...fields }, "phone"), deps.phoneFetch));
+    registerPhoneRoutes(app, { config, authRepo, line: phoneLine, ...(deps.phoneFetch ? { fetchImpl: deps.phoneFetch } : {}) });
     if (deps.jarvisJobs && deps.jarvisPermissions && deps.enqueueJarvisJob) {
       const tools =
         deps.jarvisTools ??

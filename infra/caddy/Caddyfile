@@ -12,7 +12,7 @@
   }
 
   # SSE streaming (AI responses) and WebSockets
-  @realtime path /api/v1/ai/* /api/v1/ws* /api/v1/jarvis/companion/ws
+  @realtime path /api/v1/ai/* /api/v1/ws* /api/v1/jarvis/companion/ws /api/v1/phone/dial/*
   handle @realtime {
     reverse_proxy nexus-api:3001 {
       flush_interval -1
