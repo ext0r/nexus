@@ -10,7 +10,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 3 | Memory | pgvector, `jarvis_memories`, extraction after each conversation, hybrid retrieval, `/memory` CRUD with provenance and status. |
 | 4 | Dreaming | Consolidation job, duplicate merging, proposals for uncertain or destructive changes. **Built 2026-12-08**, see the development log. |
 | 5 | Skills | Skill files + registry, versions and rollback, tests, "turn this into a skill", stacks. |
-| 6 | Workspace | Jarvis workspace in the web console (chat, tasks, memory, skills, integrations, activity, voice, settings), responsive; then desktop and iPhone parity. |
+| 6 | Workspace | Jarvis workspace in the web console (chat, tasks, memory, skills, integrations, activity, voice, settings), responsive; then desktop and iPhone parity. **Web console built 2026-12-08** (no voice or integrations page yet); see the development log. |
 | 7 | Desktop companion | The existing `Nexus.Tray` app extended (not a new app): Jarvis chat and approvals on its Ask page (with M2/M6), enrollment token, master switch and emergency stop, WebSocket, then keyboard/mouse and (if approved) shell. Plan and audit: [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md), awaiting approval. |
 
 ## Acceptance checklist
@@ -30,7 +30,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 11 | Approval-required actions pause | 2 | Passed (unit + API): the Job waits; a stale input digest is refused (409); expiry after 15 minutes tells the model it did not run. |
 | 12 | Revoked permissions apply at once | 2 | Passed (unit + API): level read from Postgres before every call, including after approval. |
 | 13 | Every tool call is audited | 2 | Passed (unit + API): a decision row and an execution row per call, in `/activity`. |
-| 14 | Nexus shows live task progress | 2 + 6 | Server side built (worker → Redis → socket events `jarvis.*`); not yet shown in any client. |
+| 14 | Nexus shows live task progress | 2 + 6 | Web console: the Jarvis view refreshes on `jarvis.*` socket events, and polls an open Job every 4 s while the socket is down. Headless browser check passed (Job → approval → completed and verified). The tray shows Jobs through its own Jarvis page. |
 | 15 | Mobile reaches the same Jarvis | 6 | Server side ready: conversations are stored per user, not per device. |
 | 16 | Completion requires verification | 2 | Passed (unit): every change is read back; one that can not be confirmed fails the Job. |
 
@@ -185,4 +185,31 @@ All of them only add, so the previous image runs against the new schema. Roll ba
     - routes.
   - Real Postgres: `scripts/jarvis-db-check.ts` on a fresh throwaway database checks claims and decisions racing from two pools, the cap, the watermark, and merge history and deletion. This check found a real bug, now fixed: Postgres stores microseconds and JS Dates milliseconds, so the watermark sat just before the last message and that message would have been re-read on every run. Comparisons now truncate to milliseconds.
 - **Not done.** No client shows proposals or the switch yet (M6).
+
+### 2026-12-08: M6 web workspace
+
+- **Where.** `modules/web/jarvis.ts` adds a Jarvis entry to the console rail and a view with six tabs, plus Emergency stop:
+  - **Chat:** Ask uses `/jarvis/chat` and keeps the conversation. Do it starts a Job.
+  - **Jobs:** steps, each with input, reason and undo note. Approve or deny, or say whether an uncertain step happened. Pause, resume, cancel. Turn into a skill.
+  - **Memory:** search, add, edit, forget, history. The dreaming switch, Dream now, and proposals to accept or reject.
+  - **Skills:** versions; dry-run test, approve, make active (rollback).
+  - **Activity:** the audit trail.
+  - **Permissions:** levels 0–4 per scope.
+- **Safety.** All server data goes into the page as text, never as HTML.
+- **No Jarvis on the server.** On a server without Jarvis (production today), the view says "Jarvis isn't available on this server" and the rest of the console is unaffected.
+- **Live updates.** `jarvis.*` socket events refresh the view (coalesced) and the rail badge (waiting approvals plus proposals). An open Job is polled every 4 s while it runs. Badge counts refresh at most every 10 s. This keeps the console well under the API's 120 requests a minute.
+- **Tested.**
+  - `web.routes.test.ts` checks the view, rail entry, script and styles.
+  - Headless Chromium against a local in-memory API (no database, scripted model), at 1280 px and 420 px: 22 checks pass. They cover:
+    - chat;
+    - a Job that asks, is approved, completes and is verified;
+    - memory add;
+    - dreaming proposing an instruction that the owner then accepts;
+    - activity;
+    - a permission change;
+    - no horizontal overflow;
+    - no page errors;
+    - the no-Jarvis server.
+  - The check found and fixed a gap: with the socket down, the Jobs view never refreshed.
+- **Not done:** voice, an integrations page, and iPhone (see the iOS note).
 

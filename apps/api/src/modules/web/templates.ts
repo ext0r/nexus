@@ -1,3 +1,4 @@
+import { JARVIS_RAIL_BUTTON, JARVIS_VIEW_HTML } from "./jarvis.js";
 export function renderLandingPage(): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -306,6 +307,7 @@ export function renderLoginPage(): string {
             <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></svg>
             <span>Assistant</span>
           </button>
+${JARVIS_RAIL_BUTTON}
 
           <p class="rail-section-label">Infrastructure</p>
           <button class="rail-item" type="button" data-view="pc">
@@ -839,6 +841,8 @@ export function renderLoginPage(): string {
               </form>
             </section>
           </div>
+
+${JARVIS_VIEW_HTML}
 
           <div id="view-notifications" class="console-view hidden">
             <section id="notifications" class="flow-table-card" aria-labelledby="notifications-title">

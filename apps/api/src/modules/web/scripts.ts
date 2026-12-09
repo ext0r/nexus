@@ -764,6 +764,10 @@ async function connectWebSocket() {
         setWsStatus("state-operational", "Live");
         return;
       }
+      if (msg.type.startsWith("jarvis.")) {
+        onJarvisEvent(msg);
+        return;
+      }
       if (msg.type.startsWith("pc_") || msg.type.startsWith("xcc_") || msg.type.startsWith("notification") || msg.type.startsWith("package_") || msg.type.startsWith("mail_")) {
         void refreshActiveView();
       }
@@ -2200,6 +2204,8 @@ async function refreshActiveView() {
       await loadXccData();
     } else if (activeView === "security") {
       await loadSecurityData();
+    } else if (activeView === "jarvis") {
+      await loadJarvisData();
     }
   } catch (err) {
     if (err && err.status !== 401) {

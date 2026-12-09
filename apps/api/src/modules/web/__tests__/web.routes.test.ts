@@ -108,6 +108,15 @@ describe("Nexus public web routes and design hygiene", () => {
         expect(jsRes.body).not.toContain("\u2014");
       }
 
+      // M6: the Jarvis workspace ships with the console: its view, its rail entry and its script
+      const consolePage = await app.inject({ method: "GET", url: "/login" });
+      expect(consolePage.body).toContain('id="view-jarvis"');
+      expect(consolePage.body).toContain('data-view="jarvis"');
+      const consoleJs = (await app.inject({ method: "GET", url: "/assets/login.js" })).body;
+      expect(consoleJs).toContain("async function loadJarvisData()");
+      expect(consoleJs).not.toContain("innerHTML ="); // server data goes in as text only
+      expect((await app.inject({ method: "GET", url: "/assets/nexus.css" })).body).toContain(".jv-tabs");
+
       // email frame: styles and https images allowed, scripts never, only framable by the console itself
       const frame = await app.inject({ method: "GET", url: "/mail-frame" });
       expect(frame.statusCode).toBe(200);

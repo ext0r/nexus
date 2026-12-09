@@ -1,3 +1,4 @@
+import { JARVIS_CSS, JARVIS_JS } from "./jarvis.js";
 import type { FastifyInstance } from "fastify";
 import { LANDING_JS, LOGIN_JS, STATUS_JS } from "./scripts.js";
 import { NEXUS_APP_ICON_180, NEXUS_APP_ICON_192, NEXUS_APP_ICON_512, NEXUS_ICO, NEXUS_MARK_SVG, NEXUS_WORDMARK_PNG } from "./brand.js";
@@ -72,7 +73,7 @@ export function registerWebRoutes(app: FastifyInstance): void {
     return reply
       .header("Cache-Control", "public, max-age=300")
       .type("text/css; charset=utf-8")
-      .send(NEXUS_CSS);
+      .send(NEXUS_CSS + JARVIS_CSS);
   });
 
   app.get("/favicon.svg", async (_request, reply) => {
@@ -137,6 +138,6 @@ export function registerWebRoutes(app: FastifyInstance): void {
     return reply
       .header("Cache-Control", "public, max-age=300")
       .type("application/javascript; charset=utf-8")
-      .send(LOGIN_JS);
+      .send(LOGIN_JS + JARVIS_JS);
   });
 }
