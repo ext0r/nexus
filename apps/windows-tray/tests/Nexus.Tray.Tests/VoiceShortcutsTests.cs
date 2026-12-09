@@ -26,12 +26,12 @@ public class VoiceShortcutsTests
         Assert.Equal(expected, VoiceShortcuts.Match(heard));
 
     [Fact]
-    public void Nvidia_clip_presses_alt_f10_only_while_the_overlay_runs()
+    public void Nvidia_clip_presses_alt_backslash_only_while_the_overlay_runs()
     {
         var keys = new List<string>();
         void Rec(byte vk, bool up) => keys.Add((up ? "-" : "+") + vk.ToString("X2"));
         Assert.True(AppLauncher.NvidiaClip(() => true, Rec).Ok);
-        Assert.Equal(new[] { "+12", "+79", "-79", "-12" }, keys);
+        Assert.Equal(new[] { "+12", "+DC", "-DC", "-12" }, keys);
         keys.Clear();
         var off = AppLauncher.NvidiaClip(() => false, Rec);
         Assert.False(off.Ok);
