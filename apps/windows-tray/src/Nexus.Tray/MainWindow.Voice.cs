@@ -14,7 +14,7 @@ namespace Nexus.Tray;
 /// </summary>
 public partial class MainWindow
 {
-    private static readonly string VoiceSettingPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "voice-replies.txt");
+    private static readonly string VoiceSettingPath = Path.Combine(Services.AppPaths.Data, "voice-replies.txt");
     private bool _speakReplies = File.Exists(VoiceSettingPath) && File.ReadAllText(VoiceSettingPath).Trim() == "on";
     private bool _listening;
     private bool _askedByVoice;

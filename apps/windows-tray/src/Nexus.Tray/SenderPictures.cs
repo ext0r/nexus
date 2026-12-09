@@ -15,7 +15,7 @@ internal sealed class SenderPictures(string folder)
 {
     private readonly Dictionary<string, ImageSource?> _known = new(StringComparer.OrdinalIgnoreCase);
 
-    public static string DefaultFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "senders");
+    public static string DefaultFolder => Path.Combine(Services.AppPaths.Data, "senders");
 
     internal static string Key(string email) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email.Trim().ToLowerInvariant()))).ToLowerInvariant();
 

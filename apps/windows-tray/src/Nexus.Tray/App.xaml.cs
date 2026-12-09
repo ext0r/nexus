@@ -26,8 +26,12 @@ public partial class App : Application
             _window?.ShowError("Something went wrong on this screen: " + args.Exception.Message);
         };
 
-        _instanceMutex = new Mutex(true, InstanceName, out var isFirst);
-        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");
+        // a copy with its own data folder (NEXUS_DATA_DIR) is its own instance: it never hands off to the installed app
+        var instance = Services.AppPaths.Overridden
+            ? InstanceName + "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Services.AppPaths.Data.ToLowerInvariant())))[..16]
+            : InstanceName;
+        _instanceMutex = new Mutex(true, instance, out var isFirst);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, instance + ".Show");
         if (!isFirst)
         {
             _showSignal.Set(); // a second launch brings the running window forward instead

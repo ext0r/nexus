@@ -13,7 +13,7 @@ namespace Nexus.Tray;
 /// </summary>
 public partial class MainWindow
 {
-    private static readonly string ControlSwitchPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "jarvis-control.txt");
+    private static readonly string ControlSwitchPath = Path.Combine(Services.AppPaths.Data, "jarvis-control.txt");
     private readonly CompanionCredentialStore _companionStore = new(CompanionCredentialStore.DefaultPath);
     private CompanionAgent? _companion;
     private CompanionClient? _companionClient;

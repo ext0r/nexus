@@ -22,7 +22,7 @@ public sealed class CompanionMachineKey : IDisposable
 
     private CompanionMachineKey(ECDsa ecdsa) => _ecdsa = ecdsa;
 
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "companion-key.bin");
+    public static string DefaultPath => Path.Combine(Services.AppPaths.Data, "companion-key.bin");
 
     /// <summary>A new key, replacing any old one at that path.</summary>
     public static CompanionMachineKey Create(string path)

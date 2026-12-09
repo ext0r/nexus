@@ -17,7 +17,7 @@ public sealed class SessionStore(string filePath)
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Nexus.Tray.Session.v1");
 
     public static string DefaultPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "tray-session.bin");
+        Path.Combine(Services.AppPaths.Data, "tray-session.bin");
 
     public void Save(SavedSession session)
     {

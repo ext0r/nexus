@@ -13,8 +13,7 @@ public static class VoiceInstaller
 {
     public sealed record Download(string Url, string Path, string Sha256, string? ZipCheckPath = null, string? ZipCheckSha256 = null);
 
-    public static readonly string VoiceDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "voice");
+    public static readonly string VoiceDir = Path.Combine(Services.AppPaths.Data, "voice");
 
     private const string Voice = "https://huggingface.co/jgkawell/jarvis/resolve/main/en/en_GB/jarvis/medium";
     private const string Wake = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1";

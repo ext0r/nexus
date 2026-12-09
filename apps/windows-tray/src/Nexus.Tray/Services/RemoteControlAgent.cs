@@ -180,7 +180,7 @@ public sealed class RemoteControlAgent : IDisposable
 
     private static string LoadDeviceId()
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "device-id.txt");
+        var path = Path.Combine(Services.AppPaths.Data, "device-id.txt");
         try
         {
             var existing = File.Exists(path) ? File.ReadAllText(path).Trim() : "";

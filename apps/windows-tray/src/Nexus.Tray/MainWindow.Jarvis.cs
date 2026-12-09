@@ -18,7 +18,7 @@ namespace Nexus.Tray;
 /// </summary>
 public partial class MainWindow
 {
-    private static readonly string AskBackendPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "ask-backend.txt");
+    private static readonly string AskBackendPath = Path.Combine(Services.AppPaths.Data, "ask-backend.txt");
     private bool _askClassic = File.Exists(AskBackendPath) && File.ReadAllText(AskBackendPath).Trim() == "classic";
     private string? _jarvisConversationId;
     private bool _jarvisLoaded;

@@ -36,8 +36,7 @@ public sealed class VoiceInput : IDisposable
     public VoiceInput(WakeWordDetector? detector) => _detector = detector;
 
     /// <summary>What the voice pipeline did, for diagnosing "Jarvis didn't hear me": %LOCALAPPDATA%/Nexus/voice.log.</summary>
-    public static readonly string LogPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "voice.log");
+    public static readonly string LogPath = Path.Combine(Services.AppPaths.Data, "voice.log");
 
     private static readonly object LogGate = new();
 

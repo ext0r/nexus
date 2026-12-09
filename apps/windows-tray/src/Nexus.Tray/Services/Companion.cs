@@ -20,7 +20,7 @@ public sealed class CompanionCredentialStore(string filePath)
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Nexus.Tray.Companion.v1");
 
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "companion.bin");
+    public static string DefaultPath => Path.Combine(Services.AppPaths.Data, "companion.bin");
 
     public void Save(CompanionCredential c)
     {
@@ -169,7 +169,7 @@ public sealed class CommandJournal
         }
     }
 
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "companion-journal.jsonl");
+    public static string DefaultPath => Path.Combine(Services.AppPaths.Data, "companion-journal.jsonl");
 
     public Entry? Get(string key) { lock (_gate) return _latest.GetValueOrDefault(key); }
 

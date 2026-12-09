@@ -16,7 +16,7 @@ public partial class MainWindow
 
     internal sealed record MailTemplate(string Name, string Body);
 
-    private static readonly string TemplatesPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "templates.json");
+    private static readonly string TemplatesPath = Path.Combine(Services.AppPaths.Data, "templates.json");
 
     private static List<MailTemplate> LoadTemplates()
     {

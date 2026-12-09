@@ -19,6 +19,7 @@ public static class Startup
 
     public static void Set(bool enabled)
     {
+        if (AppPaths.Overridden) return; // a test copy (NEXUS_DATA_DIR) never repoints the installed app's autostart
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
         if (enabled) key.SetValue(Name, $"\"{Environment.ProcessPath}\" --tray");
         else key.DeleteValue(Name, throwOnMissingValue: false);

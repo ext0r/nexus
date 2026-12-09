@@ -10,7 +10,7 @@ namespace Nexus.Tray;
 /// <summary>A quick note that floats over everything (Ctrl+Shift+N); kept on this PC and saved as you type.</summary>
 public sealed class ScratchpadWindow : Window
 {
-    internal static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "scratchpad.txt");
+    internal static readonly string FilePath = Path.Combine(Services.AppPaths.Data, "scratchpad.txt");
     private readonly TextBox _box;
     private readonly DispatcherTimer _save;
 

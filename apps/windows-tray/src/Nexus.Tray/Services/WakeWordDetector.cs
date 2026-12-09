@@ -15,8 +15,7 @@ namespace Nexus.Tray.Services;
 public sealed class WakeWordDetector : IDisposable
 {
     public const int ChunkSamples = 1280;
-    public static readonly string ModelDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "voice", "wake");
+    public static readonly string ModelDir = Path.Combine(Services.AppPaths.Data, "voice", "wake");
 
     // pinned SHA-256 of the v0.5.1 release files
     private static readonly (string File, string Sha)[] Models =

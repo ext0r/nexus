@@ -18,7 +18,7 @@ namespace Nexus.Tray;
 /// </summary>
 public partial class MainWindow
 {
-    private static readonly string NexusDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus");
+    private static readonly string NexusDataDir = Services.AppPaths.Data;
     private static readonly string WakeSettingPath = Path.Combine(NexusDataDir, "wake-word.txt");
     private static readonly string VoiceDir = Path.Combine(NexusDataDir, "voice");
     private static readonly string PiperExe = Path.Combine(VoiceDir, "piper", "piper.exe");

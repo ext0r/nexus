@@ -21,7 +21,7 @@ public static class Accents
         new("Ice Blue", C(0x38BDF8), C(0x7DD3FC), C(0x0369A1), C(0x075985), C(0x0EA5E9)),
     ];
 
-    private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus", "accent.txt");
+    private static string FilePath => Path.Combine(Services.AppPaths.Data, "accent.txt");
 
     public static string Current { get; private set; } = "Violet";
 
