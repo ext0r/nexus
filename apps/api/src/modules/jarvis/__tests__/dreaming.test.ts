@@ -76,6 +76,8 @@ describe("Jarvis dreaming (M4)", () => {
     const req = t.gateway.requests[0]!;
     expect(req.priority).toBe("background");
     expect(req.jsonSchema?.name).toBe("memory_dream");
+    // Haiku 5.5 structured outputs answer 400 to these keywords; the adapter sends the schema as it is
+    expect(JSON.stringify(req.jsonSchema?.schema)).not.toMatch(/"(minimum|maximum|multipleOf|minLength|maxLength|minItems|maxItems|pattern)"/);
     const body = JSON.stringify(req.messages);
     expect(body).not.toContain("hunter2");
     expect(body).not.toContain("SCREEN-SECRET");

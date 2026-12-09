@@ -97,6 +97,7 @@ const SYSTEM = [
   "Return empty lists when nothing qualifies. Most runs should find little."
 ].join("\n");
 
+// structured outputs reject length, count and number limits; the parser below enforces them instead
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -104,34 +105,31 @@ const SCHEMA = {
   properties: {
     facts: {
       type: "array",
-      maxItems: 20,
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["content", "category", "from", "confidence", "certain"],
+        required: ["content", "category", "entity", "from", "confidence", "certain"],
         properties: {
-          content: { type: "string", maxLength: 400 },
+          content: { type: "string" },
           category: { type: "string", enum: [...MEMORY_CATEGORIES] },
-          entity: { type: "string", maxLength: 120 },
-          from: { type: "integer", minimum: 1 },
-          confidence: { type: "number", minimum: 0, maximum: 1 },
+          entity: { type: "string", description: "Who or what the fact is about, or \"\" if nobody in particular" },
+          from: { type: "integer" },
+          confidence: { type: "number" },
           certain: { type: "boolean" }
         }
       }
     },
     corrections: {
       type: "array",
-      maxItems: 10,
-      items: { type: "object", additionalProperties: false, required: ["id", "content", "reason"], properties: { id: { type: "string" }, content: { type: "string", maxLength: 400 }, reason: { type: "string", maxLength: 300 } } }
+      items: { type: "object", additionalProperties: false, required: ["id", "content", "reason"], properties: { id: { type: "string" }, content: { type: "string" }, reason: { type: "string" } } }
     },
     merges: {
       type: "array",
-      maxItems: 10,
       items: {
         type: "object",
         additionalProperties: false,
         required: ["ids", "content", "reason"],
-        properties: { ids: { type: "array", minItems: 2, maxItems: 6, items: { type: "string" } }, content: { type: "string", maxLength: 400 }, reason: { type: "string", maxLength: 300 } }
+        properties: { ids: { type: "array", items: { type: "string" } }, content: { type: "string" }, reason: { type: "string" } }
       }
     }
   }
@@ -248,7 +246,7 @@ export class Dreaming {
       await propose({ kind: "correct", memoryIds: [target.id], content, category: target.category, entity: target.entity, reason: str(c.reason, 300) || "Your messages contradict it.", source: { kind: "conversation" } });
     }
     for (const m of Array.isArray(a.merges) ? a.merges.slice(0, 10) : []) {
-      const ids = Array.isArray(m.ids) ? [...new Set(m.ids.filter((x): x is string => typeof x === "string" && byId.has(x)))] : [];
+      const ids = Array.isArray(m.ids) ? [...new Set(m.ids.filter((x): x is string => typeof x === "string" && byId.has(x)))].slice(0, 6) : [];
       const content = str(m.content, 1000);
       if (ids.length < 2 || !content || isSensitive(content)) { skipped++; continue; }
       const first = byId.get(ids[0]!)!;
