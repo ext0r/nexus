@@ -32,6 +32,8 @@ import { sendMorningBriefings } from "./modules/assistant/briefing.js";
 import { runUrgentAlerts } from "./modules/calls/urgent-calls.js";
 import { phoneCallSchedule, runUrgentPhoneCall } from "./modules/calls/urgent-phone-call.js";
 import { RedisPlacedCalls } from "./modules/phone/call.js";
+import { CalendarService } from "./modules/calendar/service.js";
+import { DrizzleCalendarStore } from "./modules/calendar/store.js";
 import { DrizzleStatusRepository } from "./modules/status/status.repository.js";
 import { StatusService } from "./modules/status/status.service.js";
 import { DrizzleXccRepository } from "./modules/xcc/xcc.repository.js";
@@ -116,6 +118,7 @@ async function main(): Promise<void> {
 
   // reminders go out within ~30 s of their time; claimDue makes each one fire once
   const reminderRepo = new DrizzleReminderRepository(dbClient.db);
+  const calendar = new CalendarService(config, new DrizzleCalendarStore(dbClient.db));
   const reminderTimer = setInterval(() => {
     void fireDueReminders(reminderRepo, dispatcher).catch((err) => {
       console.error("Failed to send due reminders:", err);
@@ -236,6 +239,13 @@ async function main(): Promise<void> {
         console.log("Jarvis alert window:", JSON.stringify(results.map((r) => ({ outcome: r.outcome, texted: r.texted, textError: r.textError }))));
         return;
       }
+      if (job.name === "calendar-sync") {
+        for (const userId of await authRepo.listUserIds()) {
+          const outcome = await calendar.sync(userId);
+          if (outcome === "failed") console.warn("Calendar sync failed; the reason is on the calendar account.");
+        }
+        return;
+      }
       if (job.name === "urgent-phone-call") {
         const result = await runUrgentPhoneCall({
           config,
@@ -287,6 +297,9 @@ async function main(): Promise<void> {
       { name: "urgent-call", data: {} }
     );
   }
+
+  // the owner's Google Calendar into Nexus's copy, and Nexus changes out to Google
+  await registry.maintenanceQueue.upsertJobScheduler("calendar-sync", { every: 10 * 60 * 1000 }, { name: "calendar-sync", data: {} });
 
   // Jarvis phones the owner: once a day, only for SUPER urgent items; never late if the worker was down
   if (config.PHONE_AUTO_CALL) {

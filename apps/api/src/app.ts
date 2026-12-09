@@ -33,6 +33,9 @@ import type { StatusService } from "./modules/status/status.service.js";
 import { registerWebRoutes } from "./modules/web/routes.js";
 import { registerVoiceRoutes } from "./modules/voice/routes.js";
 import { registerSmsRoutes } from "./modules/sms/routes.js";
+import { registerCalendarRoutes } from "./modules/calendar/routes.js";
+import { CalendarService } from "./modules/calendar/service.js";
+import type { CalendarStore } from "./modules/calendar/store.js";
 import { PhoneLine, type PlacedCalls } from "./modules/phone/call.js";
 import { phoneDepsFromConfig, registerPhoneRoutes } from "./modules/phone/routes.js";
 import { registerXccRoutes } from "./modules/xcc/routes.js";
@@ -95,6 +98,9 @@ export interface AppDependencies {
   assistant?: Assistant;
   control?: RemoteControl;
   reminderRepo?: ReminderRepository;
+  /** the owner's calendar (Nexus copy + Google) */
+  calendarStore?: CalendarStore;
+  calendarFetch?: typeof fetch;
   scheduledSendRepo?: ScheduledSendRepository;
   scheduledSendIntervalMs?: number;
   jarvisRepo?: JarvisRepository;
@@ -346,6 +352,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         control
       });
   registerAssistantRoutes(app, { config, authRepo, assistant });
+  if (deps.calendarStore) {
+    registerCalendarRoutes(app, { config, authRepo, store: deps.calendarStore, service: new CalendarService(config, deps.calendarStore, deps.calendarFetch) });
+  }
   registerSmsRoutes(app, { config, authRepo, assistant });
 
   if (deps.jarvisRepo) {

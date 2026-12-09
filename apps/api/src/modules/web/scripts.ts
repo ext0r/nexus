@@ -2206,6 +2206,8 @@ async function refreshActiveView() {
       await loadSecurityData();
     } else if (activeView === "jarvis") {
       await loadJarvisData();
+    } else if (activeView === "calendar") {
+      await loadCalendarData();
     }
   } catch (err) {
     if (err && err.status !== 401) {

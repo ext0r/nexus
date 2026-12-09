@@ -3,6 +3,7 @@ import { DrizzleInputSessionStore } from "./modules/jarvis/input-sessions.js";
 import "dotenv/config";
 import { Redis } from "ioredis";
 import { RedisPlacedCalls } from "./modules/phone/call.js";
+import { DrizzleCalendarStore } from "./modules/calendar/store.js";
 import { buildApp } from "./app.js";
 import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
@@ -66,6 +67,7 @@ async function main(): Promise<void> {
   const xccRepo = new DrizzleXccRepository(dbClient.db);
   const statusRepo = new DrizzleStatusRepository(dbClient.db);
   const reminderRepo = new DrizzleReminderRepository(dbClient.db);
+  const calendarStore = new DrizzleCalendarStore(dbClient.db);
   const scheduledSendRepo = new DrizzleScheduledSendRepository(dbClient.db);
   const realtimeHub = new RealtimeHub();
 
@@ -180,6 +182,7 @@ async function main(): Promise<void> {
     statusRepo,
     statusService,
     reminderRepo,
+    calendarStore,
     scheduledSendRepo,
     jarvisRepo: new DrizzleJarvisRepository(dbClient.db),
     jarvisJobs: new DrizzleJobRepository(dbClient.db),

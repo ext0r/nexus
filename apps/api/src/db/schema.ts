@@ -2,6 +2,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -961,4 +962,57 @@ export const jarvisMemoryProposals = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true })
   },
   (table) => [index("jarvis_memory_proposals_user_idx").on(table.userId, table.state, table.createdAt)]
+);
+
+/** A Google Calendar signed in for one owner (calendar.events scope). Tokens are encrypted like mail's. */
+export const calendarAccounts = pgTable(
+  "calendar_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<"google">().notNull(),
+    emailAddress: text("email_address").notNull(),
+    credentialsEnc: text("credentials_enc").notNull(),
+    syncToken: text("sync_token"),
+    status: text("status").$type<"active" | "error">().notNull().default("active"),
+    lastError: text("last_error"),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    syncLeaseUntil: timestamp("sync_lease_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [uniqueIndex("calendar_accounts_user_uidx").on(table.userId)]
+);
+
+/**
+ * Nexus's own copy of the owner's calendar: the source of truth, kept on the server so the calendar works when Google
+ * does not. Timed events use starts_at/ends_at; all-day events use dates (end exclusive), never UTC midnights.
+ */
+export const calendarEvents = pgTable(
+  "calendar_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id").references(() => calendarAccounts.id, { onDelete: "set null" }),
+    externalId: text("external_id"),
+    title: text("title").notNull(),
+    location: text("location"),
+    notes: text("notes"),
+    allDay: boolean("all_day").notNull().default(false),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    startDate: date("start_date", { mode: "string" }),
+    endDate: date("end_date", { mode: "string" }),
+    syncState: text("sync_state").$type<"local" | "synced" | "pending_create" | "pending_update" | "pending_delete">().notNull().default("local"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("calendar_events_account_external_uidx").on(table.accountId, table.externalId),
+    index("calendar_events_user_starts_idx").on(table.userId, table.startsAt),
+    index("calendar_events_user_date_idx").on(table.userId, table.startDate)
+  ]
 );

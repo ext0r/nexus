@@ -56,6 +56,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | `0020_model_call_cost` | `jarvis_model_calls.cost_usd` (nullable numeric(12,8): estimated cost of a Haiku 5.5 call from published prices) | `ALTER TABLE jarvis_model_calls DROP COLUMN cost_usd;` Older images do not read the column. |
 | `0021_jarvis_input_sessions` | table `jarvis_input_sessions` (D6: one row per approved keyboard/mouse session; `step_id` unique) | End open sessions first (`UPDATE jarvis_input_sessions SET state='ended', end_reason='error', ended_at=now() WHERE state <> 'ended';`), then `DROP TABLE jarvis_input_sessions;` |
 | `0022_jarvis_dreaming` | tables `jarvis_dream_state` (per owner switch, watermark, daily count, claim) and `jarvis_memory_proposals` | `DROP TABLE jarvis_memory_proposals, jarvis_dream_state;` Memories dreaming already saved stay (they are ordinary `inferred` rows). |
+| `0023_calendar` | tables `calendar_accounts` (one Google sign-in per owner, encrypted tokens, sync token, sync lease) and `calendar_events` (Nexus's own copy: the source of truth) | `DROP TABLE calendar_events, calendar_accounts;` This deletes the owner's Nexus copy of the calendar; Google keeps its own. |
 
 
 All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0022 together. 0010–0022 contain no DROP, RENAME, type change or new NOT NULL without a default (checked 2026-12-08), and all 23 applied cleanly to a fresh throwaway Postgres (`scripts/jarvis-db-check.ts`, 63 checks).
@@ -234,7 +235,34 @@ All of them only add, so the previous image runs against the new schema. Roll ba
 - **iOS: blocked here.** There is no Swift toolchain on this machine. The iOS app (branch `ios`) uses the classic `/ai/chat` and none of `/jarvis/*`, so nothing on iOS changes until it can be built on a Mac.
 - **Test build.** `E:\Nexus\releases\0.6.0\` holds a self-contained win-x64 single file, `0.6.0+649d6f3`. It runs isolated through `Run-Isolated.cmd`. It was built and its release tests passed (126), but it has not been launched.
 
-### What a deploy of `server` would contain (not done: needs the owner's approval)
+### 2026-12-08 (later): faster robotic voice, automatic urgent calls, calendars
+
+- **Voice** (`cf35325`). Jarvis speaks at `JARVIS_VOICE_SPEED` (default 1.15) and keeps the voice's other saved settings. A light robotic effect (comb filter plus ring modulation) is added on the server to phone audio and to the app's WAV. The tray needs a new build (0.6.1) to ask for WAV; older trays get plain MP3.
+- **Automatic calls** (`1c3a2b4`). Once a day at `PHONE_CALL_TIME` in `PHONE_CALL_TZ` (default 12:00, `Etc/GMT+4`), Jarvis calls the owner only for super-urgent items: a delivery exception, or a payment declined, failed, overdue, past due, suspended, in collections, disconnected, returned or short of funds.
+  - Items count as handled before dialing, so a failed call is never retried.
+  - At most one call every 20 hours, and no catch-up run if the worker was down.
+  - The worker dials; the API answers. The call's greeting is shared through Redis, and each call id is taken once.
+  - `node dist/modules/phone/test-call.js` in the worker places one test call along the same path.
+- **Calendar** (`modules/calendar`, migration 0023). Google Calendar's primary calendar, with Nexus's own copy in Postgres as the source of truth.
+  - Every change is saved in Nexus first and pushed to Google on the next sync: right away, then every 10 minutes from the worker.
+  - Google's changes come in through its sync token. A 410 starts a full resync.
+  - An unpushed Nexus change is never overwritten. An event edited in Nexus but deleted in Google is put back.
+  - All-day events are stored as dates, never as UTC midnights.
+  - Disconnecting keeps every event as Nexus-only.
+  - Google sign-in reuses `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET`. Scope is `calendar.events` only. Callback: `/api/v1/calendar/google/callback`.
+  - Web console: an agenda of the next 30 days, add, delete, sync, connect and disconnect. Not in the tray or iOS yet.
+  - Tests: 11 against a fake Google, plus `scripts/calendar-db-check.ts` (14 checks) on a throwaway Postgres with all 24 migrations. Real Google sign-in and sync have not run.
+
+### Next deploy of `server` (not done: needs the owner's approval)
+
+- **Images:** api and worker from `server` HEAD. `jarvis-worker` is still not running.
+- **Migration:** 0023 only, additive.
+- **Environment, optional with defaults:** `JARVIS_VOICE_SPEED`, `PHONE_AUTO_CALL`, `PHONE_CALL_TIME`, `PHONE_CALL_TZ`.
+- **Caddy:** the Caddyfile is a single-file bind mount, so it keeps the old file after an update. Recreate Caddy, or mount its directory.
+- **Google Cloud, done by the owner:** enable the Calendar API; add the `calendar.events` scope to the consent screen; add `<API_PUBLIC_URL>/api/v1/calendar/google/callback` as a redirect URI. While the consent screen is in Testing mode, Google expires the refresh token after 7 days.
+- **One test call,** placed only with the owner's go-ahead.
+
+### What the 2026-12-08 deploy of `server` contained (deployed as `5022f76`)
 
 - **Images:** the api and worker built from `server` HEAD, and the `jarvis-worker` (Jobs, hourly dreaming tick).
 - **Migrations:** 0010–0022, all additive. Rollback SQL is above.
