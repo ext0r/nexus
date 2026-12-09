@@ -22,9 +22,14 @@ public partial class MainWindow
     private TextBlock? _linkStatus;
     private volatile bool _controlOn = File.Exists(ControlSwitchPath) && File.ReadAllText(ControlSwitchPath).Trim() == "on";
 
+    // D6: one per window; the desktop watcher subscribes to lock events once
+    private readonly Win32DesktopState _desktopState = new();
+    private InputSessionManager? _inputSessions;
+
     private void SetControl(bool on)
     {
         _controlOn = on; // read by the agent before every poll and again before every action
+        if (!on) _inputSessions?.EndActive("control_disabled");
         Directory.CreateDirectory(Path.GetDirectoryName(ControlSwitchPath)!);
         File.WriteAllText(ControlSwitchPath, on ? "on" : "off");
         if (on) StartCompanion(); else StopCompanion();
@@ -50,7 +55,17 @@ public partial class MainWindow
         var link = new CompanionConnection(_companionClient, cred.DeviceRowId, _companionKey, () => _controlOn, line => System.Diagnostics.Debug.WriteLine(line));
         link.StateChanged += s => Dispatcher.BeginInvoke(() => { if (_linkStatus is not null) _linkStatus.Text = LinkText(s); });
         _companionLink = link;
-        var agent = new CompanionAgent(link, new CommandJournal(CommandJournal.DefaultPath), new LocalExecutor(), () => _controlOn,
+        var sessions = new InputSessionManager(new Win32InputSink(), _desktopState, new ControlIndicator(Dispatcher), new LowLevelOwnerInputWatch(),
+            () => _controlOn, () => _stopHotkey, () => link.Live);
+        sessions.Ended += (id, reason, serverKnows) =>
+        {
+            Dispatcher.BeginInvoke(() => Notify?.Invoke("Jarvis stopped controlling this PC", SessionEndText(reason)));
+            if (!serverKnows) _ = ReportSessionEndAsync(link, id, reason);
+        };
+        link.InputSessionEnded += (id, reason) => sessions.End(id, reason, serverKnows: true);
+        link.StateChanged += s => { if (s != CompanionLinkState.Connected) sessions.EndActive("companion_disconnected"); };
+        _inputSessions = sessions;
+        var agent = new CompanionAgent(link, new CommandJournal(CommandJournal.DefaultPath), new LocalExecutor(sessions), () => _controlOn,
             (title, body) => Dispatcher.BeginInvoke(() => Notify?.Invoke(title, body)), link.WaitForWorkAsync);
         agent.Rotated += r =>
         {
@@ -88,8 +103,41 @@ public partial class MainWindow
         _ => "Disabled"
     };
 
+    /// <summary>Tells the server this PC ended a session; tries a few times (the link may be the reason it ended).</summary>
+    private static async Task ReportSessionEndAsync(CompanionConnection link, string id, string reason)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            try { await link.EndInputSessionAsync(id, reason, null, CancellationToken.None); return; }
+            catch (NexusApiException ex) when (ex.Status is >= 400 and < 500 and not 429) { return; } // already ended or unknown there
+            catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException) { }
+            await Task.Delay(TimeSpan.FromSeconds(5 * (i + 1)));
+        }
+    }
+
+    private static string SessionEndText(string reason) => reason switch
+    {
+        "owner_input" => "You used the mouse or keyboard, so control ended at once.",
+        "hotkey" => "Ctrl+Alt+End stopped it.",
+        "tray_stop" => "Stopped from the tray.",
+        "expired" => "The approved time ran out.",
+        "pc_locked" => "The PC was locked.",
+        "secure_desktop" => "A security prompt appeared; Jarvis never interacts with it.",
+        "window_changed" => "The approved window was no longer in front.",
+        "control_disabled" => "Control of this PC was switched off.",
+        "companion_disconnected" => "The connection to the server dropped.",
+        "emergency_stop" => "Emergency stop.",
+        "permission_revoked" => "Keyboard and mouse permission was switched off.",
+        "companion_revoked" => "This PC's Jarvis credential was revoked.",
+        "job_finished" => "The Job finished.",
+        "owner_cancelled" => "The Job was cancelled.",
+        _ => "It ended (" + reason + ")."
+    };
+
     private void StopCompanion()
     {
+        _inputSessions?.EndActive("companion_disconnected");
+        _inputSessions = null;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _companion?.Dispose();
         _companion = null;
@@ -107,8 +155,9 @@ public partial class MainWindow
     /// then the server is told over whichever link is up (socket, companion HTTPS, or the owner's session), then the
     /// link is closed. An action already running is not interrupted.
     /// </summary>
-    public async Task EmergencyStopAsync()
+    public async Task EmergencyStopAsync(string source = "tray_stop")
     {
+        _inputSessions?.EndActive(source); // input stops before anything else, even before the server hears of it
         _controlOn = false;
         var note = "Control of this PC is off.";
         int? cancelled = null;

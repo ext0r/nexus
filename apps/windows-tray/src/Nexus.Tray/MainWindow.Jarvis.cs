@@ -225,7 +225,12 @@ public partial class MainWindow
             });
         }
         if (pc is not null) Line("On", pc);
-        Line("Affects", step.ToolId == "pc_screenshot" ? "what is on your primary screen right now, read once" : DescribeInput(step.Input));
+        Line("Affects", step.ToolId switch
+        {
+            "pc_screenshot" => "what is on your primary screen right now, read once",
+            "pc_control_session" => SessionScope(step.Input),
+            _ => DescribeInput(step.Input)
+        });
         Line("Why", step.Reason ?? "Jarvis gave no reason. The Job's objective: " + job.Objective);
         Line("Needs approval because", ApprovalReason(step));
         Line("Tool", step.Tool is { } t ? $"{step.ToolId} ({t.Scope}). {t.Description}" : step.ToolId);
@@ -396,7 +401,9 @@ public partial class MainWindow
         ["pc_screenshot"] = "Take a screenshot of your PC",
         ["pc_media_play_pause"] = "Play or pause media on your PC",
         ["pc_media_next"] = "Skip to the next track on your PC",
-        ["pc_media_previous"] = "Go back a track on your PC"
+        ["pc_media_previous"] = "Go back a track on your PC",
+        ["pc_control_session"] = "Control your keyboard and mouse for a few minutes",
+        ["pc_input"] = "Send keyboard or mouse input"
     };
 
     private static string ToolLabel(string toolId) => ToolNames.TryGetValue(toolId, out var name) ? name : Cap(toolId.Replace('_', ' '));
@@ -406,12 +413,22 @@ public partial class MainWindow
     {
         "pc:screen" => "it reads what is on your screen; every screenshot is approved on its own.",
         "pc:apps:manage" => "closing an app always asks, even at full trust. The app itself protects unsaved work.",
+        "pc:input" => "every keyboard and mouse session is approved on its own, even at full trust. It ends at once if you touch the mouse or keyboard, press Ctrl+Alt+End, lock the PC, or a security prompt appears.",
         _ when step.SideEffect => $"it changes something, and {step.Tool?.Scope ?? "this permission"} asks before each action.",
         _ => $"{step.Tool?.Scope ?? "this permission"} asks before each use."
     };
 
     /// <summary>This PC's enrolled device row id; null reads the stored credential. Tests set it so no real credential is read.</summary>
     private Func<string?>? _thisDeviceRowId;
+
+    /// <summary>A control session in words: the window, what it may do, for how long, and why.</summary>
+    private static string SessionScope(JsonElement i)
+    {
+        string S(string n) => i.TryGetProperty(n, out var v) ? v.ToString() : "?";
+        bool B(string n) => i.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
+        var what = B("keyboard") && B("mouse") ? "keyboard and mouse" : B("keyboard") ? "keyboard only" : "mouse only";
+        return $"the window \"{S("window_title")}\" (process {S("window_pid")}); {what}; for up to {S("minutes")} minutes; purpose: {S("purpose")}";
+    }
 
     private static string DescribeInput(JsonElement input)
     {

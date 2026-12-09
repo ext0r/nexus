@@ -83,7 +83,7 @@ public sealed class CompanionSocket : IAsyncDisposable
 {
     public const int Protocol = 1;
     private const int MaxMessageBytes = 64 * 1024;
-    private static readonly HashSet<string> ServerTypes = ["challenge", "ready", "reply", "commands_available", "job", "credential", "heartbeat", "bye"];
+    private static readonly HashSet<string> ServerTypes = ["challenge", "ready", "reply", "commands_available", "job", "credential", "heartbeat", "bye", "input_session_end"];
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan SilentFor = TimeSpan.FromSeconds(45);
@@ -98,6 +98,8 @@ public sealed class CompanionSocket : IAsyncDisposable
     private long _lastHeard = Environment.TickCount64;
 
     public event Action? CommandsAvailable;
+    /// <summary>D6: the server ended a control session (emergency stop, revoked, switched off, Job over): session id, reason.</summary>
+    public event Action<string, string>? InputSessionEnded;
 
     /// <summary>Close code and reason (the server's code text, e.g. COMPANION_REVOKED); 0 when the line just broke.</summary>
     public Task<(int Code, string Reason)> Closed => _closed.Task;
@@ -199,6 +201,10 @@ public sealed class CompanionSocket : IAsyncDisposable
                         break;
                     case "commands_available":
                         CommandsAvailable?.Invoke();
+                        break;
+                    case "input_session_end":
+                        if (m.TryGetProperty("sessionId", out var sid) && sid.ValueKind == JsonValueKind.String)
+                            InputSessionEnded?.Invoke(sid.GetString()!, m.TryGetProperty("reason", out var why) && why.ValueKind == JsonValueKind.String ? why.GetString()! : "ended");
                         break;
                 }
             }
@@ -330,6 +336,12 @@ public sealed class CompanionConnection : ICompanionApi, IDisposable
 
     public CompanionLinkState State { get; private set; } = CompanionLinkState.Disconnected;
     public event Action<CompanionLinkState>? StateChanged;
+    /// <summary>D6: the server ended a control session; relayed from the live socket.</summary>
+    public event Action<string, string>? InputSessionEnded;
+    /// <summary>D6: a control session needs the live socket, so that a dropped link is noticed on both sides.</summary>
+    public bool Live => State == CompanionLinkState.Connected;
+    /// <summary>D6: tells the server this PC ended a control session, over HTTPS (works whether the socket is up or not).</summary>
+    public Task EndInputSessionAsync(string sessionId, string reason, string? error, CancellationToken ct) => _http.EndInputSessionAsync(sessionId, reason, error, ct);
     /// <summary>The socket was closed because the credential is revoked or expired: enroll again.</summary>
     public event Action<string>? CredentialRejected;
 
@@ -371,6 +383,7 @@ public sealed class CompanionConnection : ICompanionApi, IDisposable
                 if (ticket.Protocol != CompanionSocket.Protocol) { _pollingOnly = true; continue; }
                 var socket = await CompanionSocket.ConnectAsync(_http.BaseAddress, ticket.Ticket, _deviceRowId, _key, _log, _stop.Token);
                 socket.CommandsAvailable += Signal;
+                socket.InputSessionEnded += (id, why) => InputSessionEnded?.Invoke(id, why);
                 _socket = socket;
                 Set(CompanionLinkState.Connected);
                 Signal(); // reconcile and pull whatever waited while it was down

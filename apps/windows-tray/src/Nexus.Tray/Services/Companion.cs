@@ -137,6 +137,8 @@ public sealed class CompanionClient : ICompanionApi, IDisposable
     public Task<CompanionRotated> RotateAsync(CancellationToken ct) => SendAsync<CompanionRotated>("rotate", null, ct);
     public async Task<int> EmergencyStopAsync(CancellationToken ct) => (await SendAsync<JsonElement>("stop", null, ct)).GetProperty("cancelled").GetInt32();
     public Task<WsTicket> WsTicketAsync(CancellationToken ct) => SendAsync<WsTicket>("ws-ticket", null, ct);
+    public Task EndInputSessionAsync(string sessionId, string reason, string? error, CancellationToken ct) =>
+        SendAsync<JsonElement>("input-sessions/" + Uri.EscapeDataString(sessionId) + "/end", error is null ? new { reason } : new { reason, error }, ct);
     public Task UploadScreenshotAsync(string id, int attempt, byte[] jpeg, int? screen, CancellationToken ct) =>
         SendAsync<JsonElement>(C(id) + "/screenshot", new { attempt, screen, image = Convert.ToBase64String(jpeg) }, ct);
 
@@ -232,7 +234,7 @@ public interface ICommandExecutor
 }
 
 /// <summary>The named commands this PC runs. Its own allowlist: the server's list is not trusted on its own.</summary>
-public sealed class LocalExecutor : ICommandExecutor
+public sealed class LocalExecutor(InputSessionManager? sessions = null) : ICommandExecutor
 {
     // app name -> program to launch and the process that proves it opened (Windows 11 launches Store apps through stubs)
     // full paths, never a PATH or working-directory lookup; Paint is a Store app reached through its execution alias
@@ -254,6 +256,7 @@ public sealed class LocalExecutor : ICommandExecutor
         "pc_disk_usage" => null,
         "pc_screenshot" => ScreenIndex(input, out _) ? null : "That screen does not exist on this PC",
         "pc_open_app" => input.TryGetProperty("app", out var a) && a.ValueKind == JsonValueKind.String && Apps.ContainsKey(a.GetString()!) ? null : "That app is not on this PC's allowlist",
+        "pc_control_session" or "pc_input" => sessions is null ? "Keyboard and mouse control is not available in this app" : InputSessionManager.Refusal(kind, input),
         _ => PcCommands.Refusal(kind, input) // D5 commands; unknown kinds are refused there
     };
 
@@ -269,6 +272,8 @@ public sealed class LocalExecutor : ICommandExecutor
 
     public async Task<CommandOutcome> RunAsync(string kind, JsonElement input, CancellationToken ct)
     {
+        if (kind == "pc_control_session") return await sessions!.StartAsync(input, ct);
+        if (kind == "pc_input") return sessions!.Act(input);
         if (kind == "pc_screenshot")
         {
             ScreenIndex(input, out var screen);
@@ -451,7 +456,8 @@ public sealed class CompanionAgent : IDisposable
         var result = outcome.Result is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(outcome.Result);
         _journal.Write(new CommandJournal.Entry(cmd.Key, cmd.Id, cmd.Kind, "finished", outcome.Ok, result, outcome.Error, cmd.Attempt));
         // reads tell the owner nothing new; every change is announced (the screenshot has its own notice)
-        if (cmd.Kind is not ("pc_disk_usage" or "pc_screenshot") && !PcCommands.Reads.Contains(cmd.Kind)) _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
+        // input actions are shown by the control indicator, not one balloon each
+        if (cmd.Kind is not ("pc_disk_usage" or "pc_screenshot" or "pc_input") && !PcCommands.Reads.Contains(cmd.Kind)) _notify("Jarvis acted on this PC", $"{cmd.Kind}: {(outcome.Ok ? "done" : outcome.Error)}");
         await ReportAsync(_journal.Get(cmd.Key)!, ct);
     }
 
