@@ -22,7 +22,19 @@ public partial class MainWindow
     private bool _askClassic = File.Exists(AskBackendPath) && File.ReadAllText(AskBackendPath).Trim() == "classic";
     private string? _jarvisConversationId;
     private bool _jarvisLoaded;
-    private bool _jobsTab;
+    // M6: Chat, Jobs, Memory, Skills or Activity
+    private string _jarvisPane = "chat";
+    private bool _jobsTab => _jarvisPane == "jobs";
+    // the server has no Jarvis (404): Ask uses the classic assistant until the app restarts; the saved choice is kept
+    private bool _jarvisMissing;
+    private bool AskClassic => _askClassic || _jarvisMissing;
+
+    private void MarkJarvisMissing()
+    {
+        if (_jarvisMissing) return;
+        _jarvisMissing = true;
+        _bubbles.Add((false, "Jarvis isn't available on this server yet, so Ask uses the classic assistant.", [], false, [], []));
+    }
     private IReadOnlyList<JarvisJob> _jobs = [];
     private JarvisJobDetail? _openJob;
     private string _jobDraft = "";
@@ -43,20 +55,28 @@ public partial class MainWindow
     private bool RenderJarvisSwitch()
     {
         var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-        foreach (var (label, jobs) in new[] { ("Chat", false), ("Jobs", true) })
+        foreach (var (label, pane) in new[] { ("Chat", "chat"), ("Jobs", "jobs"), ("Memory", "memory"), ("Skills", "skills"), ("Activity", "activity") })
         {
-            var waiting = jobs ? _jobs.Count(j => j.State is "AWAITING_APPROVAL" or "AWAITING_INPUT") : 0;
-            var chip = new RadioButton { Style = (Style)FindResource("Chip"), Content = waiting > 0 ? $"{label} ({waiting} waiting)" : label, IsChecked = _jobsTab == jobs, GroupName = "askTab", Margin = new Thickness(0, 0, 8, 0) };
-            chip.Checked += (_, _) => { if (_jobsTab != jobs) { _jobsTab = jobs; RenderView(); if (jobs) _ = PollJobsAsync(); } };
+            var waiting = pane == "jobs" ? _jobs.Count(j => j.State is "AWAITING_APPROVAL" or "AWAITING_INPUT") : pane == "memory" ? _proposalCount : 0;
+            var chip = new RadioButton { Style = (Style)FindResource("Chip"), Content = waiting > 0 ? $"{label} ({waiting} waiting)" : label, IsChecked = _jarvisPane == pane, GroupName = "askTab", Margin = new Thickness(0, 0, 8, 0) };
+            chip.Checked += (_, _) =>
+            {
+                if (_jarvisPane == pane) return;
+                _jarvisPane = pane;
+                RenderView();
+                if (pane == "jobs") _ = PollJobsAsync();
+                else if (pane != "chat") _ = LoadJarvisPaneAsync(pane);
+            };
             bar.Children.Add(chip);
         }
-        if (!_jobsTab)
+        if (_jarvisPane == "chat")
         {
             var fresh = Glass("New conversation", _ => { _jarvisConversationId = null; _bubbles.Clear(); RenderView(); return Task.CompletedTask; });
             fresh.Margin = new Thickness(8, 0, 0, 0);
             bar.Children.Add(fresh);
         }
         Rows.Children.Add(bar);
+        if (_jarvisPane is "memory" or "skills" or "activity") { RenderJarvisPane(); return true; }
         if (!_jobsTab)
         {
             SetHeader("Ask Nexus", "Jarvis remembers across your PC, the web and your phone. Typed questions go to Jarvis; spoken ones still use the classic assistant, which can act on this PC.");
@@ -81,6 +101,7 @@ public partial class MainWindow
                 foreach (var m in detail.Messages.TakeLast(40))
                     _bubbles.Add((m.Role == "user", m.Content, [], false, [], []));
         }
+        catch (NexusApiException ex) when (ex.Status == 404) { MarkJarvisMissing(); }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or JsonException)
         {
             _bubbles.Add((false, "Could not load your Jarvis conversation: " + ex.Message, [], true, [], []));
@@ -93,11 +114,19 @@ public partial class MainWindow
         _bubbles.Add((true, content, [], false, [], []));
         _thinking = true;
         RenderView();
+        var missing = false;
         try
         {
             var reply = await _api!.JarvisChatAsync(content, _jarvisConversationId);
             _jarvisConversationId = reply.Conversation.Id;
             _bubbles.Add((false, reply.Message.Content, [], false, [], []));
+        }
+        catch (NexusApiException ex) when (ex.Status == 404)
+        {
+            // this server has no Jarvis: ask the classic assistant instead, which shows the question itself
+            _bubbles.RemoveAt(_bubbles.Count - 1);
+            MarkJarvisMissing();
+            missing = true;
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException)
         {
@@ -108,6 +137,7 @@ public partial class MainWindow
             _thinking = false;
             if (NavAsk.IsChecked == true) RenderView();
         }
+        if (missing) await SendChatAsync(content);
     }
 
     // ---------- Jobs ----------
@@ -292,7 +322,7 @@ public partial class MainWindow
         try
         {
             var created = await _api!.CreateJobAsync(objective, _jarvisConversationId);
-            _jobsTab = true;
+            _jarvisPane = "jobs";
             _jobsNote = "";
             await OpenJobAsync(created.Job.Id);
         }
@@ -337,17 +367,17 @@ public partial class MainWindow
         {
             _jobs = (await _api.GetJobsAsync()).Jobs;
             foreach (var (title, text) in _jobWatch.Update(_jobs)) Notify?.Invoke(title, text);
-            var viewing = NavAsk.IsChecked == true && _jobsTab && !_askClassic;
+            var viewing = NavAsk.IsChecked == true && _jobsTab && !AskClassic;
             if (viewing && _openJob is { } open && (!JobWatch.IsFinished(open.Job.State) || force))
                 _openJob = await _api.GetJobAsync(open.Job.Id);
             // redraw only when something changed, so typing a new Job is not interrupted
             var signature = string.Join("|", _jobs.Select(j => j.Id + j.State + j.UpdatedAt)) + "#" + (_openJob is { } o ? o.Job.UpdatedAt + string.Join(",", o.Steps.Select(s => s.Status)) : "");
             if (viewing && (force || signature != _jobsSignature)) RenderView();
-            else if (NavAsk.IsChecked == true && !_askClassic && signature != _jobsSignature) RenderView(); // the waiting count on the switch
+            else if (NavAsk.IsChecked == true && !AskClassic && signature != _jobsSignature) RenderView(); // the waiting count on the switch
             _jobsSignature = signature;
             _jobTimer.Interval = TimeSpan.FromSeconds(_jobs.Any(j => !JobWatch.IsFinished(j.State)) ? 5 : 30);
         }
-        catch (NexusApiException ex) when (ex.Status == 404) { _jobTimer.Interval = TimeSpan.FromMinutes(5); } // server without Jobs
+        catch (NexusApiException ex) when (ex.Status == 404) { _jobTimer.Interval = TimeSpan.FromMinutes(5); if (!_jarvisMissing) { MarkJarvisMissing(); if (NavAsk.IsChecked == true) RenderView(); } } // server without Jobs
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or TaskCanceledException or JsonException) { }
         finally { _jobsPolling = false; }
     }

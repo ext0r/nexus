@@ -629,7 +629,7 @@ public partial class MainWindow : Window
     private void RenderAssistant()
     {
         SetHeader("Ask Nexus", "Reads your mail, packages, PC and servers. It can mark mail read, star, archive and track packages; it cannot send or delete. Press the mic to ask by voice.");
-        if (!_askClassic && RenderJarvisSwitch()) return; // Jarvis mode: the Jobs view replaces chat
+        if (!AskClassic && RenderJarvisSwitch()) return; // Jarvis mode: the Jobs view replaces chat
 
         var input = new TextBox { Height = double.NaN, MinHeight = 44, AcceptsReturn = false, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center };
         var send = Glass("Send", async _ => await SendChatAsync(input.Text), primary: true);
@@ -649,8 +649,8 @@ public partial class MainWindow : Window
             foreach (var p in new[] { "Brief me: what needs my attention?", "Summarize my unread email", "Where are my packages?", "How is my PC doing?", "What's on my screen?", "Are my servers OK?" })
             {
                 // Jarvis chat has no tools, so in Jarvis mode these questions start a Job, which can read mail, packages and the PC
-                var b = Glass(p, async _ => { if (_askClassic) await SendChatAsync(p); else await StartJobAsync(p); });
-                if (!_askClassic) b.ToolTip = "Starts a Job: Jarvis reads your data with tools";
+                var b = Glass(p, async _ => { if (AskClassic) await SendChatAsync(p); else await StartJobAsync(p); });
+                if (!AskClassic) b.ToolTip = "Starts a Job: Jarvis reads your data with tools";
                 b.Margin = new Thickness(0, 0, 8, 8);
                 prompts.Children.Add(b);
             }
@@ -699,7 +699,7 @@ public partial class MainWindow : Window
         var content = text.Trim();
         if (content.Length == 0 || _thinking || _api is null) return;
         // typed questions go to Jarvis (server history and memory); voice keeps the classic assistant, which can act on this PC
-        if (!_askClassic && !spoken && !woke) { await SendJarvisAsync(content); return; }
+        if (!AskClassic && !spoken && !woke) { await SendJarvisAsync(content); return; }
         _chat.Add(new ChatTurn("user", content));
         _bubbles.Add((true, content, [], false, [], []));
         _thinking = true;

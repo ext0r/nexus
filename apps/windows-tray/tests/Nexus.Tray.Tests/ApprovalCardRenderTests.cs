@@ -58,29 +58,11 @@ public class ApprovalCardRenderTests
     [Fact]
     public void RendersEveryStateWithoutOverflow()
     {
-        Exception? failure = null;
-        // one STA thread for every state: the Application and its theme belong to the thread that made them
-        var thread = new Thread(() =>
-        {
-            try { foreach (var s in States()) Render((string)s[0], (JarvisJob)s[1], (JarvisStep)s[2], (bool)s[3]); }
-            catch (Exception ex) { failure = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
+        WpfThread.Run(() => { foreach (var s in States()) Render((string)s[0], (JarvisJob)s[1], (JarvisStep)s[2], (bool)s[3]); });
     }
 
     private static void Render(string name, JarvisJob job, JarvisStep step, bool controlOn)
     {
-        if (Application.Current is null)
-        {
-            // relative pack URIs (the icon, fonts) are the tray's; the public setter refuses once the test host is known
-            typeof(Application).GetField("_resourceAssembly", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, typeof(MainWindow).Assembly);
-            _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        }
-        if (Application.Current!.Resources.MergedDictionaries.Count == 0)
-            Application.Current.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Nexus.Tray;component/Theme.xaml") });
 
         foreach (var width in new[] { 720.0, 420.0 })
         {

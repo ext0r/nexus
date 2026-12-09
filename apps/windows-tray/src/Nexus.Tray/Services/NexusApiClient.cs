@@ -283,6 +283,12 @@ public sealed class NexusApiClient : IDisposable
     public Task<JsonElement> DecideStepAsync(string jobId, string stepId, bool approve, string inputDigest, CancellationToken ct = default) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"api/v1/jarvis/jobs/{Uri.EscapeDataString(jobId)}/approve", new { stepId, approve, inputDigest }, authorized: true, ct);
 
+    // ---- M6 parity: memory (with dreaming proposals), skills and activity; the server decides everything ----
+    public Task<JsonElement> JarvisGetAsync(string path, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Get, "api/v1/jarvis/" + path, null, authorized: true, ct);
+    public Task<JsonElement> JarvisSendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(method, "api/v1/jarvis/" + path, body, authorized: true, ct);
+
     /// <summary>action: pause, resume or cancel. All take effect between steps.</summary>
     public Task<JsonElement> JobActionAsync(string jobId, string action, CancellationToken ct = default) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"api/v1/jarvis/jobs/{Uri.EscapeDataString(jobId)}/{action}", null, authorized: true, ct);
