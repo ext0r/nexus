@@ -7,7 +7,7 @@ namespace Nexus.Tray.Services;
 /// One 16 kHz mono microphone stream for Jarvis. Idle: each 80 ms goes to the local wake-word model.
 /// Recording: the question is kept until about a second of silence (10 s at most) and returned as WAV.
 /// Paused: audio is dropped (while Jarvis thinks or speaks, so his own voice can't wake him).
-/// Only a recorded question ever leaves the PC, and only after a wake or a mic press.
+/// Only a recorded question ever leaves the PC, and only after a wake, a double clap or a mic press.
 /// </summary>
 public sealed class VoiceInput : IDisposable
 {
@@ -29,6 +29,10 @@ public sealed class VoiceInput : IDisposable
 
     /// <summary>Raised on a background thread when "hey jarvis" / "jarvis" is heard.</summary>
     public event Action? Woke;
+
+    /// <summary>Raised on a background thread on two claps in a row (while idle, like the wake word).</summary>
+    public event Action? Clapped;
+    private readonly ClapDetector _claps = new();
 
     public bool Paused { get; set; }
     public bool WakeAvailable => _detector is not null;
@@ -117,7 +121,9 @@ public sealed class VoiceInput : IDisposable
         QuestionRecorder? recorder;
         lock (_gate) recorder = _recorder;
         if (recorder is not null) { recorder.Add(samples); return; }
-        if (Paused || _detector is null) { _pending.Clear(); return; }
+        if (Paused) { _pending.Clear(); return; }
+        if (_claps.Add(samples)) { Log("double clap"); _pending.Clear(); Clapped?.Invoke(); return; }
+        if (_detector is null) { _pending.Clear(); return; }
 
         _pending.AddRange(samples);
         while (_pending.Count >= WakeWordDetector.ChunkSamples)
@@ -153,7 +159,7 @@ public sealed class VoiceInput : IDisposable
         private const double SilenceSeconds = 1.0;
         private readonly List<short> _audio = [];
         private readonly TaskCompletionSource<byte[]?> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private const double MinSpeechSeconds = 0.5; // a clap, a door or a cough is shorter than a spoken question
+        private const double MinSpeechSeconds = 0.3; // claps, a door or a cough are shorter; "clip that" is not
         private double _noiseFloor = -1, _quietFor, _elapsed, _voiced;
         private bool _heardSpeech;
 

@@ -95,6 +95,7 @@ public partial class MainWindow
         }
         _voiceInput = new VoiceInput(detector);
         _voiceInput.Woke += () => Dispatcher.BeginInvoke(() => _ = OnWakeAsync());
+        _voiceInput.Clapped += () => Dispatcher.BeginInvoke(() => _ = OnDoubleClapAsync());
         return _voiceInput;
     }
 
@@ -147,19 +148,73 @@ public partial class MainWindow
         CheckedLine.Text = "Yes, sir?";
         try
         {
-            await PlayAndWaitAsync(await AckClipAsync());
+            // "Jarvis, clip that" in one breath: if the owner keeps talking right after the wake word, that is the
+            // question, with no "Yes, sir?" in between; a second of silence means they wait for the reply
+            byte[]? said = null;
+            try { said = await Voice().RecordQuestionAsync(CancellationToken.None, noSpeechSeconds: 1); }
+            catch (Exception ex) when (ex is NAudio.MmException or InvalidOperationException) { }
+            if (said is null) await PlayAndWaitAsync(await AckClipAsync());
             _askedByWake = true;
-            await ToggleListeningAsync(); // SendChatAsync takes the flag when a question was heard
+            await ToggleListeningAsync(recorded: said); // SendChatAsync takes the flag when a question was heard
         }
         catch (Exception ex) { VoiceInput.Log("wake flow error: " + ex); }
         finally { _askedByWake = false; }
     }
 
+    /// <summary>
+    /// Two claps, then "Wake up, daddy's home": Jarvis greets the owner and listens. Anything else said after the
+    /// claps is dropped, so a clap in a song or a game never asks Jarvis something.
+    /// </summary>
+    private async Task OnDoubleClapAsync()
+    {
+        if (_listening || _thinking || _speaking || _api is null) return;
+        _listening = true;
+        CheckedLine.Text = "Listening...";
+        string? heard = null;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            heard = await ListenAndTranscribeAsync(cts.Token, noSpeechSeconds: 4);
+        }
+        catch (Exception ex) when (ex is NexusApiException or HttpRequestException or OperationCanceledException or NAudio.MmException or InvalidOperationException)
+        {
+            VoiceInput.Log("clap listen failed: " + ex.GetType().Name);
+        }
+        finally { _listening = false; }
+        VoiceInput.Log("after the claps: " + (heard ?? "nothing"));
+        if (heard is not null && VoiceShortcuts.Match(heard) == VoiceShortcuts.Kind.DaddysHome) await HandleShortcutAsync(heard);
+        else CheckedLine.Text = "";
+    }
+
+    /// <summary>Phrases answered on this PC (VoiceShortcuts). True when it was one of them.</summary>
+    private async Task<bool> HandleShortcutAsync(string heard)
+    {
+        switch (VoiceShortcuts.Match(heard))
+        {
+            case VoiceShortcuts.Kind.Clip:
+                var (ok, message) = AppLauncher.ClipNvidia(); // first: the clip ends at this moment
+                VoiceInput.Log("nvidia clip: " + message);
+                CheckedLine.Text = message;
+                await SpeakAsync(ok ? "Clipped, sir." : "I can't, sir. The NVIDIA overlay isn't running.");
+                return true;
+            case VoiceShortcuts.Kind.YouUp:
+                CheckedLine.Text = VoiceShortcuts.YouUpReply;
+                await SpeakAsync(VoiceShortcuts.YouUpReply);
+                return true;
+            case VoiceShortcuts.Kind.DaddysHome:
+                CheckedLine.Text = VoiceShortcuts.DaddysHomeReply;
+                await SpeakThenListenAsync(VoiceShortcuts.DaddysHomeReply); // greets, then listens like after a wake
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Records the question on the shared mic and has the server transcribe it. Null when nothing usable was said.</summary>
-    private async Task<string?> ListenAndTranscribeAsync(CancellationToken ct, int noSpeechSeconds = 6)
+    private async Task<string?> ListenAndTranscribeAsync(CancellationToken ct, int noSpeechSeconds = 6, byte[]? recorded = null)
     {
         if (_api is null) throw new InvalidOperationException("Not signed in.");
-        var wav = await Voice().RecordQuestionAsync(ct, noSpeechSeconds);
+        var wav = recorded ?? await Voice().RecordQuestionAsync(ct, noSpeechSeconds);
         if (wav is null) return null;
         CheckedLine.Text = "Thinking...";
         var text = await _api.TranscribeAsync(wav, ct);

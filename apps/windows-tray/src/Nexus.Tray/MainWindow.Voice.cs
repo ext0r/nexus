@@ -46,7 +46,7 @@ public partial class MainWindow
     private bool _offlineHintShown;
     private CancellationTokenSource? _questionCts;
 
-    private async Task ToggleListeningAsync(bool followUp = false)
+    private async Task ToggleListeningAsync(bool followUp = false, byte[]? recorded = null)
     {
         if (_listening) { _questionCts?.Cancel(); _listen?.Cancel(); _offlineEngine?.RecognizeAsyncCancel(); return; }
         if (_thinking) { CheckedLine.Text = "Nexus is still answering; ask again in a moment."; return; }
@@ -64,7 +64,7 @@ public partial class MainWindow
         try
         {
             // first choice: record on the shared mic and let the server transcribe (handles accents and Spanish)
-            heard = await ListenAndTranscribeAsync(_questionCts.Token, followUp ? 8 : 6);
+            heard = await ListenAndTranscribeAsync(_questionCts.Token, followUp ? 8 : 6, recorded);
             transcribed = true;
         }
         catch (Exception ex) when (ex is NexusApiException or HttpRequestException or NAudio.MmException or InvalidOperationException
@@ -123,6 +123,7 @@ public partial class MainWindow
             if (NavAsk.IsChecked == true) RenderView();
             return;
         }
+        if (await HandleShortcutAsync(heard)) return;
         _askedByVoice = true;
         NavAsk.IsChecked = true;
         await SendChatAsync(heard);

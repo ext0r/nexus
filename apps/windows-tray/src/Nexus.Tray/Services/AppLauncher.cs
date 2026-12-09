@@ -152,6 +152,20 @@ internal static class AppLauncher
         return (true, k == Semicolon ? "Pressed your Discord deafen keybind (Alt+;)." : "Pressed your Discord mute keybind (Alt+').");
     }
 
+    /// <summary>NVIDIA app Instant Replay: saves the last minutes as a clip. Its default hotkey is Alt+F10.</summary>
+    public static (bool Ok, string Message) ClipNvidia() =>
+        NvidiaClip(() => Process.GetProcessesByName("NVIDIA Overlay").Length > 0, (vk, up) => keybd_event(vk, 0, up ? 0x0002u : 0u, UIntPtr.Zero));
+
+    internal static (bool Ok, string Message) NvidiaClip(Func<bool> overlayRunning, Action<byte, bool> key)
+    {
+        const byte Alt = 0x12, F10 = 0x79;
+        // shortcut: the NVIDIA app's default Alt+F10; read the owner's own hotkey if they ever change it
+        if (!overlayRunning()) return (false, "The NVIDIA overlay isn't running, so there's nothing to clip.");
+        key(Alt, false); key(F10, false);
+        key(F10, true); key(Alt, true);
+        return (true, "Saved an Instant Replay clip (Alt+F10).");
+    }
+
     // ---------- links ----------
 
     private static readonly Dictionary<string, string> Browsers = new(StringComparer.OrdinalIgnoreCase)
