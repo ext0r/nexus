@@ -1,4 +1,5 @@
 import { DrizzleScheduledSendRepository } from "./modules/mail/scheduled.js";
+import { DrizzleDesktopStore } from "./modules/desktop/store.js";
 import { DrizzleInputSessionStore } from "./modules/jarvis/input-sessions.js";
 import "dotenv/config";
 import { Redis } from "ioredis";
@@ -194,6 +195,10 @@ async function main(): Promise<void> {
     jarvisCommands: new DrizzleDeviceCommandStore(dbClient.db),
     jarvisInputSessions: new DrizzleInputSessionStore(dbClient.db),
     jarvisSkills: new DrizzleSkillRepository(dbClient.db),
+    desktopStore: new DrizzleDesktopStore(dbClient.db),
+    async enqueueDesktopTask(taskId) {
+      await queues.desktopTasksQueue.add("run", { taskId });
+    },
     async enqueueJarvisJob(jobId) {
       await queues.jarvisJobsQueue.add("advance", { jobId });
     },

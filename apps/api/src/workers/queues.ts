@@ -9,6 +9,7 @@ export const QUEUE_PC_WATCHDOG = "nexus-pc-watchdog";
 export const QUEUE_XCC_WATCHDOG = "nexus-xcc-watchdog";
 export const QUEUE_STATUS_PROBE = "nexus-status-probe";
 export const QUEUE_JARVIS_JOBS = "jarvis-jobs";
+export const QUEUE_DESKTOP_TASKS = "desktop-tasks";
 /** jarvis-worker publishes Job events here; nexus-api relays them to the owner's sockets */
 export const JARVIS_EVENTS_CHANNEL = "jarvis:events";
 export const WORKER_HEARTBEAT_KEY = "nexus:worker:heartbeat";
@@ -36,6 +37,7 @@ export interface QueueRegistry {
   xccWatchdogQueue: Queue<Record<string, never>>;
   statusProbeQueue: Queue<Record<string, never>>;
   jarvisJobsQueue: Queue<JarvisJobData>;
+  desktopTasksQueue: Queue<{ taskId: string }>;
   close(): Promise<void>;
 }
 
@@ -95,6 +97,12 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     defaultJobOptions
   });
 
+  // Claude's desktop: one attempt; a task never runs twice (the runner starts only queued tasks)
+  const desktopTasksQueue = new Queue<{ taskId: string }>(QUEUE_DESKTOP_TASKS, {
+    connection,
+    defaultJobOptions: { attempts: 1, removeOnComplete: 200, removeOnFail: 200 }
+  });
+
   return {
     connection,
     notificationsQueue,
@@ -105,6 +113,7 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
     xccWatchdogQueue,
     statusProbeQueue,
     jarvisJobsQueue,
+    desktopTasksQueue,
     async close(): Promise<void> {
       await notificationsQueue.close();
       await maintenanceQueue.close();
@@ -114,6 +123,7 @@ export function createQueueRegistry(redisUrl: string): QueueRegistry {
       await xccWatchdogQueue.close();
       await statusProbeQueue.close();
       await jarvisJobsQueue.close();
+      await desktopTasksQueue.close();
       await connection.quit();
     }
   };

@@ -2208,6 +2208,8 @@ async function refreshActiveView() {
       await loadJarvisData();
     } else if (activeView === "calendar") {
       await loadCalendarData();
+    } else if (activeView === "desktop") {
+      await loadDesktopData();
     }
   } catch (err) {
     if (err && err.status !== 401) {

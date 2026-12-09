@@ -1,6 +1,9 @@
 networks:
   nexus_internal:
     driver: bridge
+  # Claude's desktop only: it reaches the internet, Caddy (live view) and jarvis-worker, never Postgres or Redis
+  nexus_desktop:
+    driver: bridge
 
 services:
   caddy:
@@ -22,6 +25,7 @@ services:
       - nexus-api
     networks:
       - nexus_internal
+      - nexus_desktop
 
   timescaledb:
     image: timescale/timescaledb:latest-pg16
@@ -147,8 +151,33 @@ services:
         condition: service_started
     networks:
       - nexus_internal
+      - nexus_desktop
+
+  # Claude's desktop (infra/desktop): a sandboxed Linux desktop Jarvis drives with computer use.
+  # No env_file: none of Nexus's secrets go in, only the agent's own token. Stop it to switch the desktop off.
+  claude-desktop:
+    build:
+      context: ./desktop
+    image: nexus-claude-desktop:latest
+    container_name: claude-desktop
+    restart: unless-stopped
+    environment:
+      AGENT_TOKEN: ${DESKTOP_AGENT_TOKEN:-}
+    mem_limit: 2g
+    cpus: 1.0
+    pids_limit: 1024
+    shm_size: 512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - claude_desktop_home:/home/claude
+    networks:
+      - nexus_desktop
 
 volumes:
+  claude_desktop_home:
   nexus_caddy_data:
   nexus_caddy_config:
   nexus_pg_data:

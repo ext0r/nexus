@@ -1,4 +1,5 @@
 import { Type } from "@sinclair/typebox";
+import type { DesktopStore } from "../desktop/store.js";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../../config/env.js";
 import type { InputSessions } from "./input-sessions.js";
@@ -48,6 +49,8 @@ const stepDto = (s: StepRecord) => ({
 export interface JobRouteDeps {
   /** D6: emergency stop and switching pc:input off end open keyboard/mouse sessions at once */
   inputSessions?: InputSessions;
+  /** the emergency stop also stops Claude's desktop */
+  desktop?: Pick<DesktopStore, "requestCancel">;
   config: AppConfig;
   authRepo: AuthRepository;
   jobs: JobRepository;
@@ -213,6 +216,7 @@ export function registerJarvisJobRoutes(app: FastifyInstance, deps: JobRouteDeps
   app.post("/api/v1/jarvis/stop", { preHandler: requireClient }, async (request) => {
     const userId = request.auth!.userId;
     await deps.inputSessions?.endAll(userId, "emergency_stop");
+    await deps.desktop?.requestCancel(userId);
     const ids = await deps.jobs.requestCancel(userId);
     await deps.jobs.audit({ userId, event: "emergency_stop", detail: { jobs: ids.length } });
     for (const id of ids) await deps.enqueueJob(id);

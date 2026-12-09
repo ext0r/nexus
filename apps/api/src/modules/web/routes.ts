@@ -1,5 +1,6 @@
 import { JARVIS_CSS, JARVIS_JS } from "./jarvis.js";
 import { CALENDAR_CSS, CALENDAR_JS } from "./calendar.js";
+import { DESKTOP_CSS, DESKTOP_JS } from "./desktop.js";
 import { TWOFACTOR_CSS, TWOFACTOR_JS } from "./twofactor.js";
 import type { FastifyInstance } from "fastify";
 import { LANDING_JS, LOGIN_JS, STATUS_JS } from "./scripts.js";
@@ -75,7 +76,7 @@ export function registerWebRoutes(app: FastifyInstance): void {
     return reply
       .header("Cache-Control", "public, max-age=300")
       .type("text/css; charset=utf-8")
-      .send(NEXUS_CSS + JARVIS_CSS + CALENDAR_CSS + TWOFACTOR_CSS);
+      .send(NEXUS_CSS + JARVIS_CSS + CALENDAR_CSS + DESKTOP_CSS + TWOFACTOR_CSS);
   });
 
   app.get("/favicon.svg", async (_request, reply) => {
@@ -140,6 +141,6 @@ export function registerWebRoutes(app: FastifyInstance): void {
     return reply
       .header("Cache-Control", "public, max-age=300")
       .type("application/javascript; charset=utf-8")
-      .send(LOGIN_JS + JARVIS_JS + CALENDAR_JS + TWOFACTOR_JS);
+      .send(LOGIN_JS + JARVIS_JS + CALENDAR_JS + DESKTOP_JS + TWOFACTOR_JS);
   });
 }

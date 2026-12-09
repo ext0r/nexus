@@ -34,6 +34,8 @@ import { registerWebRoutes } from "./modules/web/routes.js";
 import { registerVoiceRoutes } from "./modules/voice/routes.js";
 import { registerSmsRoutes } from "./modules/sms/routes.js";
 import { registerCalendarRoutes } from "./modules/calendar/routes.js";
+import { registerDesktopRoutes } from "./modules/desktop/routes.js";
+import type { DesktopStore } from "./modules/desktop/store.js";
 import { CalendarService } from "./modules/calendar/service.js";
 import type { CalendarStore } from "./modules/calendar/store.js";
 import { PhoneLine, type PlacedCalls } from "./modules/phone/call.js";
@@ -101,6 +103,9 @@ export interface AppDependencies {
   /** the owner's calendar (Nexus copy + Google) */
   calendarStore?: CalendarStore;
   calendarFetch?: typeof fetch;
+  /** Claude's desktop: its tasks, and the hand-off to jarvis-worker */
+  desktopStore?: DesktopStore;
+  enqueueDesktopTask?: (taskId: string) => Promise<void>;
   scheduledSendRepo?: ScheduledSendRepository;
   scheduledSendIntervalMs?: number;
   jarvisRepo?: JarvisRepository;
@@ -359,6 +364,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         control
       });
   registerAssistantRoutes(app, { config, authRepo, assistant });
+  if (deps.desktopStore && deps.enqueueDesktopTask) {
+    registerDesktopRoutes(app, { config, authRepo, store: deps.desktopStore, enqueue: deps.enqueueDesktopTask });
+  }
   if (deps.calendarStore) {
     registerCalendarRoutes(app, { config, authRepo, store: deps.calendarStore, service: new CalendarService(config, deps.calendarStore, deps.calendarFetch) });
   }
@@ -394,7 +402,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
         tools,
         enqueueJob: deps.enqueueJarvisJob,
         ...(deps.jarvisSkills ? { skills: deps.jarvisSkills } : {}),
-        ...(inputSessions ? { inputSessions } : {})
+        ...(inputSessions ? { inputSessions } : {}),
+        ...(deps.desktopStore ? { desktop: deps.desktopStore } : {})
       });
       if (deps.jarvisSkills) {
         registerJarvisSkillRoutes(app, { config, authRepo, skills: deps.jarvisSkills, jobs: deps.jarvisJobs, tools, enqueueJob: deps.enqueueJarvisJob });

@@ -1,5 +1,6 @@
 import { JARVIS_RAIL_BUTTON, JARVIS_VIEW_HTML } from "./jarvis.js";
 import { CALENDAR_RAIL_BUTTON, CALENDAR_VIEW_HTML } from "./calendar.js";
+import { DESKTOP_RAIL_BUTTON, DESKTOP_VIEW_HTML } from "./desktop.js";
 import { TWOFACTOR_VIEW_HTML } from "./twofactor.js";
 export function renderLandingPage(): string {
   return `<!DOCTYPE html>
@@ -310,6 +311,7 @@ export function renderLoginPage(): string {
             <span>Assistant</span>
           </button>
 ${CALENDAR_RAIL_BUTTON}
+${DESKTOP_RAIL_BUTTON}
 ${JARVIS_RAIL_BUTTON}
 
           <p class="rail-section-label">Infrastructure</p>
@@ -847,6 +849,7 @@ ${JARVIS_RAIL_BUTTON}
 
 ${JARVIS_VIEW_HTML}
 ${CALENDAR_VIEW_HTML}
+${DESKTOP_VIEW_HTML}
 
           <div id="view-notifications" class="console-view hidden">
             <section id="notifications" class="flow-table-card" aria-labelledby="notifications-title">

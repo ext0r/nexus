@@ -11,6 +11,14 @@
     Referrer-Policy "strict-origin-when-cross-origin"
   }
 
+  # Claude's desktop live view (noVNC); the API checks the owner's view cookie on every request
+  handle_path /claude-desktop/* {
+    forward_auth nexus-api:3001 {
+      uri /api/v1/desktop/view/check
+    }
+    reverse_proxy claude-desktop:6080
+  }
+
   # SSE streaming (AI responses) and WebSockets
   @realtime path /api/v1/ai/* /api/v1/ws* /api/v1/jarvis/companion/ws /api/v1/phone/dial/*
   handle @realtime {

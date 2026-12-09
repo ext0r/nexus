@@ -57,6 +57,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | `0021_jarvis_input_sessions` | table `jarvis_input_sessions` (D6: one row per approved keyboard/mouse session; `step_id` unique) | End open sessions first (`UPDATE jarvis_input_sessions SET state='ended', end_reason='error', ended_at=now() WHERE state <> 'ended';`), then `DROP TABLE jarvis_input_sessions;` |
 | `0022_jarvis_dreaming` | tables `jarvis_dream_state` (per owner switch, watermark, daily count, claim) and `jarvis_memory_proposals` | `DROP TABLE jarvis_memory_proposals, jarvis_dream_state;` Memories dreaming already saved stay (they are ordinary `inferred` rows). |
 | `0023_calendar` | tables `calendar_accounts` (one Google sign-in per owner, encrypted tokens, sync token, sync lease) and `calendar_events` (Nexus's own copy: the source of truth) | `DROP TABLE calendar_events, calendar_accounts;` This deletes the owner's Nexus copy of the calendar; Google keeps its own. |
+| `0024_claude_desktop` | tables `desktop_tasks` (Claude's desktop tasks, their state, cost and the question waiting for the owner) and `desktop_task_steps` (each action with its screenshot, kept 7 days) | `DROP TABLE desktop_task_steps, desktop_tasks;` Only Claude's desktop history is lost. |
 
 
 All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0022 together. 0010–0022 contain no DROP, RENAME, type change or new NOT NULL without a default (checked 2026-12-08), and all 23 applied cleanly to a fresh throwaway Postgres (`scripts/jarvis-db-check.ts`, 63 checks).
@@ -277,3 +278,10 @@ All of them only add, so the previous image runs against the new schema. Roll ba
     - `JARVIS_EMBEDDING_MODEL`, `JARVIS_GOOGLE_FREE_TIER`, `JARVIS_LLM_TIMEOUT_MS`;
     - `JARVIS_MODELS`, `JARVIS_MODEL_ROUTES`, `JARVIS_VISION_ROUTES`;
     - `JARVIS_QUOTA_ROUTE`, `JARVIS_QUOTA_RPD`, `JARVIS_QUOTA_RPM`, `JARVIS_QUOTA_TPM`, `JARVIS_QUOTA_INTERACTIVE_RESERVE`.
+
+### 2026-12-09: Claude's desktop
+
+- **What:** a sandboxed Linux desktop (`infra/desktop`, service `claude-desktop`: Xvfb 1280x800, XFCE, Firefox, noVNC) that Haiku 5.5 drives with the `computer_toolset_20260801` computer-use toolset. Tasks come from the console view "Claude's desktop" and run one at a time in jarvis-worker (queue `desktop-tasks`, `modules/desktop/runner.ts`).
+- **Guardrails:** `ask_owner` before paying, sending, posting, signing up or agreeing to terms (the console shows Yes/No; 30 minutes, then no). It never types passwords: the owner signs in from the live view. It stops at `DESKTOP_MAX_STEPS` (40) model turns or the `DESKTOP_DAILY_CENTS` cap (100), and on the emergency stop. Calls go through the shared Anthropic quota as background requests, so a running task competes with phone calls for the per-minute budget.
+- **Isolation:** the container gets no `.env`, only its agent token. It is only on the `nexus_desktop` network (Caddy and jarvis-worker), with no Postgres or Redis, 2 GB and 1 CPU, all capabilities dropped. The agent (port 8000) and noVNC (6080) are not published. The live view is `/claude-desktop/` behind Caddy `forward_auth`, using a one-minute ticket that turns into a 2-hour HttpOnly cookie.
+- **Migration:** 0024, additive.

@@ -2,6 +2,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  customType,
   date,
   index,
   integer,
@@ -1015,4 +1016,48 @@ export const calendarEvents = pgTable(
     index("calendar_events_user_starts_idx").on(table.userId, table.startsAt),
     index("calendar_events_user_date_idx").on(table.userId, table.startDate)
   ]
+);
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+export type DesktopTaskState = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
+
+/** A task Claude does on its own desktop (a sandboxed container on the VPS), driven by the computer-use loop. */
+export const desktopTasks = pgTable(
+  "desktop_tasks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    instruction: text("instruction").notNull(),
+    state: text("state").$type<DesktopTaskState>().notNull().default("queued"),
+    result: text("result"),
+    /** what Claude asked before an action with real-world consequences; the owner answers it */
+    question: text("question"),
+    decision: text("decision").$type<"approved" | "declined">(),
+    cancelRequested: boolean("cancel_requested").notNull().default(false),
+    steps: integer("steps").notNull().default(0),
+    costUsd: numeric("cost_usd", { precision: 10, scale: 6, mode: "number" }).notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true })
+  },
+  (table) => [index("desktop_tasks_user_idx").on(table.userId, table.createdAt)]
+);
+
+/** Every action Claude took on its desktop, with the screenshot it saw (kept 7 days). */
+export const desktopTaskSteps = pgTable(
+  "desktop_task_steps",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => desktopTasks.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"action" | "say" | "ask" | "answer" | "error">().notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull(),
+    screenshot: bytea("screenshot"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("desktop_task_steps_task_idx").on(table.taskId, table.id)]
 );

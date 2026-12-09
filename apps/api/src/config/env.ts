@@ -74,6 +74,10 @@ const EnvSchema = Type.Object({
   PHONE_AUTO_CALL: Type.Boolean(),
   PHONE_CALL_TIME: Type.String(),
   PHONE_CALL_TZ: Type.String(),
+  DESKTOP_AGENT_URL: Type.String(),
+  DESKTOP_AGENT_TOKEN: Type.String(),
+  DESKTOP_DAILY_CENTS: Type.Integer({ minimum: 0 }),
+  DESKTOP_MAX_STEPS: Type.Integer({ minimum: 1, maximum: 200 }),
   CALL_TIMES: Type.Array(Type.String()),
   CALL_TZ: Type.String(),
   BRIEFING_HOUR: Type.Number({ minimum: -1, maximum: 23 }),
@@ -214,6 +218,12 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     PHONE_CALL_TIME: /^([01]\d|2[0-3]):[0-5]\d$/.test(envSource.PHONE_CALL_TIME ?? "") ? envSource.PHONE_CALL_TIME! : "12:00",
     // GMT-4 all year (IANA names it Etc/GMT+4: the sign is inverted)
     PHONE_CALL_TZ: envSource.PHONE_CALL_TZ || "Etc/GMT+4",
+    // Claude's desktop (infra/desktop): the agent inside the container; empty = off
+    DESKTOP_AGENT_URL: (envSource.DESKTOP_AGENT_URL ?? "").replace(/\/+$/, ""),
+    DESKTOP_AGENT_TOKEN: envSource.DESKTOP_AGENT_TOKEN ?? "",
+    // what Claude's desktop may spend on Haiku per day (UTC), in US cents; and model turns per task
+    DESKTOP_DAILY_CENTS: parseNumber(envSource.DESKTOP_DAILY_CENTS, 100, "DESKTOP_DAILY_CENTS"),
+    DESKTOP_MAX_STEPS: parseNumber(envSource.DESKTOP_MAX_STEPS, 40, "DESKTOP_MAX_STEPS"),
     CALL_TIMES: (envSource.CALL_TIMES ?? "12:30,17:00").split(",").map((t) => t.trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)),
     CALL_TZ: envSource.CALL_TZ ?? envSource.BRIEFING_TZ ?? "UTC",
     // daily assistant summary pushed to the owner; -1 turns it off
