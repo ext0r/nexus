@@ -28,7 +28,8 @@ const CHUNK_BYTES = 3200; // 400 ms of μ-law per media frame
 export type Outbound = { type: "media"; payload: string } | { type: "mark"; name: string } | { type: "clear" } | { type: "end_call" } | { type: "ping_pong"; timestamp: unknown };
 
 export interface CallDeps {
-  ownerNumber: string;
+  /** the owner's phones: the only numbers Jarvis calls or answers */
+  ownerNumbers: string[];
   pin: string;
   ownerUserId: () => Promise<string | null>;
   /** one Jarvis chat turn on the phone channel; the reply text */
@@ -116,9 +117,9 @@ export class PhoneLine {
     };
     if (c.call_id !== callId) return refuse("call id differs from the URL");
     if (c.formats?.inbound !== "mulaw_8000" || c.formats?.outbound !== "mulaw_8000") return refuse("audio format is not mulaw_8000");
-    const owner = digits(this.deps.ownerNumber);
+    const owners = new Set(this.deps.ownerNumbers.map(digits).filter(Boolean));
     const outbound = c.direction === "outbound";
-    if (!owner || (outbound ? digits(c.to) !== owner : c.direction !== "inbound" || digits(c.from) !== owner)) return refuse("not the owner's number");
+    if (!owners.has(digits(outbound ? c.to : c.from)) || (!outbound && c.direction !== "inbound")) return refuse("not the owner's number");
     if (!outbound && this.deps.pin.length < MIN_PIN_DIGITS) return refuse("no PIN of 6 or more digits is set, so calls in are off");
     while (this.wrongPins.length && Date.now() - this.wrongPins[0]! > WRONG_PIN_WINDOW_MS) this.wrongPins.shift();
     if (!outbound && this.wrongPins.length >= MAX_WRONG_PINS) return refuse("too many wrong PINs this hour");

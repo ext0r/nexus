@@ -8,7 +8,7 @@ import type { JarvisChat } from "../jarvis/conversations.js";
 import { synthesizeJarvis, transcribeQuestion } from "../voice/routes.js";
 import { roboticMulaw, verifyDialSignature } from "./audio.js";
 import { type CallDeps, type Outbound, PhoneLine } from "./call.js";
-import { PhoneCallError, phoneCallsConfigured, placeOwnerCall } from "./dialer.js";
+import { PhoneCallError, phoneCallsConfigured, placeOwnerCall, ownerPhones } from "./dialer.js";
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const RELINK_MS = 20_000; // Dial re-dials a dropped link for about 15 s
@@ -27,7 +27,7 @@ export async function synthesizePhone(config: AppConfig, text: string, fetchImpl
 
 export function phoneDepsFromConfig(config: AppConfig, authRepo: AuthRepository, chat: JarvisChat, log: CallDeps["log"], fetchImpl: typeof fetch = fetch): CallDeps {
   return {
-    ownerNumber: config.OWNER_PHONE_NUMBER,
+    ownerNumbers: ownerPhones(config),
     pin: config.PHONE_PIN,
     // a single-owner server, as texting Jarvis assumes too
     ownerUserId: async () => (await authRepo.listUserIds())[0] ?? null,

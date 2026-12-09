@@ -28,7 +28,7 @@ function setup(over: Partial<CallDeps> = {}, callId = "call_1") {
   const chats: Array<{ conversationId: string | undefined; message: string }> = [];
   const spoken: string[] = [];
   const line = new PhoneLine({
-    ownerNumber: OWNER,
+    ownerNumbers: [OWNER, "+15554443333"],
     pin: "432100",
     ownerUserId: async () => "u1",
     chat: async (_u, conversationId, message) => {
@@ -106,6 +106,10 @@ describe("a phone call", () => {
       expect(t.sent).toEqual([{ type: "end_call" }]);
       expect(t.line.calls.size).toBe(0);
     }
+    const otherPhone = setup();
+    otherPhone.handle(connected({ from: "+1 (555) 444-3333" }));
+    await flush();
+    expect(otherPhone.sent.some((m) => m.type === "end_call")).toBe(false); // the owner's second phone may call in too
     const noPin = setup({ pin: "" });
     noPin.handle(connected());
     expect(noPin.sent).toEqual([{ type: "end_call" }]);

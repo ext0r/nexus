@@ -65,6 +65,7 @@ const EnvSchema = Type.Object({
   INFOBIP_BASE_URL: Type.String(),
   INFOBIP_SMS_FROM: Type.String(),
   OWNER_PHONE_NUMBER: Type.String(),
+  OWNER_PHONE_NUMBER_2: Type.String(),
   SMS_INBOUND_SECRET: Type.String(),
   DIAL_AUDIO_SECRET: Type.String(),
   DIAL_API_KEY: Type.String(),
@@ -197,6 +198,8 @@ export function loadConfig(envSource: Record<string, string | undefined> = proce
     INFOBIP_BASE_URL: envSource.INFOBIP_BASE_URL ?? "",
     INFOBIP_SMS_FROM: envSource.INFOBIP_SMS_FROM ?? "",
     OWNER_PHONE_NUMBER: envSource.OWNER_PHONE_NUMBER ?? "",
+    // the owner's second phone: Jarvis calls it when Dial refuses the first, and takes calls from it
+    OWNER_PHONE_NUMBER_2: envSource.OWNER_PHONE_NUMBER_2 ?? "",
     // texting Jarvis: Infobip forwards inbound SMS to /api/v1/sms/inbound/<this secret>; empty = off
     SMS_INBOUND_SECRET: envSource.SMS_INBOUND_SECRET ?? "",
     // phoning Jarvis through Dial's audio pipe (wss://<host>/api/v1/phone/dial/<call_id>); empty secret = off

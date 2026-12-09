@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../../config/env.js";
 import type { NotificationRecord } from "../../notifications/notification.repository.js";
 import { MemoryPlacedCalls } from "../../phone/call.js";
+import { placeOwnerCall } from "../../phone/dialer.js";
 import { pickUrgent, type CallStore } from "../urgent-calls.js";
 import { phoneCallSchedule, runUrgentPhoneCall } from "../urgent-phone-call.js";
 
@@ -83,6 +84,25 @@ describe("Jarvis phoning the owner", () => {
     const t = setup(superUrgent, {}, 402);
     expect(await t.run()).toMatchObject({ outcome: "failed", items: 2, error: expect.stringContaining("insufficient_credit") });
     expect(await t.run(new Date(noon.getTime() + 24 * 3600_000))).toEqual({ outcome: "nothing" });
+  });
+
+  it("calls the second phone when Dial refuses the first, and never anyone else", async () => {
+    const config = loadConfig({ ...env, OWNER_PHONE_NUMBER_2: "+15554443333" });
+    const placed = new MemoryPlacedCalls();
+    const tried: string[] = [];
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      const to = (JSON.parse(String(init.body)) as { to: string }).to;
+      tried.push(to);
+      return to === OWNER
+        ? new Response(JSON.stringify({ error: "Calls to this destination are not available due to regional restrictions.", code: "unsupported_region" }), { status: 403 })
+        : new Response(JSON.stringify({ call: { id: "call_2" } }), { status: 201 });
+    }) as unknown as typeof fetch;
+    expect(await placeOwnerCall(config, placed, "hi", fetchImpl)).toBe("call_2");
+    expect(tried).toEqual([OWNER, "+15554443333"]);
+    expect(await placed.take("call_2")).toBe("hi");
+
+    const allRefuse = (async () => new Response(JSON.stringify({ code: "unsupported_region" }), { status: 403 })) as unknown as typeof fetch;
+    await expect(placeOwnerCall(config, placed, "hi", allRefuse)).rejects.toThrow("phone 1: 403, unsupported_region; phone 2: 403, unsupported_region");
   });
 
   it("stays silent when switched off or when Dial is not set up", async () => {
