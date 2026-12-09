@@ -15,6 +15,9 @@
   handle_path /claude-desktop/* {
     forward_auth nexus-api:3001 {
       uri /api/v1/desktop/view/check
+      # the check is a plain GET: an upgrade header would let the API's websocket handling answer it with 101
+      header_up -Upgrade
+      header_up -Connection
     }
     reverse_proxy claude-desktop:6080
   }
