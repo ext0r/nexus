@@ -63,6 +63,8 @@ import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
 import { createMemoryService, type MemoryService, type MemoryStore } from "./modules/jarvis/memory.js";
 import { memoryTools } from "./modules/jarvis/memory-tools.js";
 import { registerJarvisMemoryRoutes } from "./modules/jarvis/memory.routes.js";
+import { Dreaming, type DreamStore } from "./modules/jarvis/dreaming.js";
+import { registerJarvisDreamingRoutes } from "./modules/jarvis/dreaming.routes.js";
 import type { SkillRepository } from "./modules/jarvis/skills.js";
 import { registerJarvisSkillRoutes } from "./modules/jarvis/skills.routes.js";
 
@@ -95,6 +97,7 @@ export interface AppDependencies {
   jarvisJobs?: JobRepository;
   jarvisPermissions?: PermissionStore;
   jarvisMemoryStore?: MemoryStore;
+  jarvisDreams?: DreamStore;
   jarvisSkills?: SkillRepository;
   /** tests: the screenshot analyser (production routes it to Claude Haiku 5.5 only) and a hook to await its work */
   jarvisScreenshotVision?: ModelGateway;
@@ -391,6 +394,10 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       if (memory && deps.jarvisMemoryStore) {
         const jobs = deps.jarvisJobs;
         registerJarvisMemoryRoutes(app, { config, authRepo, memory, store: deps.jarvisMemoryStore, audit: (e) => jobs.audit(e) });
+        if (deps.jarvisDreams) {
+          const dreaming = new Dreaming({ store: deps.jarvisDreams, memories: deps.jarvisMemoryStore, memory, gateway, modelLog: deps.jarvisRepo, audit: (e) => jobs.audit(e) });
+          registerJarvisDreamingRoutes(app, { config, authRepo, dreaming, store: deps.jarvisDreams });
+        }
       }
     }
   }

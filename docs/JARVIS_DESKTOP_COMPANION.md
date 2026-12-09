@@ -1,6 +1,6 @@
 # Jarvis desktop companion
 
-**Status (2026-12-08): D1–D5 are built and integration-tested on a throwaway stack. D6 (keyboard and mouse) is not started and needs separate approval. Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
+**Status (2026-12-08): D1–D5 are built and integration-tested on a throwaway stack. D6 (keyboard and mouse) is built and unit-tested; its real-desktop test is written but not yet run (see D6 below). Nothing is deployed.** The architecture was approved by the owner on 2026-12-08 with the decisions below. The first audit was on `main` at `c717d8b`.
 
 ## Progress
 
@@ -16,7 +16,7 @@
 | D3 desktop: machine key (DPAPI), signed calls, socket link with polling fallback, connection state in Settings, emergency stop over the live link | Built and tested (unit tests, plus an end-to-end test against a throwaway API). The Settings card was compiled but not displayed on screen. | `main` `6a85f76` |
 | D4 PC vision: approved screenshot, analysed by Claude Haiku 5.5 only | Built and tested (see the D4 test record) | `server` `8bd2e9b`, `main` `aeec4f4`; no migration |
 | D5 named PC commands, plus the screenshot privacy boundary | Built and tested (see the D5 test record) | `server` `1353c82`, `8a3dbfb`; `main` `b0eeaef`, `cf41870`; no migration |
-| D6 keyboard and mouse | Not started; needs separate approval | |
+| D6 keyboard and mouse | Built (server `ab21887`, tray `85f3a81`). Server, tray unit and real-Postgres tests pass. The real-desktop test is not run yet. | See "D6" below |
 
 **D1 limits, stated plainly:**
 - Pause, cancel and Stop all take effect between steps. A tool that is already running finishes; nothing interrupts it yet.
@@ -675,3 +675,74 @@ Desktop (xUnit, existing 63 kept):
 - **Kill switch without a deploy:** `JARVIS_COMPANION_ENABLED=false` in `.env` makes all `/companion/*` routes answer 503, and the app idles.
 - **Desktop:** the previous single-file build is kept as `Nexus.Tray.previous.exe` beside the current one. Rolling back means swapping the file. The old chat, control and voice paths never stop working, so an older app keeps running against the newer server.
 - **Per device:** revoke the companion credential in the Security Center.
+
+## D6: keyboard and mouse sessions (2026-12-08)
+
+**How a session works**
+- The scope `pc:input` is off by default.
+- `pc_control_session` is approved for every session, at any trust level. The card shows:
+  - the window (process id and title);
+  - keyboard and/or mouse;
+  - 1 to 5 minutes;
+  - the purpose.
+- The approval creates one `jarvis_input_sessions` row. It is tied to that step, that PC and that Job, so it can't be reused for another PC, Job or session.
+- `pc_input` actions (move, click, double/right click, scroll, type of 200 characters at most with no control characters, and allowlisted keys with optional Ctrl/Shift; never Win, Alt or function keys) need an open session on the same PC and Job, plus the matching capability. They are not approved one by one. Each is audited; typed text is recorded only as length and digest.
+
+**What ends a session**
+- **On the server:**
+  - Job finished;
+  - cancel;
+  - emergency stop;
+  - `pc:input` lowered below 3;
+  - master switch off;
+  - companion revoked;
+  - socket disconnect;
+  - expiry;
+  - approved but never started (2 minutes).
+- **On the PC:**
+  - owner input (low-level hooks that read only the injected flag);
+  - Ctrl+Alt+End;
+  - tray stop;
+  - lock;
+  - secure desktop or `consent.exe` (UAC);
+  - the approved window losing the foreground;
+  - link down;
+  - switch off;
+  - expiry.
+  - All are checked before every action, between every key and pointer event, and by a 250 ms watchdog.
+- On every end the PC:
+  - releases the keys and buttons it pressed;
+  - removes the hooks;
+  - hides the indicator (a red frame and banner showing the time left; click-through, never focused);
+  - reports the reason over HTTPS. The server pushes its own ends over the socket as `input_session_end`.
+- Input deliveries whose lease lapses are expired and never re-offered, so a reconnect does not replay input.
+
+**What the PC refuses to start a session on**
+- Ctrl+Alt+End not registered;
+- the live socket down;
+- the PC locked, or a secure desktop;
+- shells, admin, security and password tools, Explorer and Nexus;
+- elevated or uncheckable processes;
+- minimized windows;
+- an owner who is still using the PC;
+- a window that can't be brought to the front.
+
+**Tests**
+- Server unit: 6 tests (D6 file).
+- Tray unit: 12 tests with a recording sink and a fake desktop, covering:
+  - validation;
+  - refusals;
+  - typing, clicking and keys with nothing left held;
+  - owner input mid-shortcut releasing Ctrl;
+  - each stop condition mid-action;
+  - server ends not echoed back;
+  - the injected-flag rule.
+- Real Postgres: 0021 plus sessions and the no-replay sweep, from two pools.
+- **Real desktop: `InputSessionDesktopTests` (Category=Desktop) is written but not run.** It drives only a window the test creates, plus the hotkey test only if the test owns Ctrl+Alt+End.
+  - One attempt was refused by the owner-active guard ("You were using the PC") because the owner was using the PC.
+  - The owner was playing a game with anti-cheat (EAC), which blocks injected input, so the run was postponed at the owner's request.
+- **Manual checks still to do** (a program can't fake these):
+  - real physical input ending a session;
+  - a real lock;
+  - a real UAC prompt.
+

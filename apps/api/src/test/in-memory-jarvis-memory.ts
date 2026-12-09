@@ -52,14 +52,17 @@ export class InMemoryMemoryStore implements MemoryStore {
     return this.rows.filter((r) => r.userId === userId && !r.supersededBy).sort((a, b) => +b.updatedAt - +a.updatedAt).slice(0, limit).map(this.out);
   }
   async previousVersions(id: string, userId: string) {
-    const out: MemoryRecord[] = [];
-    let cursor = id;
-    for (;;) {
-      const r = this.rows.find((x) => x.userId === userId && x.supersededBy === cursor);
-      if (!r) return out;
-      out.push(this.out(r));
-      cursor = r.id;
+    const out: Stored[] = [];
+    let frontier = [id];
+    while (frontier.length) {
+      const rows = this.rows.filter((x) => x.userId === userId && x.supersededBy !== null && frontier.includes(x.supersededBy));
+      out.push(...rows);
+      frontier = rows.map((r) => r.id);
     }
+    return out.sort((a, b) => +b.updatedAt - +a.updatedAt).map(this.out);
+  }
+  async markSuperseded(ids: string[], byId: string, userId: string) {
+    for (const r of this.rows) if (r.userId === userId && ids.includes(r.id) && !r.supersededBy) Object.assign(r, { supersededBy: byId, updatedAt: this.stamp() });
   }
   async keywordCandidates(userId: string, words: string[], limit: number) {
     // like the tsquery `w1:* | w2:*`: any word that starts a content word counts

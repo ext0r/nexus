@@ -14,6 +14,7 @@ import { DrizzleAuthRepository } from "./repositories/auth.repository.js";
 import { DrizzleJobRepository, DrizzlePermissionStore, JobRunner } from "./modules/jarvis/jobs.js";
 import { PermissionEngine } from "./modules/jarvis/permissions.js";
 import { createMemoryService, DrizzleMemoryStore } from "./modules/jarvis/memory.js";
+import { Dreaming, DrizzleDreamStore } from "./modules/jarvis/dreaming.js";
 import { memoryTools } from "./modules/jarvis/memory-tools.js";
 import { DrizzleSkillRepository, skillToolsResolver } from "./modules/jarvis/skills.js";
 import { assistantTools, ToolRegistry } from "./modules/jarvis/tools.js";
@@ -66,7 +67,8 @@ async function main(): Promise<void> {
 
   const jobs = new DrizzleJobRepository(dbClient.db);
   const modelLog = new DrizzleJarvisRepository(dbClient.db);
-  const memory = createMemoryService(config, new DrizzleMemoryStore(dbClient.db), modelLog);
+  const memoryStore = new DrizzleMemoryStore(dbClient.db);
+  const memory = createMemoryService(config, memoryStore, modelLog);
   const toolRegistry = new ToolRegistry([
     ...assistantTools({ assistant, mailRepo, packageRepo, reminderRepo }),
     ...memoryTools(memory),
@@ -78,10 +80,11 @@ async function main(): Promise<void> {
   };
   // D6: session ends here reach the PC through the API's companion socket (jarvis.input_session)
   const inputSessions = new InputSessions(new DrizzleInputSessionStore(dbClient.db), { audit: (e) => jobs.audit(e), publish });
+  const gateway = createJarvisGateway(config, undefined, quotaFromConfig(config, new DrizzleQuotaStore(dbClient.db)));
   const runner = new JobRunner({
     inputSessions,
     repo: jobs,
-    gateway: createJarvisGateway(config, undefined, quotaFromConfig(config, new DrizzleQuotaStore(dbClient.db))),
+    gateway,
     tools: toolRegistry,
     // a skill Job sees only its pinned version's tools (stubbed in a dry run), rebuilt from the Job row on every advance
     toolsFor: skillToolsResolver({ repo: new DrizzleSkillRepository(dbClient.db), registry: toolRegistry }),
@@ -120,8 +123,14 @@ async function main(): Promise<void> {
   }, 15_000);
   expiry.unref();
 
+  // M4: owners who switched dreaming on, with new chat messages; capped per owner per day inside Dreaming
+  const dreaming = new Dreaming({ store: new DrizzleDreamStore(dbClient.db), memories: memoryStore, memory, gateway, modelLog, audit: (e) => jobs.audit(e) });
+  const dreamTick = setInterval(() => void dreaming.dreamDue().catch((err: unknown) => console.error("Jarvis dreaming tick failed:", err)), 60 * 60_000);
+  dreamTick.unref();
+
   const shutdown = async (): Promise<void> => {
     clearInterval(expiry);
+    clearInterval(dreamTick);
     await worker.close(); // waits for the running step to finish
     await registry.close();
     await publisher.quit();

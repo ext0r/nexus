@@ -8,7 +8,7 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | 1 | Foundation | Model gateway with fallback and per-attempt logging; server-side conversations; `/api/v1/jarvis/chat` and `/conversations`. No tools yet. |
 | 2 | Agency | LangGraph spike, then the orchestrator, tasks and steps, the tool registry (existing assistant tools first), the permission engine, approvals, audit, `jarvis-worker`, Redis → WebSocket events, streaming, `/tasks`, `/activity`, `/integrations`. |
 | 3 | Memory | pgvector, `jarvis_memories`, extraction after each conversation, hybrid retrieval, `/memory` CRUD with provenance and status. |
-| 4 | Dreaming | Consolidation job, duplicate merging, proposals for uncertain or destructive changes. |
+| 4 | Dreaming | Consolidation job, duplicate merging, proposals for uncertain or destructive changes. **Built 2026-12-08**, see the development log. |
 | 5 | Skills | Skill files + registry, versions and rollback, tests, "turn this into a skill", stacks. |
 | 6 | Workspace | Jarvis workspace in the web console (chat, tasks, memory, skills, integrations, activity, voice, settings), responsive; then desktop and iPhone parity. |
 | 7 | Desktop companion | The existing `Nexus.Tray` app extended (not a new app): Jarvis chat and approvals on its Ask page (with M2/M6), enrollment token, master switch and emergency stop, WebSocket, then keyboard/mouse and (if approved) shell. Plan and audit: [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md), awaiting approval. |
@@ -54,9 +54,11 @@ Milestones are deployable on their own. A milestone is done when its acceptance 
 | `0018_jarvis_device_commands` | table `jarvis_device_commands` (one row per device step; key unique) | Cancel `AWAITING_DEVICE` Jobs first (see the companion doc), then `DROP TABLE jarvis_device_commands;` |
 | `0019_companion_identity_switch` | `devices.public_key` (nullable text: the companion's machine key) and `users.companion_disabled` (boolean, default false: the owner's runtime switch) | `ALTER TABLE devices DROP COLUMN public_key; ALTER TABLE users DROP COLUMN companion_disabled;` The D2 image ignores both columns, so rolling back the code alone is enough. |
 | `0020_model_call_cost` | `jarvis_model_calls.cost_usd` (nullable numeric(12,8): estimated cost of a Haiku 5.5 call from published prices) | `ALTER TABLE jarvis_model_calls DROP COLUMN cost_usd;` Older images do not read the column. |
+| `0021_jarvis_input_sessions` | table `jarvis_input_sessions` (D6: one row per approved keyboard/mouse session; `step_id` unique) | End open sessions first (`UPDATE jarvis_input_sessions SET state='ended', end_reason='error', ended_at=now() WHERE state <> 'ended';`), then `DROP TABLE jarvis_input_sessions;` |
+| `0022_jarvis_dreaming` | tables `jarvis_dream_state` (per owner switch, watermark, daily count, claim) and `jarvis_memory_proposals` | `DROP TABLE jarvis_memory_proposals, jarvis_dream_state;` Memories dreaming already saved stay (they are ordinary `inferred` rows). |
 
 
-All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0020 together. 0010–0020 contain no DROP, RENAME, type change or new NOT NULL without a default (checked 2026-12-08), and all 20 applied cleanly to a fresh throwaway Postgres.
+All of them only add, so the previous image runs against the new schema. Roll back the code by retagging the image. Run the SQL above only to remove the schema, newest first, and delete the matching rows from `drizzle.__drizzle_migrations`. Production is at 10 migrations (0000–0009), so a deploy applies 0010–0022 together. 0010–0022 contain no DROP, RENAME, type change or new NOT NULL without a default (checked 2026-12-08), and all 23 applied cleanly to a fresh throwaway Postgres (`scripts/jarvis-db-check.ts`, 63 checks).
 
 ### 2026-12-08: Milestone 2, step 1 (Jobs, tools, permissions, audit)
 
@@ -149,3 +151,38 @@ All of them only add, so the previous image runs against the new schema. Roll ba
 - **Flaky credential test:** two identical signed requests in the same millisecond are, correctly, a replay. Fixed in the test signer, `b3e4014`. No change to server authentication.
 - **No migration.** Rollback: revert those commits.
 - **Remains:** deploy (owner's go-ahead), D6 (separate approval).
+
+### 2026-12-08: D6 keyboard and mouse, M4 dreaming
+
+- **D6 (server `ab21887`, tray `85f3a81`).** Details are in [JARVIS_DESKTOP_COMPANION.md](JARVIS_DESKTOP_COMPANION.md).
+- **M4 dreaming** (`modules/jarvis/dreaming.ts`, `dreaming.routes.ts`, migration 0022):
+  - **Off by default.** The owner switches it on with `PUT /api/v1/jarvis/dreaming {enabled}`. Switching on sets the watermark to now, so older chats are never mined.
+  - **What it reads.** Only the owner's own chat messages (`jarvis_messages`, role `user`) newer than the watermark, at most 60 per run. It never reads Job transcripts, so nothing seen on the PC (screenshots, window titles, files) and no tool output can become memory. Assistant replies are not read either. A message that looks like a secret is withheld from the model. A fact that looks like one is never saved.
+  - **The model call.** One call per run through the normal gateway (Haiku 5.5 first), with structured JSON output and `priority: "background"`. It is logged as purpose `dream`. At most 3 runs per owner per UTC day, counting failed runs. A failed run leaves the watermark in place.
+  - **What it saves.** Plain facts the owner stated are saved as `inferred`, confidence at most 0.7, with the conversation as source.
+  - **What it proposes instead.**
+    - instructions for Jarvis;
+    - facts it is unsure of;
+    - corrections of a memory;
+    - merges of duplicates.
+    - The owner accepts or rejects these (`GET /api/v1/jarvis/memory/proposals`, `POST …/:id/accept|reject`). Accepting applies it as the owner's word (`confirmed`).
+    - A proposal about a memory that changed since it was made becomes `stale`, not applied.
+  - **Merges.** The other memories become history of the merged one. History and "forget" now walk every branch.
+  - **Never automatic.** Nothing confirmed changes, nothing is deleted.
+  - **Running it.** `POST /api/v1/jarvis/dreaming/run` runs it now. The worker runs it hourly for owners with something new. A claim stops two workers dreaming for the same owner at once.
+  - **Audit events:** `memory_dreamed`, `memory_dream_failed`, `memory_proposal_accepted`, `memory_proposal_rejected`, `memory_proposal_stale`.
+- **Tested.**
+  - Unit: 9 tests with a scripted gateway and no live model, covering:
+    - off by default;
+    - what is and isn't sent;
+    - secrets;
+    - provenance and the confidence cap;
+    - no re-reading;
+    - the daily cap;
+    - proposals versus confirmed memories;
+    - accept, reject and stale;
+    - one run at a time;
+    - routes.
+  - Real Postgres: `scripts/jarvis-db-check.ts` on a fresh throwaway database checks claims and decisions racing from two pools, the cap, the watermark, and merge history and deletion. This check found a real bug, now fixed: Postgres stores microseconds and JS Dates milliseconds, so the watermark sat just before the last message and that message would have been re-read on every run. Comparisons now truncate to milliseconds.
+- **Not done.** No client shows proposals or the switch yet (M6).
+

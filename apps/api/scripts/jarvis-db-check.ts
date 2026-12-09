@@ -16,6 +16,8 @@ import { CompanionCommandService } from "../src/modules/jarvis/companion-service
 import { deviceTools } from "../src/modules/jarvis/device-tools.js";
 import { DrizzleQuotaStore } from "../src/modules/jarvis/quota.js";
 import { FakeEmbedder } from "../src/test/in-memory-jarvis-memory.js";
+import { DrizzleInputSessionStore } from "../src/modules/jarvis/input-sessions.js";
+import { DrizzleDreamStore } from "../src/modules/jarvis/dreaming.js";
 
 const url = process.argv[2]!;
 await runMigrations(url);
@@ -179,6 +181,85 @@ const starts = await Promise.allSettled([svcSocket.start(keyed.id, one.id, one.a
 assert.ok(starts.some((r) => r.status === "fulfilled"));
 const [row] = await db.select().from(jarvisDeviceCommands).where(eq(jarvisDeviceCommands.id, one.id));
 assert.equal(row!.state, "executing"); assert.equal(row!.attempts, one.attempt); ok("start racing over both transports: one executing row, same delivery");
+
+// D6, migration 0021: control sessions and input commands on real SQL
+{
+  const sessions = new DrizzleInputSessionStore(db);
+  const sessions2 = new DrizzleInputSessionStore(second.db);
+  const sjob = await jobs.createJob({ userId, objective: "d6", conversationId: null, transcript: [] });
+  const [sstep, istep, pstep] = await jobs.addSteps(sjob, [
+    { seq: 0, toolId: "pc_control_session", toolCallId: "d6s", input: {}, inputDigest: "d", idempotencyKey: `${sjob.id}:0`, sideEffect: true },
+    { seq: 1, toolId: "pc_input", toolCallId: "d6i", input: {}, inputDigest: "d", idempotencyKey: `${sjob.id}:1`, sideEffect: true },
+    { seq: 2, toolId: "pc_disk_usage", toolCallId: "d6p", input: {}, inputDigest: "d", idempotencyKey: `${sjob.id}:2`, sideEffect: false }
+  ], {});
+  const t0 = new Date();
+  const base = { userId, deviceId: keyed.id, jobId: sjob.id, stepId: sstep!.id, purpose: "test", capabilities: ["keyboard" as const], window: { pid: 1, title: "T" }, minutes: 5 };
+  const [s1, s1b] = await Promise.all([sessions.create(base, t0), sessions2.create(base, t0)]);
+  assert.equal(s1.id, s1b.id); ok("one session per approval, even created from two pools at once");
+  assert.equal((await sessions.open(userId, { deviceId: keyed.id })).length, 1); ok("open() finds it by device");
+  assert.equal((await sessions.due(new Date(t0.getTime() + 3 * 60_000), 2 * 60_000)).map((x) => x.id).includes(s1.id), true); ok("due(): approved and never started past the start window");
+  const act = await sessions.activate(s1.id, t0, new Date(t0.getTime() + 5 * 60_000));
+  assert.equal(act?.state, "active"); assert.equal(await sessions2.activate(s1.id, t0, t0), null); ok("activate only from approved");
+  assert.equal((await sessions.due(new Date(t0.getTime() + 60_000), 2 * 60_000)).some((x) => x.id === s1.id), false); ok("an active session inside its time is not due");
+  assert.equal((await sessions.due(new Date(t0.getTime() + 6 * 60_000), 2 * 60_000)).some((x) => x.id === s1.id), true); ok("due(): active past its expiry");
+  await sessions.countAction(s1.id, true); await sessions2.countAction(s1.id, false);
+  const ends = await Promise.all([sessions.end(s1.id, "hotkey", new Date()), sessions2.end(s1.id, "expired", new Date())]);
+  assert.equal(ends.filter(Boolean).length, 1); ok("end racing from two pools: the first reason wins, once");
+  const ended = (await sessions.get(s1.id))!;
+  assert.equal(ended.actions, 2); assert.equal(ended.failedActions, 1); assert.equal(ended.state, "ended"); ok("action counts (total and failed) from two pools and the end are stored");
+
+  // a lapsed input delivery is expired, never pending again; other kinds go back to pending
+  const past = new Date(Date.now() - 60_000);
+  const inp = await ca.dispatch({ userId, deviceId: keyed.id, jobId: sjob.id, stepId: istep!.id, key: `${sjob.id}:in`, kind: "pc_input", input: { session: s1.id } }, past, 3_600_000);
+  const plain = await ca.dispatch({ userId, deviceId: keyed.id, jobId: sjob.id, stepId: pstep!.id, key: `${sjob.id}:plain`, kind: "pc_disk_usage", input: {} }, past, 3_600_000);
+  await db.update(jarvisDeviceCommands).set({ state: "leased", leaseExpiresAt: past }).where(eq(jarvisDeviceCommands.jobId, sjob.id));
+  const advanced = await cb.sweep(new Date());
+  const st = async (id: string) => (await db.select().from(jarvisDeviceCommands).where(eq(jarvisDeviceCommands.id, id)))[0]!.state;
+  assert.equal(await st(inp.id), "expired"); assert.equal(await st(plain.id), "pending");
+  assert.match((await db.select().from(jarvisDeviceCommands).where(eq(jarvisDeviceCommands.id, inp.id)))[0]!.error, /never sent again/); assert.ok(advanced.includes(sjob.id)); ok("sweep: lapsed input expires (never replayed), other kinds re-pend");
+}
+
+// M4, migration 0022: dreaming state, claims, the watermark and proposals on real SQL
+{
+  const dreams = new DrizzleDreamStore(db);
+  const dreams2 = new DrizzleDreamStore(second.db);
+  const chat = new DrizzleJarvisRepository(db);
+  assert.equal(await dreams.claim(userId, new Date(), "2026-12-08", 3, 60_000), null); ok("no claim while dreaming was never switched on");
+  const on = await dreams.setEnabled(userId, true);
+  assert.equal(on.enabled, true); assert.ok(on.watermark); ok("switching on sets the watermark to now (old chats are not mined)");
+  const conv = await chat.createConversation(userId, "dream");
+  await chat.addMessage({ conversationId: conv.id, userId, role: "user", content: "I live in York.", model: null });
+  await chat.addMessage({ conversationId: conv.id, userId, role: "assistant", content: "Noted.", model: "m" });
+  const otherConv = await chat.createConversation(other.id, "x");
+  await chat.addMessage({ conversationId: otherConv.id, userId: other.id, role: "user", content: "not yours", model: null });
+  assert.deepEqual(await dreams.dueUsers(new Date()), [userId]); ok("dueUsers: switched on with new owner messages (the other user is off)");
+  const msgs = await dreams.ownerMessagesSince(userId, on.watermark, 60);
+  assert.deepEqual(msgs.map((m) => m.content), ["I live in York."]); ok("ownerMessagesSince: the owner's own messages only, after the watermark");
+  const now = new Date();
+  const claims = await Promise.all([dreams.claim(userId, now, "2026-12-08", 3, 60_000), dreams2.claim(userId, now, "2026-12-08", 3, 60_000)]);
+  assert.equal(claims.filter(Boolean).length, 1); ok("claim racing from two pools: one wins");
+  assert.deepEqual(await dreams.dueUsers(now), []); ok("a claimed owner is not due");
+  await dreams.finish(userId, now, "2026-12-08", true, msgs[0]!.createdAt);
+  assert.deepEqual(await dreams.dueUsers(new Date()), []); ok("finish moves the watermark: nothing new, not due");
+  for (let i = 0; i < 2; i++) { assert.ok(await dreams.claim(userId, new Date(), "2026-12-08", 3, 60_000)); await dreams.finish(userId, new Date(), "2026-12-08", true, null); }
+  assert.equal(await dreams.claim(userId, new Date(), "2026-12-08", 3, 60_000), null); ok("the day's cap holds at 3 counted runs");
+  assert.ok(await dreams.claim(userId, new Date(), "2026-12-09", 3, 60_000)); await dreams.finish(userId, new Date(), "2026-12-09", true, null);
+  assert.equal((await dreams.getState(userId))!.runsToday, 1); ok("a new day resets the count");
+
+  const p = await dreams.addProposal({ userId, kind: "merge", memoryIds: [v3.id], content: "x", category: "fact", entity: null, reason: "r", source: { kind: "conversation" } });
+  assert.deepEqual((await dreams.listProposals(userId, "pending", 10)).map((x) => x.id), [p.id]); ok("proposals are stored with memory_ids jsonb");
+  const decided = await Promise.all([dreams.decide(p.id, userId, "accepted", new Date()), dreams2.decide(p.id, userId, "rejected", new Date())]);
+  assert.equal(decided.filter(Boolean).length, 1); ok("decide racing from two pools: decided once");
+  assert.equal(await dreams.decide(p.id, other.id, "accepted", new Date()), false); ok("another user can not decide it");
+
+  // merges: several rows point at one memory; history and forgetting walk the whole tree
+  const m1 = (await memory.remember({ userId, content: "Ana is my sister.", category: "person", status: "inferred", confidence: 0.6, source: { kind: "conversation" } })).memory;
+  const m2 = (await memory.remember({ userId, content: "My sister is called Ana.", category: "person", status: "inferred", confidence: 0.6, source: { kind: "conversation" } })).memory;
+  const merged = await memory.correct({ userId, id: m1.id, content: "The owner's sister is Ana.", status: "confirmed", confidence: 1, source: { kind: "owner" } });
+  await store.markSuperseded([m2.id], merged.id, userId);
+  assert.deepEqual((await store.previousVersions(merged.id, userId)).map((m) => m.id).sort(), [m1.id, m2.id].sort()); ok("previousVersions follows every branch of a merge");
+  assert.equal(await store.deleteChain(merged.id, userId), 3); ok("forgetting a merged memory deletes its sources too");
+}
 
 await second.close();
 await close();

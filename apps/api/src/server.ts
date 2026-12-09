@@ -7,6 +7,7 @@ import { DrizzleReminderRepository } from "./modules/reminders/reminders.js";
 import { DrizzleJarvisRepository } from "./modules/jarvis/conversations.js";
 import { DrizzleJobRepository, DrizzlePermissionStore } from "./modules/jarvis/jobs.js";
 import { DrizzleMemoryStore } from "./modules/jarvis/memory.js";
+import { DrizzleDreamStore } from "./modules/jarvis/dreaming.js";
 import { DrizzleDeviceCommandStore } from "./modules/jarvis/device-commands.js";
 import { CompanionSocketHub } from "./modules/jarvis/companion-socket.js";
 import { DrizzleQuotaStore } from "./modules/jarvis/quota.js";
@@ -182,6 +183,7 @@ async function main(): Promise<void> {
     jarvisJobs: new DrizzleJobRepository(dbClient.db),
     jarvisPermissions: new DrizzlePermissionStore(dbClient.db),
     jarvisMemoryStore: new DrizzleMemoryStore(dbClient.db),
+    jarvisDreams: new DrizzleDreamStore(dbClient.db),
     jarvisQuota: new DrizzleQuotaStore(dbClient.db),
     companionHub,
     jarvisCommands: new DrizzleDeviceCommandStore(dbClient.db),

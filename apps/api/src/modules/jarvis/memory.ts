@@ -57,11 +57,13 @@ export interface MemoryStore {
   /** inserts the new version and points the old one at it, in one transaction */
   supersede(oldId: string, row: NewMemory): Promise<MemoryRecord>;
   update(id: string, userId: string, patch: Partial<Pick<MemoryRecord, "status" | "confidence">>): Promise<MemoryRecord | null>;
+  /** M4 merges: the other memories of a merge point at the merged one, kept as its history */
+  markSuperseded(ids: string[], byId: string, userId: string): Promise<void>;
   /** deletes the memory and every earlier version of it; returns how many rows went */
   deleteChain(id: string, userId: string): Promise<number>;
   /** current memories, newest first */
   list(userId: string, limit: number): Promise<MemoryRecord[]>;
-  /** earlier versions of a memory, newest first */
+  /** earlier versions of a memory (every branch, after merges), newest first */
   previousVersions(id: string, userId: string): Promise<MemoryRecord[]>;
   /** full-text candidates for any of the words, best first */
   keywordCandidates(userId: string, words: string[], limit: number): Promise<MemoryRecord[]>;
@@ -427,14 +429,21 @@ export class DrizzleMemoryStore implements MemoryStore {
 
   async previousVersions(id: string, userId: string) {
     const out: MemoryRecord[] = [];
-    let cursor = id;
-    for (let i = 0; i < 100; i++) {
-      const [r] = await this.db.select(COLUMNS).from(jarvisMemories).where(and(eq(jarvisMemories.userId, userId), eq(jarvisMemories.supersededBy, cursor)));
-      if (!r) break;
-      out.push(fromRow(r));
-      cursor = r.id;
+    let frontier = [id];
+    for (let i = 0; i < 100 && frontier.length; i++) {
+      const rows = await this.db.select(COLUMNS).from(jarvisMemories).where(and(eq(jarvisMemories.userId, userId), inArray(jarvisMemories.supersededBy, frontier)));
+      out.push(...rows.map(fromRow));
+      frontier = rows.map((r) => r.id);
     }
-    return out;
+    return out.sort((a, b) => +b.updatedAt - +a.updatedAt);
+  }
+
+  async markSuperseded(ids: string[], byId: string, userId: string) {
+    if (ids.length === 0) return;
+    await this.db
+      .update(jarvisMemories)
+      .set({ supersededBy: byId, updatedAt: new Date() })
+      .where(and(eq(jarvisMemories.userId, userId), inArray(jarvisMemories.id, ids), isNull(jarvisMemories.supersededBy)));
   }
 
   async keywordCandidates(userId: string, words: string[], limit: number) {

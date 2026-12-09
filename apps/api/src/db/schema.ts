@@ -922,3 +922,43 @@ export const jarvisInputSessions = pgTable(
   },
   (table) => [index("jarvis_input_sessions_open_idx").on(table.userId, table.state)]
 );
+
+// M4 dreaming: per owner, off until switched on. The watermark is the newest owner chat message already read, so a
+// re-run reads nothing twice; runs_today caps model calls per UTC day; claimed_until stops two workers dreaming at once.
+export const jarvisDreamState = pgTable("jarvis_dream_state", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(false),
+  watermark: timestamp("watermark", { withTimezone: true }),
+  day: text("day"),
+  runsToday: integer("runs_today").notNull().default(0),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+  claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+});
+
+// Changes dreaming may not make on its own (merging, correcting, owner-style instructions, uncertain facts): the owner
+// accepts or rejects each one. A proposal whose memories changed since it was made becomes stale instead of applying.
+export const jarvisMemoryProposals = pgTable(
+  "jarvis_memory_proposals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // add | correct | merge
+    kind: text("kind").notNull(),
+    memoryIds: jsonb("memory_ids").$type<string[]>().notNull().default([]),
+    content: text("content").notNull(),
+    category: text("category"),
+    entity: text("entity"),
+    reason: text("reason").notNull(),
+    source: jsonb("source").notNull(),
+    // pending | accepted | rejected | stale
+    state: text("state").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp("decided_at", { withTimezone: true })
+  },
+  (table) => [index("jarvis_memory_proposals_user_idx").on(table.userId, table.state, table.createdAt)]
+);
