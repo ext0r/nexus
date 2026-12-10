@@ -15,6 +15,7 @@ Nexus is designed around a central principle: **one platform, multiple clients, 
 > - `main` — Client applications, including the Windows tray application, Electron desktop application, and Windows monitoring agent.
 > - `server` — Backend API, infrastructure configuration, and XCC monitoring agent. Deployed to the central VPS.
 > - `ios` — Native SwiftUI iOS application.
+> - `web` — Main Lander/Website Structure.
 
 ---
 
