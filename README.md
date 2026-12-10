@@ -3,7 +3,7 @@
 **Owner:** XTor  
 **Infrastructure:** XCC (XTor Cloud Computing)  
 **AI Provider:** Qwen via OpenRouter  
-**Status:** Private Development
+**Status:** Public
 
 Nexus is a self-hosted personal management, monitoring, and automation platform designed to bring multiple services and devices together through a unified interface.
 
