@@ -2,44 +2,123 @@
 
 **Owner:** XTor  
 **Infrastructure:** XCC (XTor Cloud Computing)  
-**AI Provider:** Qwen via OpenRouter
+**AI Provider:** Qwen via OpenRouter  
+**Status:** Private Development
 
-Nexus is a private, self-hosted personal management and monitoring platform that connects unified email inboxes, package tracking, Windows 11 desktop telemetry and analytics, XCC server monitoring, centralized notifications, and a Qwen AI assistant through one central VPS backend.
+Nexus is a self-hosted personal management, monitoring, and automation platform designed to bring multiple services and devices together through a unified interface.
 
-> **Branches:** `main` holds the client apps (Windows tray app, Electron desktop, Windows agent). The API, infrastructure and XCC agent live on the [`server`](../../tree/server) branch (deployed to the VPS), and the SwiftUI iPhone app on the [`ios`](../../tree/ios) branch.
+It connects email inboxes, package tracking, Windows desktop telemetry, historical system analytics, XCC infrastructure monitoring, and centralized notifications through a central VPS backend. An integrated AI assistant, powered by Qwen through OpenRouter, is planned to provide an additional layer of intelligent interaction across the platform.
 
----
+Nexus is designed around a central principle: **one platform, multiple clients, and a single source of truth.**
 
-## Core Architecture
-
-- **Central VPS (`apps/api`):** Runs 24/7 independent of the Windows PC. Handles email synchronization, package tracking, telemetry ingestion, historical analytics, XCC infrastructure monitoring, notifications, and OpenRouter AI routing.
-- **Windows Desktop (`apps/desktop`) & Agent (`agents/windows-agent`):** Tauri v2 + React desktop interface paired with an independent, read-only .NET Windows Service monitoring agent.
-- **iOS Client (`apps/ios`):** Native SwiftUI app tailored for iPhone 17 Pro Max, communicating with the same VPS backend.
-
-Full architectural specification: [docs/architecture.md](docs/architecture.md)  
-Security architecture and secret policies: [docs/security.md](docs/security.md)
+> **Repository branches:**
+> - `main` — Client applications, including the Windows tray application, Electron desktop application, and Windows monitoring agent.
+> - `server` — Backend API, infrastructure configuration, and XCC monitoring agent. Deployed to the central VPS.
+> - `ios` — Native SwiftUI iOS application.
 
 ---
 
-## Monorepo Layout
+## Core Features
+
+| Component | Description |
+|---|---|
+| Unified Inbox | Centralized email synchronization across supported providers. |
+| Package Tracking | Automatic shipment detection, carrier identification, and delivery updates. |
+| Windows Monitoring | Hardware telemetry, system metrics, and historical analytics. |
+| XCC Monitoring | Infrastructure and VPS node monitoring through dedicated agents. |
+| Notifications | Centralized notifications and real-time event delivery. |
+| AI Assistant | Planned Qwen-powered assistant with centralized AI routing. |
+| Multi-Platform | Shared backend supporting Windows, web, and iOS clients. |
+
+## Architecture
+
+Nexus uses a centralized backend architecture. Client applications communicate with a single VPS-hosted API, allowing data, authentication, notifications, and services to remain synchronized across devices.
+
+### Central Backend — `apps/api`
+
+A continuously running backend hosted on the central VPS.
+
+Responsibilities include:
+- Authentication and session management.
+- Email synchronization and inbox management.
+- Package tracking and carrier integrations.
+- Windows telemetry ingestion and historical analytics.
+- XCC infrastructure monitoring.
+- Notification delivery and event processing.
+- AI provider integration and request routing through OpenRouter.
+
+**Technology:** Fastify, TypeScript, Drizzle ORM, BullMQ, PostgreSQL/TimescaleDB, and Redis.
+
+### Windows Desktop — `apps/desktop`
+
+The desktop interface provides access to Nexus services through a dedicated Windows application.
+
+**Technology:** Tauri v2, React, TypeScript, and uPlot.
+
+### Windows Monitoring Agent — `agents/windows-agent`
+
+An independent .NET Windows Service responsible for collecting system telemetry.
+
+Designed to operate independently of the desktop interface, with:
+- Hardware and system monitoring.
+- NVIDIA GPU telemetry through NVML.
+- Hardware sensor integration through LibreHardwareMonitor.
+- Local SQLite offline buffering.
+- DPAPI-protected credentials.
+- Automatic recovery and offline monitoring.
+
+### iOS Application — `apps/ios`
+
+A native SwiftUI application providing mobile access to the central Nexus backend.
+
+Features include:
+- Secure credential storage through Keychain.
+- Face ID authentication.
+- Historical telemetry visualization through Swift Charts.
+- Communication with the shared VPS API.
+
+### XCC Monitoring Agent — `agents/xcc-agent`
+
+A lightweight Go-based monitoring daemon deployed across XCC infrastructure nodes.
+
+It collects server metrics and communicates with the Nexus backend for centralized infrastructure monitoring.
+
+---
+
+## Documentation
+
+Detailed technical documentation is maintained separately:
+
+- [Architecture](docs/architecture.md) — System architecture, services, and communication flows.
+- [Security](docs/security.md) — Security architecture, credential handling, and secret-management policies.
+
+---
+
+## Repository Structure
 
 ```text
 .
 ├── apps/
-│   ├── api/                 # Central VPS modular monolith (Fastify, TypeScript, Drizzle, BullMQ)
-│   ├── desktop/             # Windows Desktop UI (Tauri v2 + React + TS + uPlot)
-│   └── ios/                 # Native SwiftUI iOS client (iPhone 17 Pro Max)
+│   ├── api/                     # Central VPS backend
+│   ├── desktop/                 # Tauri + React desktop client
+│   └── ios/                     # Native SwiftUI iOS application
+│
 ├── agents/
-│   ├── windows-agent/       # .NET Windows Service (PawnIO/LibreHardwareMonitor + NVML)
-│   └── xcc-agent/           # Static Go binary for XCC Amazon K2 Ubuntu VPS nodes
+│   ├── windows-agent/           # .NET Windows monitoring service
+│   └── xcc-agent/               # Go-based XCC node monitoring daemon
+│
 ├── packages/
-│   ├── design-tokens/       # Shared Nexus dark theme tokens (CSS + JSON)
-│   └── shared-types/        # Shared TypeScript domain models and API envelopes
+│   ├── design-tokens/           # Shared Nexus design tokens
+│   └── shared-types/            # Shared TypeScript domain models
+│
 ├── infra/
-│   ├── docker-compose.dev.yml   # Local Docker Desktop TimescaleDB + Redis (+ optional ntfy)
-│   ├── docker-compose.yml       # Production VPS stack (Caddy, TimescaleDB, Redis, ntfy)
-│   ├── caddy/Caddyfile          # TLS 1.3 reverse proxy and SSE/WebSocket routing
-│   └── scripts/backup-db.sh     # Encrypted PostgreSQL backup template
+│   ├── docker-compose.dev.yml   # Local development services
+│   ├── docker-compose.yml       # Production infrastructure
+│   ├── caddy/
+│   │   └── Caddyfile            # Reverse proxy configuration
+│   └── scripts/
+│       └── backup-db.sh         # Database backup template
+│
 └── docs/
     ├── architecture.md
     └── security.md
@@ -47,44 +126,92 @@ Security architecture and secret policies: [docs/security.md](docs/security.md)
 
 ---
 
-## Local Development Setup
+## Local Development
 
 ### Prerequisites
-- Node.js 22+ and `pnpm` (`pnpm.cmd` on Windows PowerShell)
-- Docker Desktop (for local PostgreSQL/TimescaleDB and Redis)
 
-### Quick Commands
+- Node.js 22+
+- pnpm
+- Docker Desktop
+- Git
 
-1. Copy environment template (never commit `.env`):
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-2. Install workspace dependencies:
-   ```powershell
-   pnpm.cmd install
-   ```
-3. Run workspace typecheck:
-   ```powershell
-   pnpm.cmd typecheck
-   ```
-4. Start local TimescaleDB + Redis (when Docker Desktop is running):
-   ```powershell
-   pnpm.cmd infra:dev:up
-   ```
+Additional platform-specific dependencies may be required for developing the Windows and iOS applications.
+
+### Getting Started
+
+**1. Clone the repository**
+
+```powershell
+git clone <repository-url>
+cd <repository-directory>
+```
+
+**2. Configure environment variables**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Configure the required environment variables locally. Never commit `.env` files, credentials, API keys, or other secrets.
+
+**3. Install dependencies**
+
+```powershell
+pnpm.cmd install
+```
+
+**4. Run workspace typechecking**
+
+```powershell
+pnpm.cmd typecheck
+```
+
+**5. Start local infrastructure**
+
+Ensure Docker Desktop is running, then execute:
+
+```powershell
+pnpm.cmd infra:dev:up
+```
+
+This starts the local PostgreSQL/TimescaleDB and Redis services.
+
+For additional configuration and development instructions, consult the relevant application documentation.
 
 ---
 
-## Roadmap Status
+## Development Roadmap
 
-- **Phase 1 (Planning & Monorepo Scaffold):** Complete
-- **Phase 2 (Backend Foundation):** Complete (API, auth/2FA, pairing, security center, notifications core, WS hub, BullMQ workers, Dockerfile)
-- **Phase 3 (Unified Inbox):** Complete (Gmail OAuth/PubSub, MS Graph Delta/Webhooks, IMAP adapter, HTML sanitizer, cross-inbox search, notifications)
-- **Phase 4 (Package Tracking):** Complete (Carrier detection, email tracking extractor, Amazon Logistics email-parsed flow, free USPS/UPS/FedEx/DHL adapters, adaptive polling)
-- **Phase 5 (Windows Monitoring Agent):** Complete (.NET 10 Windows Service, NVML GPU + LHM sensors, SQLite offline ring buffer, DPAPI credentials, TimescaleDB hypertables, offline watchdog)
-- **Phase 6 (Historical PC Analytics & Public Web Surfaces):** Complete (TimescaleDB continuous aggregates, compression & retention policies, gapfilled analytics/process history APIs, DB-backed public status page `/status`, default landing page `/` & auth UI `/login`)
-- **Phase 7 (XCC Server Monitoring & Reference UI Overhaul):** Complete (XCC Amazon K2 Linux Go daemon agent, ingestion/analytics/threshold APIs, TimescaleDB continuous aggregates, live XCC status integration, exact 3-reference web UI overhaul)
-- **Phase 8 (Qwen AI Assistant via OpenRouter):** Next
-- **Phase 9 (iOS Application):** Complete (Native SwiftUI iPhone 17 Pro Max app in `apps/ios`, Keychain + Face ID, Swift Charts telemetry, zero paid entitlements for Sideloadly)
-- **Phase 10 (Windows Desktop Application):** Pending
-- **Phase 11 (Notifications & Automation):** Pending
-- **Phase 12 (Testing, Security Review, Optimization & Deployment):** Pending
+The following roadmap tracks the implementation progress of Nexus.
+
+| Phase | Component | Status |
+|---|---|---|
+| 1 | Planning & Monorepo Scaffold | Complete |
+| 2 | Backend Foundation | Complete |
+| 3 | Unified Inbox | Complete |
+| 4 | Package Tracking | Complete |
+| 5 | Windows Monitoring Agent | Complete |
+| 6 | Historical PC Analytics & Public Web Surfaces | Complete |
+| 7 | XCC Server Monitoring & Reference UI Overhaul | Complete |
+| 8 | Qwen AI Assistant via OpenRouter | Next |
+| 9 | Native iOS Application | Complete |
+| 10 | Windows Desktop Application | Pending |
+| 11 | Notifications & Automation | Pending |
+| 12 | Testing, Security Review, Optimization & Deployment | Pending |
+
+---
+
+## Design Philosophy
+
+Nexus is built around a few core principles:
+
+- **Centralization:** Services and devices communicate through one backend.
+- **Self-hosting:** Infrastructure and data remain under the operator's control.
+- **Modularity:** Individual services and clients can evolve independently.
+- **Security:** Authentication, credential protection, and controlled access are fundamental.
+- **Reliability:** Background workers, offline buffering, and persistent infrastructure support continuous operation.
+- **Consistency:** A unified experience across supported platforms.
+
+---
+
+**Nexus — One platform. Everything connected.**
